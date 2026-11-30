@@ -82,7 +82,7 @@ dev = [
     "isort==9.0.2",
     "mypy==2.4.1",
     # Type stubs for the CI mypy lint job (see requirements-dev.txt / #333)
-    "types-PyYAML==6.0.12.20261113",
+    "types-PyYAML==6.0.12.20261122",
     "pylint==4.1.4",
     "flake8==7.5.0",
     "pre-commit==4.7.0",
