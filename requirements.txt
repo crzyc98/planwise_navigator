@@ -19,15 +19,18 @@ lz4>=4.3.3
 psutil>=5.9.0
 networkx>=3.0
 matplotlib>=3.8.0
+weasyprint>=62.0
+python-pptx>=0.6.23
 
 # Excel export dependencies
 openpyxl>=3.1.0
 xlsxwriter>=3.3.1
 # openpyxl uses lxml when present: ~4x faster large-sheet writes.
 lxml>=5.0.0
-# Tableau .hyper export. Pinned: releases after 0.0.26479 dropped macOS
-# wheels; no Linux aarch64 wheels exist at all.
-tableauhyperapi==0.0.26784; platform_machine != 'aarch64'
+# Tableau .hyper export. Releases after 0.0.26479 dropped macOS wheels, so
+# macOS stays on that pin; no Linux aarch64 wheels exist at all.
+tableauhyperapi==0.0.26479; sys_platform == 'darwin'
+tableauhyperapi==0.0.26784; sys_platform != 'darwin' and platform_machine != 'aarch64'
 
 # Corporate network and HTTP client dependencies
 requests>=2.28.0
