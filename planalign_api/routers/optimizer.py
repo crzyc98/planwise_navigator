@@ -51,7 +51,11 @@ from ..config import APISettings, get_settings
 from ..errors import sanitize_job_error
 from ..models.base import APIModel
 from ..models.scenario import Scenario, ScenarioCreate
-from ..services.client_paths import redact_server_paths, relative_to_root
+from ..services.client_paths import (
+    redact_server_paths,
+    relative_to_root,
+    scenario_for_client,
+)
 from ..services.path_guard import (
     PathGuardError,
     require_canonical_uuid,
@@ -753,4 +757,4 @@ def promote_optimizer_candidate(
         ) from exc
     if scenario is None:
         raise HTTPException(status_code=404, detail="workspace not found")
-    return scenario
+    return scenario_for_client(storage, scenario)

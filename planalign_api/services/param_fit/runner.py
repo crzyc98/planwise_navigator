@@ -32,7 +32,12 @@ from ...errors import sanitize_job_error
 from ..client_paths import redact_server_paths
 from ...models.param_fit import JobError, JobProgress, ParamFitJob
 from ..child_env import build_child_env
-from ..process_groups import new_session_kwargs, terminate_group, wait_for_group_exit
+from ..process_groups import (
+    new_session_kwargs,
+    stop_tree,
+    terminate_group,
+    wait_for_group_exit,
+)
 from ..simulation.run_slots import simulation_slot_sync
 from .jobs import LOG_FILENAME, JobStore
 
@@ -517,7 +522,7 @@ def terminate_orphan(pid: int, job_id: str) -> None:
         if IS_POSIX:
             os.killpg(pid, signal.SIGKILL)
         else:
-            process.kill()
+            stop_tree(pid)
     except (psutil.Error, ProcessLookupError, PermissionError) as exc:
         logger.debug("Orphaned job %s (pid %s) not stopped: %s", job_id, pid, exc)
 

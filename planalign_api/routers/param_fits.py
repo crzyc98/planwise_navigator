@@ -25,6 +25,7 @@ from ..models.param_fit import (
     ParamFitRequest,
 )
 from ..models.scenario import Scenario
+from ..services.client_paths import scenario_for_client
 from ..services.param_fit import ParamFitError, ParamFitService, UploadedFile
 from ..storage.workspace_storage import WorkspaceStorage
 from .files import MAX_UPLOAD_SIZE
@@ -226,9 +227,10 @@ def apply_param_pack(
 ) -> Scenario | JSONResponse:
     """Create a NEW scenario from a reviewed pack; the source is never modified."""
     try:
-        return service.apply(workspace_id, job_id, request)
+        scenario = service.apply(workspace_id, job_id, request)
     except ParamFitError as exc:
         return _error(exc)
+    return scenario_for_client(service.storage, scenario)
 
 
 async def _read_upload(upload: UploadFile) -> UploadedFile:

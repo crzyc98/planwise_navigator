@@ -46,6 +46,7 @@ from ..services.export_service import (
     MAX_IMPORT_SIZE_BYTES,
     SINGLE_EXPORT_DIR_PREFIX,
 )
+from ..services.client_paths import workspace_paths
 from ..services.seed_config_validator import validate_seed_configs
 from ..services.path_guard import PathGuardError, ProtectedPathError
 from ..services.upload_stream import stream_upload_to_tempfile
@@ -207,7 +208,7 @@ def create_workspace(
     If no base_config is provided, uses the system default configuration.
     """
     _validate_base_config_seeds(data.base_config)
-    return storage.create_workspace(data, default_config)
+    return _for_client(storage, storage.create_workspace(data, default_config))
 
 
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)
@@ -226,7 +227,7 @@ def get_workspace(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Workspace {workspace_id} not found",
         )
-    return workspace
+    return _for_client(storage, workspace)
 
 
 @router.put("/{workspace_id}", response_model=WorkspaceResponse)
@@ -248,7 +249,7 @@ def update_workspace(
         workspace_id,
         name=data.name,
         description=data.description,
-        base_config=data.base_config,
+        base_config=_base_config_from_client(storage, workspace_id, data.base_config),
         lifecycle=data.lifecycle,
     )
     if not workspace:
@@ -256,7 +257,27 @@ def update_workspace(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Workspace {workspace_id} not found",
         )
-    return workspace
+    return _for_client(storage, workspace)
+
+
+def _for_client(storage: WorkspaceStorage, workspace: Workspace) -> Workspace:
+    """``workspace`` with its census path relative to the workspace (#1311)."""
+    paths = workspace_paths(storage, workspace.id)
+    return workspace.model_copy(
+        update={"base_config": paths.config_for_client(workspace.base_config)}
+    )
+
+
+def _base_config_from_client(
+    storage: WorkspaceStorage, workspace_id: str, base_config: Optional[Dict[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    """A client's base config with the census path as it is stored."""
+    saved = storage.get_workspace(workspace_id)
+    if base_config is None or saved is None:
+        return base_config
+    return workspace_paths(storage, workspace_id).config_from_client(
+        base_config, saved.base_config
+    )
 
 
 @router.delete("/{workspace_id}")

@@ -3,9 +3,10 @@
 A job's leader (the ``planalign`` CLI) can exit, or be stopped, while a
 descendant such as a dbt subprocess keeps running and holding the database.
 Jobs therefore start in a new session on POSIX, and stopping one signals the
-entire group and waits until no member is left. On Windows only the leader is
-signalled (``CREATE_NEW_PROCESS_GROUP`` keeps console signals away from the
-API).
+entire group and waits until no member is left. Windows has no process groups
+to signal, so stopping a job there walks the leader's descendants instead
+(:func:`stop_tree`). ``CREATE_NEW_PROCESS_GROUP`` keeps console signals away
+from the API.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ import signal
 import subprocess
 import time
 from typing import Any
+
+import psutil
 
 logger = logging.getLogger(__name__)
 CANCEL_GRACE_SECONDS = 5.0
@@ -107,12 +110,42 @@ def terminate_group(
 
 
 def _terminate_leader(process: subprocess.Popen[Any], grace: float) -> None:
-    process.terminate()
-    try:
-        process.wait(timeout=grace)
-    except subprocess.TimeoutExpired:
-        process.kill()
+    """Stop the leader and its descendants, then reap the leader (Windows)."""
+    if not stop_tree(process.pid, grace):
+        logger.warning("Job process %s left processes running", process.pid)
     process.wait()
+
+
+def stop_tree(pid: int, grace: float = CANCEL_GRACE_SECONDS) -> bool:
+    """Stop ``pid`` and every process below it; True once none are left.
+
+    For Windows, where there is no process group to signal: the descendants
+    are listed before anything is stopped, so a child is still found after its
+    parent has gone. Each is asked to terminate, and survivors are killed after
+    ``grace`` seconds.
+    """
+    try:
+        leader = psutil.Process(pid)
+        members = [leader, *leader.children(recursive=True)]
+    except psutil.NoSuchProcess:
+        return True
+    _, alive = psutil.wait_procs(_send(members, "terminate"), timeout=grace)
+    _, alive = psutil.wait_procs(_send(alive, "kill"), timeout=grace)
+    return not alive
+
+
+def _send(processes: list[psutil.Process], action: str) -> list[psutil.Process]:
+    """Call ``terminate`` or ``kill`` on each process; return the ones reached."""
+    reached: list[psutil.Process] = []
+    for process in processes:
+        try:
+            getattr(process, action)()
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.AccessDenied:
+            logger.warning("Could not %s process %s", action, process.pid)
+        reached.append(process)
+    return reached
 
 
 async def stop_group_async(pgid: int, grace: float = CANCEL_GRACE_SECONDS) -> bool:

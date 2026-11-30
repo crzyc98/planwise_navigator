@@ -12,7 +12,7 @@ from typing import Callable, Optional
 
 import psutil
 
-from .process_groups import group_alive, terminate_group
+from .process_groups import group_alive, stop_tree, terminate_group
 from .process_groups import wait_for_group_exit as _wait_for_group_exit
 
 logger = logging.getLogger(__name__)
@@ -152,10 +152,10 @@ def terminate_orphan(pid: int, directory: Path) -> None:
         process = psutil.Process(pid)
         if not _worker_command_matches(process.cmdline(), directory):
             return
-        if IS_POSIX:
-            os.killpg(pid, signal.SIGKILL)
-        else:
-            process.kill()
+        if not IS_POSIX:
+            stop_tree(pid, CANCEL_GRACE_SECONDS)
+            return
+        os.killpg(pid, signal.SIGKILL)
         process.wait(timeout=CANCEL_GRACE_SECONDS)
     except (psutil.NoSuchProcess, ProcessLookupError):
         logger.debug("Calibration orphan %s already exited", pid)

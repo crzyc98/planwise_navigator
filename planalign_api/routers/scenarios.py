@@ -20,6 +20,7 @@ from ..models.scenario import (
     WorkforceParamsApplyRequest,
     WorkforceParamsApplyResult,
 )
+from ..services.client_paths import scenario_for_client, workspace_paths
 from ..services.scenario_service import ScenarioService
 from ..services.database_path_resolver import (
     create_api_database_path_resolver,
@@ -55,7 +56,7 @@ def _with_result_selection(storage: WorkspaceStorage, scenario: Scenario) -> Sce
         if available and resolved.source == "run" and resolved.path is not None
         else None
     )
-    return scenario.model_copy(
+    return scenario_for_client(storage, scenario).model_copy(
         update={
             "has_selected_result": available,
             "selected_result_run_id": (
@@ -110,13 +111,15 @@ def create_scenario(
     The scenario will inherit the workspace's base configuration,
     with config_overrides applied on top.
     """
+    overrides = _overrides_from_client(storage, workspace_id, data.config_overrides)
+    data = data.model_copy(update={"config_overrides": overrides})
     scenario = storage.create_scenario(workspace_id, data)
     if not scenario:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Workspace {workspace_id} not found",
         )
-    return scenario
+    return scenario_for_client(storage, scenario)
 
 
 @router.get("/{workspace_id}/scenarios/{scenario_id}", response_model=Scenario)
@@ -158,7 +161,7 @@ def get_scenario_config(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Scenario {scenario_id} not found in workspace {workspace_id}",
         )
-    return config
+    return workspace_paths(storage, workspace_id).config_for_client(config)
 
 
 @router.post("/{workspace_id}/config-preview", response_model=ConfigPreview)
@@ -169,10 +172,11 @@ def preview_configuration(
 ) -> Dict[str, Any]:
     """Resolve an unsaved draft using production merge and export, without running."""
     try:
+        draft = _overrides_from_client(storage, workspace_id, data.config)
         config = (
-            storage.merge_overrides(workspace_id, data.config)
+            storage.merge_overrides(workspace_id, draft)
             if data.target == "scenario"
-            else storage.preview_base_config(workspace_id, data.config)
+            else storage.preview_base_config(workspace_id, draft)
         )
         if config is None:
             raise HTTPException(status_code=404, detail="Workspace not found")
@@ -198,8 +202,14 @@ def preview_configuration(
         raise HTTPException(status_code=422, detail=details) from exc
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    shown = workspace_paths(storage, workspace_id).config_for_client(config)
+    if "census_parquet_path" in variables:
+        # The engine's absolute path, named as the configuration names it.
+        variables["census_parquet_path"] = (shown.get("setup") or {}).get(
+            "census_parquet_path"
+        )
     return {
-        "configuration": config,
+        "configuration": shown,
         "engine_variables": variables,
         "scope": "Configuration merge and engine export; runtime environment overrides and census validation are not evaluated.",
     }
@@ -240,7 +250,9 @@ def update_scenario(
         scenario_id,
         name=data.name,
         description=data.description,
-        config_overrides=data.config_overrides,
+        config_overrides=_scenario_overrides_from_client(
+            storage, workspace_id, scenario_id, data.config_overrides
+        ),
         models_current_plan=data.models_current_plan,
     )
     if not scenario:
@@ -248,7 +260,40 @@ def update_scenario(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Scenario {scenario_id} not found in workspace {workspace_id}",
         )
-    return scenario
+    return scenario_for_client(storage, scenario)
+
+
+def _overrides_from_client(
+    storage: WorkspaceStorage,
+    workspace_id: str,
+    overrides: Dict[str, Any],
+    saved: Dict[str, Any] | None = None,
+) -> Dict[str, Any]:
+    """A client's config with census paths as stored (#1311).
+
+    ``saved`` is the scenario's stored overrides, when there is one; the
+    workspace's base config is checked after it.
+    """
+    workspace = storage.get_workspace(workspace_id)
+    if workspace is None:
+        return overrides
+    return workspace_paths(storage, workspace_id).config_from_client(
+        overrides, saved, workspace.base_config
+    )
+
+
+def _scenario_overrides_from_client(
+    storage: WorkspaceStorage,
+    workspace_id: str,
+    scenario_id: str,
+    overrides: Dict[str, Any] | None,
+) -> Dict[str, Any] | None:
+    scenario = storage.get_scenario(workspace_id, scenario_id)
+    if overrides is None or scenario is None:
+        return overrides
+    return _overrides_from_client(
+        storage, workspace_id, overrides, scenario.config_overrides
+    )
 
 
 @router.post(

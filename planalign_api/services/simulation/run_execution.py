@@ -20,7 +20,12 @@ from planalign_core.constants import DATABASE_FILENAME
 from ...models.studio_config import validate_studio_config_values
 from ...storage.workspace_storage import WorkspaceStorage
 from ..child_env import build_child_env
-from ..process_groups import IS_POSIX, stop_group_async, wait_group_async
+from ..process_groups import (
+    IS_POSIX,
+    stop_group_async,
+    stop_tree,
+    wait_group_async,
+)
 from ..provenance.capture import ProvenanceRecorder
 from ..sql_security import SQLSecurityError, validate_file_path_for_sql
 from ..telemetry_service import get_telemetry_service
@@ -90,11 +95,31 @@ def _process_group(process: Any) -> Optional[int]:
 
 
 async def stop_process_tree(process: Any, run_id: str) -> bool:
-    """Stop a job process and, on POSIX, everything in its process group."""
+    """Stop a job process and everything it started.
+
+    POSIX signals the run's process group; Windows stops the leader's
+    descendants one by one (:func:`stop_tree`).
+    """
     pgid = _process_group(process)
     if pgid is not None:
         return await _stop_group(process, pgid, run_id)
+    pid = getattr(process, "pid", None)
+    if not IS_POSIX and isinstance(pid, int):
+        return await _stop_windows_tree(process, pid, run_id)
     return await _stop_leader(process, run_id)
+
+
+async def _stop_windows_tree(process: Any, pid: int, run_id: str) -> bool:
+    """Stop the leader and its descendants, then reap the leader."""
+    if not await asyncio.to_thread(stop_tree, pid, CANCEL_GRACE_SECONDS):
+        logger.warning("Could not confirm simulation %s exited", run_id)
+        return False
+    try:
+        await asyncio.wait_for(wait_subprocess(process), timeout=CANCEL_GRACE_SECONDS)
+    except (asyncio.TimeoutError, OSError) as exc:
+        logger.warning("Could not reap simulation %s: %s", run_id, exc)
+        return False
+    return True
 
 
 async def _stop_group(process: Any, pgid: int, run_id: str) -> bool:
