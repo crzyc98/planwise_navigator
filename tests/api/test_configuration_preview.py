@@ -49,7 +49,11 @@ def test_preview_equals_saved_production_merge_and_export(workspace):
     )
     merged = storage.get_merged_config(saved.id, scenario.id)
     assert preview["configuration"] == merged
-    assert preview["engine_variables"] == to_dbt_vars(SimulationConfig(**merged))
+    exported = to_dbt_vars(SimulationConfig(**merged))
+    if "census_parquet_path" in exported:
+        # Shown as the config names it, not as the engine's server path (#1311).
+        exported["census_parquet_path"] = merged["setup"]["census_parquet_path"]
+    assert preview["engine_variables"] == exported
     assert preview["engine_variables"]["new_hire_opt_out_rate"] == 0
 
 

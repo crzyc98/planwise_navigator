@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
 import subprocess
 import sys
@@ -21,6 +20,7 @@ from ..errors import sanitize_job_error
 from ..models.calibration import CalibrationJob
 from .calibration_temp import remove_calibration_scratch
 from .child_env import build_child_env
+from .process_groups import new_session_kwargs
 from .calibration_process import (
     ProcessRegistry,
     _terminate,
@@ -267,7 +267,7 @@ class JobRunner:
                 self.command_factory(directory),
                 cwd=PROJECT_ROOT,
                 env=build_child_env(),
-                start_new_session=os.name == "posix",
+                **new_session_kwargs(),
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 text=True,

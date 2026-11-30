@@ -42,7 +42,11 @@ from ..services.run_health import TieOutLoader, build_run_health, with_census_ti
 from ..services.simulation_service import SimulationService
 from ..services.simulation.result_handlers import find_results_export
 from ..services.artifact_tickets import create_artifact_ticket
-from ..services.client_paths import redact_server_paths, relative_to_root
+from ..services.client_paths import (
+    redact_server_paths,
+    relative_to_root,
+    workspace_paths,
+)
 from ..constants import ARTIFACT_TYPE_MAP, MEDIA_TYPE_MAP
 
 router = APIRouter()
@@ -548,6 +552,15 @@ def list_runs(
     return runs
 
 
+def _config_for_client(
+    storage: WorkspaceStorage, workspace_id: str, config: Any
+) -> Optional[Dict[str, Any]]:
+    """A run or scenario config with its census path relative to the workspace."""
+    if not isinstance(config, dict):
+        return None
+    return workspace_paths(storage, workspace_id).config_for_client(config)
+
+
 @router.get("/{scenario_id}/runs/{run_id}", response_model=RunDetails)
 def get_run(
     scenario_id: str,
@@ -649,7 +662,7 @@ def get_run(
         total_events=metadata.get("events_generated"),
         final_headcount=metadata.get("final_headcount"),
         participation_rate=metadata.get("participation_rate"),
-        config=config,
+        config=_config_for_client(storage, workspace.id, config),
         artifacts=sorted(artifacts, key=lambda a: a.name),
         error_message=_shown_error(metadata.get("error_message")),
     )
@@ -1192,7 +1205,7 @@ def get_run_details(
             final_headcount=final_headcount,
             total_events=total_events,
             participation_rate=participation_rate,
-            config=config,
+            config=_config_for_client(storage, workspace.id, config),
             artifacts=artifacts,
             error_message=error_message,
             storage_path=(

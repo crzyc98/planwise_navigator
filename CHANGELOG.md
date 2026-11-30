@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Studio stays readable on a phone-width window (#1251). Below 640px the sidebar starts collapsed and opens over the page instead of squeezing it; tap outside, press Escape or pick a page to close it. Desktop is unchanged.
 - Optimizer results in Studio now name each candidate's database relative to the optimizer runs folder instead of by its full server path (#1311). The exported results and report on the server still give the full path.
+- Workspace and scenario settings in Studio now show the census file relative to the workspace instead of by its full server path (#1311). Saved settings keep the census where it was, so existing workspaces and their results are unchanged. On Windows, cancelling a simulation, fit, backtest or calibration now also stops the processes it started.
 
 ## [3.7.0] - 2026-11-25
 

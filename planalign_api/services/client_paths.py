@@ -8,6 +8,9 @@ Two tools:
 - :func:`redact_server_paths` replaces server directories in free text (job
   errors, run log lines) with neutral labels. The part of a path below the
   directory is kept, so a traceback still says which file and line.
+- :class:`WorkspacePaths` shows the census path in a workspace or scenario
+  config relative to the workspace, and turns what Studio sends back into the
+  stored value again.
 """
 
 from __future__ import annotations
@@ -16,13 +19,27 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import TYPE_CHECKING, Any
 
 from ..config import get_settings
+from .sql_security import SQLSecurityError, validate_file_path
+
+if TYPE_CHECKING:
+    from ..models.scenario import Scenario
+    from ..storage.workspace_storage import WorkspaceStorage
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# Where a config names its census. The engine reads ``setup``; ``data_sources``
+# is the legacy key Studio still writes alongside it.
+CENSUS_PATH_KEYS: tuple[tuple[str, str], ...] = (
+    ("setup", "census_parquet_path"),
+    ("data_sources", "census_parquet_path"),
+)
 
 # A root this short ("/", "C:\") would relabel every path in a message.
 _MIN_ROOT_LENGTH = 4
@@ -62,6 +79,113 @@ def redact_server_paths(text: str, extra: Sequence[tuple[Path, str]] = ()) -> st
     for pattern, label in _patterns(tuple(extra), _standard_roots()):
         text = pattern.sub(label.replace("\\", r"\\"), text)
     return text
+
+
+@dataclass(frozen=True)
+class WorkspacePaths:
+    """Show a workspace's census path to clients, and take it back.
+
+    The stored config keeps the census as the engine needs it (usually an
+    absolute path). Clients see it relative to the workspace; a census in
+    another workspace reads ``../<workspace id>/...``. Anything outside the
+    workspaces root shows only its file name. A relative path in the stored
+    config (``data/census.parquet`` from the defaults) is shown as stored.
+    """
+
+    workspace_dir: Path
+    workspaces_root: Path
+
+    def census_for_client(self, stored: str) -> str:
+        """The census path as clients see it."""
+        if not Path(stored).is_absolute():
+            # Absolute for the other OS (C:\..., UNC on POSIX): outside the root.
+            foreign = PurePosixPath(stored).is_absolute() or (
+                PureWindowsPath(stored).is_absolute()
+            )
+            return PureWindowsPath(stored).name if foreign else stored
+        resolved, root = _resolved(Path(stored)), _resolved(self.workspaces_root)
+        if not resolved.is_relative_to(root):
+            return PureWindowsPath(stored).name
+        relative = os.path.relpath(resolved, _resolved(self.workspace_dir))
+        return Path(relative).as_posix()
+
+    def census_from_client(self, sent: str, known: Sequence[str]) -> str:
+        """The value to store for a census path a client sent.
+
+        A path shown for one of the ``known`` stored values gets that value
+        back unchanged, so saving an untouched config leaves it as it was. An
+        absolute path is kept as sent (older clients). A relative one is
+        resolved under the workspace and must stay inside the workspaces root;
+        one that leaves it is kept as sent, so the run-time census check
+        refuses it as before. A blank path is kept as sent.
+        """
+        if not sent.strip():
+            return sent
+        for stored in known:
+            if self.census_for_client(stored) == sent:
+                return stored
+        if Path(sent).is_absolute():
+            return sent
+        try:
+            return str(
+                validate_file_path(self.workspace_dir / sent, self.workspaces_root)
+            )
+        except SQLSecurityError:
+            return sent
+
+    def config_for_client(self, config: Mapping[str, Any]) -> dict[str, Any]:
+        """``config`` with its census paths shown relative to the workspace."""
+        return _map_census_paths(config, self.census_for_client)
+
+    def config_from_client(
+        self, config: Mapping[str, Any], *stored: Mapping[str, Any] | None
+    ) -> dict[str, Any]:
+        """``config`` from a client with its census paths as they are stored.
+
+        ``stored`` are the configs the client's copy was shown from: the saved
+        one first, then, for a scenario, the workspace's.
+        """
+        known = [path for saved in stored if saved for path in _census_paths(saved)]
+        return _map_census_paths(
+            config, lambda sent: self.census_from_client(sent, known)
+        )
+
+
+def workspace_paths(storage: WorkspaceStorage, workspace_id: str) -> WorkspacePaths:
+    """:class:`WorkspacePaths` for ``workspace_id`` in ``storage``."""
+    return WorkspacePaths(
+        workspace_dir=storage._workspace_path(workspace_id),
+        workspaces_root=Path(storage.workspaces_root),
+    )
+
+
+def scenario_for_client(storage: WorkspaceStorage, scenario: Scenario) -> Scenario:
+    """``scenario`` with the census path in its overrides shown to clients."""
+    paths = workspace_paths(storage, scenario.workspace_id)
+    return scenario.model_copy(
+        update={"config_overrides": paths.config_for_client(scenario.config_overrides)}
+    )
+
+
+def _census_paths(config: Mapping[str, Any]) -> list[str]:
+    found: list[str] = []
+    for section, key in CENSUS_PATH_KEYS:
+        values = config.get(section)
+        if isinstance(values, Mapping) and isinstance(values.get(key), str):
+            found.append(values[key])
+    return found
+
+
+def _map_census_paths(
+    config: Mapping[str, Any], convert: Callable[[str], str]
+) -> dict[str, Any]:
+    """A copy of ``config`` with each census path passed through ``convert``."""
+    mapped = dict(config)
+    for section, key in CENSUS_PATH_KEYS:
+        values = mapped.get(section)
+        if isinstance(values, Mapping) and isinstance(values.get(key), str):
+            mapped[section] = {**values, key: convert(values[key])}
+    return mapped
 
 
 def _resolved(path: Path) -> Path:
