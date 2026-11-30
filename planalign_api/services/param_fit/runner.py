@@ -47,6 +47,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CANCEL_GRACE_SECONDS = 5.0
 LOG_TAIL_LINES = 400
 IS_POSIX = os.name == "posix"
+# Short: orphan cleanup runs under the job store lock.
+ORPHAN_GRACE_SECONDS = 1.0
 
 # CLI exit codes (planalign_cli/commands/fit.py, backtest.py) -> job error.
 _FIT_EXITS = {
@@ -521,8 +523,8 @@ def terminate_orphan(pid: int, job_id: str) -> None:
             return
         if IS_POSIX:
             os.killpg(pid, signal.SIGKILL)
-        else:
-            stop_tree(pid)
+        elif not stop_tree(pid, ORPHAN_GRACE_SECONDS):
+            logger.warning("Orphaned job %s (pid %s) did not exit", job_id, pid)
     except (psutil.Error, ProcessLookupError, PermissionError) as exc:
         logger.debug("Orphaned job %s (pid %s) not stopped: %s", job_id, pid, exc)
 

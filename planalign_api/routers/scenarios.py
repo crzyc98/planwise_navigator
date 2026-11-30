@@ -271,14 +271,17 @@ def _overrides_from_client(
 ) -> Dict[str, Any]:
     """A client's config with census paths as stored (#1311).
 
-    ``saved`` is the scenario's stored overrides, when there is one; the
-    workspace's base config is checked after it.
+    ``saved`` is the scenario's stored overrides, when there is one. The
+    workspace's base config and every scenario's overrides are checked after
+    it, so a config copied between scenarios keeps its census, even one shown
+    only by its file name.
     """
     workspace = storage.get_workspace(workspace_id)
     if workspace is None:
         return overrides
+    scenarios = [s.config_overrides for s in storage.list_scenarios(workspace_id)]
     return workspace_paths(storage, workspace_id).config_from_client(
-        overrides, saved, workspace.base_config
+        overrides, saved, workspace.base_config, *scenarios
     )
 
 

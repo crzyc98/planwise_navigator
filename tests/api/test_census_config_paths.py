@@ -56,6 +56,26 @@ def test_census_from_client_restores_the_stored_value(tmp_path: Path) -> None:
         assert paths.census_from_client(shown, [stored]) == stored
 
 
+def test_blank_census_from_client_is_kept(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+
+    for blank in ("", "  "):
+        assert paths.census_from_client(blank, []) == blank
+
+
+def test_foreign_absolute_census_shows_only_the_file_name(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+
+    for stored in (
+        r"C:\Users\someone\census.parquet",
+        r"\\server\share\census.parquet",
+        "/srv/data/census.parquet",
+    ):
+        shown = paths.census_for_client(stored)
+        assert shown == "census.parquet"
+        assert paths.census_from_client(shown, [stored]) == stored
+
+
 def test_census_from_client_new_and_refused_paths(tmp_path: Path) -> None:
     paths = _paths(tmp_path)
     root = paths.workspaces_root.resolve()
@@ -185,6 +205,30 @@ def test_scenario_config_round_trip(client: TestClient, tmp_path: Path) -> None:
     assert str(tmp_path) not in merged.text + picked.text
     listed = client.get(f"/api/workspaces/{workspace_id}/scenarios")
     assert str(tmp_path) not in listed.text
+
+
+def test_copying_overrides_between_scenarios_keeps_the_census(
+    client: TestClient, tmp_path: Path
+) -> None:
+    workspace_id, _ = _workspace(client, tmp_path)
+    outside = str(tmp_path / "elsewhere" / "census.parquet")
+    scenarios = f"/api/workspaces/{workspace_id}/scenarios"
+    source = client.post(
+        scenarios, json={"name": "Source", "config_overrides": _census_config(outside)}
+    ).json()
+    target = client.post(scenarios, json={"name": "Target"}).json()
+    shown = source["config_overrides"]
+    assert shown["setup"]["census_parquet_path"] == "census.parquet"
+
+    # Studio's Copy from Scenario: the source's overrides saved into another.
+    copied = client.put(f"{scenarios}/{target['id']}", json={"config_overrides": shown})
+    created = client.post(scenarios, json={"name": "Copy", "config_overrides": shown})
+
+    assert copied.status_code == 200 and created.status_code == 201
+    for scenario_id in (target["id"], created.json()["id"]):
+        scenario_json = tmp_path / "workspaces" / workspace_id / "scenarios"
+        stored = json.loads((scenario_json / scenario_id / "scenario.json").read_text())
+        assert stored["config_overrides"] == _census_config(outside)
 
 
 def test_config_preview_shows_relative_census(

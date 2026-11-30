@@ -153,7 +153,11 @@ def terminate_orphan(pid: int, directory: Path) -> None:
         if not _worker_command_matches(process.cmdline(), directory):
             return
         if not IS_POSIX:
-            stop_tree(pid, CANCEL_GRACE_SECONDS)
+            if not stop_tree(pid, CANCEL_GRACE_SECONDS):
+                # As the POSIX wait does on timeout, so recovery does not
+                # carry on as if the worker stopped.
+                logger.warning("Calibration orphan %s did not exit", pid)
+                raise psutil.TimeoutExpired(CANCEL_GRACE_SECONDS, pid)
             return
         os.killpg(pid, signal.SIGKILL)
         process.wait(timeout=CANCEL_GRACE_SECONDS)

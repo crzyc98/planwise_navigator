@@ -22,7 +22,7 @@ import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from ..config import get_settings
@@ -98,7 +98,11 @@ class WorkspacePaths:
     def census_for_client(self, stored: str) -> str:
         """The census path as clients see it."""
         if not Path(stored).is_absolute():
-            return stored
+            # Absolute for the other OS (C:\..., UNC on POSIX): outside the root.
+            foreign = PurePosixPath(stored).is_absolute() or (
+                PureWindowsPath(stored).is_absolute()
+            )
+            return PureWindowsPath(stored).name if foreign else stored
         resolved, root = _resolved(Path(stored)), _resolved(self.workspaces_root)
         if not resolved.is_relative_to(root):
             return PureWindowsPath(stored).name
@@ -113,8 +117,10 @@ class WorkspacePaths:
         absolute path is kept as sent (older clients). A relative one is
         resolved under the workspace and must stay inside the workspaces root;
         one that leaves it is kept as sent, so the run-time census check
-        refuses it as before.
+        refuses it as before. A blank path is kept as sent.
         """
+        if not sent.strip():
+            return sent
         for stored in known:
             if self.census_for_client(stored) == sent:
                 return stored

@@ -27,7 +27,11 @@ pytestmark = [pytest.mark.fast]
 
 
 def _parent_script(child_pid_file: Path) -> str:
-    """A parent that starts a sleeper ignoring SIGTERM and records its PID."""
+    """A parent that starts a sleeper ignoring SIGTERM and records its PID.
+
+    The PID is written to a temporary name and renamed, so a reader never
+    sees a half-written file.
+    """
     child = (
         "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
         "time.sleep(120)"
@@ -35,7 +39,8 @@ def _parent_script(child_pid_file: Path) -> str:
     return (
         "import subprocess, sys, time; from pathlib import Path; "
         f"c = subprocess.Popen([sys.executable, '-c', {child!r}]); "
-        f"Path({str(child_pid_file)!r}).write_text(str(c.pid)); "
+        f"t = Path({str(child_pid_file)!r} + '.tmp'); t.write_text(str(c.pid)); "
+        f"t.replace({str(child_pid_file)!r}); "
         "time.sleep(120)"
     )
 
@@ -191,7 +196,37 @@ def test_param_fit_orphan_on_windows_stops_the_tree(
     assert stopped.pids == [88]
 
 
+def test_orphans_left_running_on_windows_are_reported(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    graces: list[float] = []
+
+    def survivors(pid: int, grace: float = 0.0) -> bool:
+        graces.append(grace)
+        return False
+
+    for module in (calibration_process, fit_runner):
+        monkeypatch.setattr(module, "IS_POSIX", False)
+        monkeypatch.setattr(module, "stop_tree", survivors)
+    worker = [sys.executable, "-m", calibration_process.WORKER_MODULE, str(tmp_path)]
+    monkeypatch.setattr(
+        calibration_process.psutil, "Process", lambda pid: _orphan(worker)
+    )
+    with pytest.raises(psutil.TimeoutExpired):
+        calibration_process.terminate_orphan(77, tmp_path)
+
+    fit = ["planalign", "fit", "--job", "job-9"]
+    monkeypatch.setattr(fit_runner.psutil, "Process", lambda pid: _orphan(fit))
+    fit_runner.terminate_orphan(88, "job-9")
+
+    assert graces[1] == fit_runner.ORPHAN_GRACE_SECONDS
+    assert "did not exit" in caplog.text
+
+
 def test_new_session_kwargs_per_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(process_groups, "IS_POSIX", True)
     assert process_groups.new_session_kwargs() == {"start_new_session": True}
     monkeypatch.setattr(process_groups, "IS_POSIX", False)
     monkeypatch.setattr(
