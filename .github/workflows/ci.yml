@@ -172,7 +172,10 @@ jobs:
   # needing a real dbt invocation belongs in `test` below, not here.
   fast-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Only a hang should hit this. Slowness warns (FAST_SUITE_WARNING_SECONDS),
+    # and runner speed swings the suite widely; 20 minutes cancelled a healthy
+    # run at 97% (#1344).
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
