@@ -1,5 +1,57 @@
 # Architecture
 
+## System overview
+
+```mermaid
+flowchart LR
+    user([Analyst in a browser])
+    cli([Developer / scheduled job])
+
+    subgraph host["PlanAlign host (on-premises)"]
+        studio["Studio frontend<br/>React + Vite<br/>:5173"]
+        api["Studio API<br/>FastAPI + WebSocket<br/>:8000"]
+        clicmd["planalign CLI"]
+        orch["Orchestrator<br/>planalign_orchestrator"]
+        dbt["dbt project<br/>dbt/"]
+        ws[("Workspaces<br/>workspaces/&lt;ws&gt;/scenarios/&lt;sc&gt;/runs/&lt;run&gt;/<br/>one DuckDB per run")]
+        var[("var/<br/>batch, ensemble, optimizer<br/>and report outputs")]
+        census[("data/<br/>census inputs")]
+    end
+
+    git[(Workspace sync remote<br/>Git, optional)]
+
+    user -->|HTTP| studio
+    studio -->|REST + live telemetry| api
+    cli --> clicmd
+    api --> orch
+    clicmd --> orch
+    orch -->|runs dbt per year, threads 1| dbt
+    dbt -->|reads and writes| ws
+    dbt -->|reads and writes| var
+    census --> orch
+    api -->|config files only| git
+```
+
+Nothing leaves the host except optional workspace sync, which pushes
+configuration files only, never databases or census data (see
+[SECURITY.md](../SECURITY.md)).
+
+## Per-year data flow
+
+```mermaid
+flowchart TB
+    census[Census + config seeds] --> stg["Staging<br/>stg_*"]
+    stg --> found["FOUNDATION<br/>baseline workforce, compensation"]
+    prev[("Year N-1 state<br/>accumulators, snapshot")] --> found
+    found --> gen["EVENT_GENERATION<br/>hire, termination, promotion,<br/>merit, enrollment events"]
+    gen --> events[("fct_yearly_events<br/>immutable event store")]
+    events --> acc["STATE_ACCUMULATION<br/>accumulators, contributions, match"]
+    acc --> snap[("fct_workforce_snapshot<br/>Dec 31 state")]
+    snap --> val["VALIDATION<br/>dbt data-quality tests"]
+    val --> rep["REPORTING<br/>Studio views, exports"]
+    snap -.->|feeds year N+1| prev
+```
+
 ## Package layout
 
 ```
