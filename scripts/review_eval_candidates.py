@@ -3,7 +3,8 @@
 A candidate is a `fix` commit on main where most of the lines it removed were
 added by one earlier PR (the "intro"). That is the same check used to confirm
 the cases in review_eval_cases.json. A person still writes the one-line bug
-description before a candidate becomes a case.
+description before a candidate becomes a case, or records it under "rejected"
+with a reason so it isn't listed again.
 
 Usage: python3 scripts/review_eval_candidates.py [--since 2026-09-01] [--markdown]
 Stdlib only, so CI can run it without installing the project.
@@ -92,8 +93,10 @@ def candidate_for(fix: str, subject: str) -> Candidate | None:
 
 
 def known_fixes() -> set[str]:
+    """Fixes already used as cases or examined and rejected."""
     spec = json.loads(CASES_FILE.read_text(encoding="utf-8"))
-    return {bug["fix"][:8] for case in spec["cases"] for bug in case["bugs"]}
+    cases = {bug["fix"][:8] for case in spec["cases"] for bug in case["bugs"]}
+    return cases | {item["fix"][:8] for item in spec.get("rejected", [])}
 
 
 def find_candidates(since: str) -> list[Candidate]:

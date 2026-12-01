@@ -1,5 +1,5 @@
 {
-  "_comment": "Each case's intro PR added most of the lines its fix later removed (checked with git). Add a case only after confirming the bug's code came from that PR.",
+  "_comment": "Each case's intro PR added most of the lines its fix later removed (checked with git). Add a case only after confirming the bug's code came from that PR. A candidate from review_eval_candidates.py that fails this check goes under rejected, with a reason, so it isn't listed again.",
   "cases": [
     {
       "id": "calibration-limits",
@@ -104,6 +104,28 @@
     {
       "id": "ensemble-panel",
       "sha": "cc351e37"
+    }
+  ],
+  "rejected": [
+    {
+      "fix": "e1eac873",
+      "intro": "c3683054",
+      "reason": "The overlap is resolve_parquet_path moving into a shared helper; the fix extends containment checks to uses #1211 didn't touch."
+    },
+    {
+      "fix": "c99b8bd3",
+      "intro": "27bf4272",
+      "reason": "The removed lines are a validator moved into a shared function; the preview endpoint that accepted two steps in one year came from #1246."
+    },
+    {
+      "fix": "935cbbc6",
+      "intro": "028e9c44",
+      "reason": "Core settings already showed as two rows before #1319, which said so in its description; the overlap is its dc_plan.core_* labels being rekeyed to the engine paths."
+    },
+    {
+      "fix": "72770b4c",
+      "intro": "f9a1aca6",
+      "reason": "In f9a1aca6 the deferral accumulator read the capped synthetic events, so every model saw the same capped rate; the mismatch came when a later commit pointed the accumulator at uncapped census rates."
     }
   ]
 }
