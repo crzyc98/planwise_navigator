@@ -1,0 +1,159 @@
+# Deployment
+
+> **Draft.** This is a starting point. Sections marked `TODO` need details about
+> our environment that aren't in this repository. Replace them before relying
+> on this guide.
+
+How PlanAlign is deployed to a shared server. For a workstation install, see
+[installation.md](installation.md). For operating a running server, see
+[runbook.md](runbook.md).
+
+## Overview
+
+PlanAlign runs entirely on-premises. One host runs:
+
+- the **Studio API** (FastAPI, default port `8000`)
+- the **Studio frontend** (default port `5173`)
+- simulations, which the API starts on the same host and which write one
+  DuckDB file per run under the workspaces directory
+
+There is no external database or message queue, and nothing is sent off the
+host except optional workspace sync to a Git remote. See the
+[architecture diagram](architecture.md#system-overview).
+
+TODO: describe our topology. For example: hostnames, which environments exist
+(dev / UAT / prod), and whether users reach Studio directly or through a
+reverse proxy.
+
+## Server requirements
+
+| Resource | Guidance |
+|----------|----------|
+| OS | Linux (TODO: distribution and version) |
+| Python | 3.12 |
+| Node.js | 20.19+ |
+| Memory | Under 8 GB peak per simulation. Size for the number of simulations allowed to run at once. |
+| Disk | About 1 GB per 50,000 employees per simulated year, times the runs kept per scenario. Studio keeps 3 runs per scenario by default. |
+| CPU | dbt runs single-threaded, so clock speed matters more than core count. |
+
+TODO: our actual server size.
+
+## Service account and file layout
+
+- Run PlanAlign under a dedicated low-privilege account. TODO: account name.
+- TODO: install path for the code, for example `/opt/planalign`.
+- TODO: data paths. Set `PLANALIGN_API_WORKSPACES_ROOT` if workspaces should
+  live outside the checkout, for example on a separate volume.
+- Files PlanAlign creates are readable only by the service account (umask
+  `077`). Set `PLANALIGN_UMASK` only if a group needs access.
+
+## Configuration
+
+Settings come from environment variables, or a `.env` file in the API's working
+directory. Keep secrets out of the repository and out of any `VITE_*` variable,
+because those are compiled into the public frontend bundle.
+
+| Variable | Production value |
+|----------|------------------|
+| `PLANALIGN_API_HOST` | TODO: the address to bind. The default is `127.0.0.1`. |
+| `PLANALIGN_API_TOKEN` | Required beyond loopback. At least 16 characters. TODO: where the secret is stored. |
+| `PLANALIGN_API_CORS_ORIGINS` | TODO: the exact URL users open Studio at. Never `*`. |
+| `PLANALIGN_API_ALLOWED_HOSTS` | TODO: the DNS names the API is reached by. |
+| `PLANALIGN_STUDIO_ALLOWED_HOSTS` | TODO: the DNS names the frontend is reached by. |
+| `PLANALIGN_API_WORKSPACES_ROOT` | TODO, if not the default `workspaces/`. |
+| `PLANALIGN_API_STORAGE_LIMIT_GB` | TODO. The default is `10`. Health warns above 90%. |
+| `PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS` | `1` unless the server has the memory for more. |
+| `PLANALIGN_API_ALLOW_PROJECT_DB_FALLBACK` | Leave unset. |
+
+Follow the hardening checklist in [SECURITY.md](../SECURITY.md#hardening-checklist-for-non-local-deployments).
+
+## Serving the frontend
+
+TODO: decide how the frontend is served in production. Today `planalign studio`
+runs the Vite development server, which works but isn't intended for production
+traffic. The options:
+
+- Keep `planalign studio` behind a reverse proxy (simplest, current behavior).
+- Build the frontend (`npm run build` in `planalign_studio/`) and serve the
+  static files from the reverse proxy, which also forwards `/api` and `/ws` to
+  the API. This needs a check that Studio works when served this way.
+
+## TLS and reverse proxy
+
+The API serves plain HTTP. Put a reverse proxy (TODO: nginx, Caddy, or the
+corporate load balancer) in front to terminate TLS. The proxy must:
+
+- forward `/api/*` and the WebSocket paths `/ws/*` to the API, with WebSocket
+  upgrade enabled
+- pass the original `Host` header, which must appear in
+  `PLANALIGN_API_ALLOWED_HOSTS`
+
+TODO: proxy config, certificate source and renewal.
+
+## Authentication
+
+Studio uses one shared token (`PLANALIGN_API_TOKEN`). Users enter it once per
+browser session.
+
+TODO: if single sign-on is required, describe the plan. The API has no SSO
+support today, so SSO would sit in the reverse proxy in front of the token.
+
+## Process management
+
+TODO: how the service is started and kept running (systemd, supervisor, or
+another tool), with the unit file. The API logs to stdout, so the process
+manager should capture it.
+
+```ini
+# Example systemd unit. Adjust paths, user and environment before use.
+[Unit]
+Description=PlanAlign Studio
+After=network.target
+
+[Service]
+User=TODO
+WorkingDirectory=TODO
+EnvironmentFile=TODO
+ExecStart=TODO/.venv/bin/planalign studio --no-browser
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## Release process
+
+TODO: how a release reaches the server (for example a CI/CD job, or a manual
+checkout of a release tag). Releases are tagged automatically when the
+`chore(release)` PR merges (see [VERSIONING_GUIDE.md](VERSIONING_GUIDE.md)).
+
+The manual steps are in the runbook under
+[Upgrades and rollback](runbook.md#upgrades-and-rollback).
+
+## Firewall and network
+
+- TODO: which client networks may reach the Studio ports.
+- Outbound access is only needed for workspace sync (if used) and for
+  installing packages during deployment. To use workspace sync with an internal
+  Git server, set `PLANALIGN_API_GIT_REMOTE_ALLOWED_HOSTS` and
+  `PLANALIGN_API_GIT_REMOTE_ALLOW_PRIVATE_NETWORKS=true`.
+
+## Backups and monitoring
+
+- Backups: see [runbook.md](runbook.md#backups). TODO: schedule, destination,
+  retention and who checks restores.
+- Monitoring: poll `GET /api/health`. TODO: which monitoring tool and who gets
+  alerted.
+
+## Deployment checklist
+
+- [ ] Server provisioned with Python 3.12 and Node.js 20.19+
+- [ ] Service account created
+- [ ] Code installed at a release tag ([installation.md](installation.md) steps 1–2)
+- [ ] Environment variables set, token stored in the secret store
+- [ ] Reverse proxy with TLS configured
+- [ ] Service starts on boot and restarts on failure
+- [ ] `GET /api/health` returns `healthy: true` through the proxy
+- [ ] A test simulation completes in Studio
+- [ ] Backups scheduled and one restore tested
+- [ ] Monitoring alert configured

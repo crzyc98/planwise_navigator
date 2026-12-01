@@ -125,105 +125,29 @@ planalign/
 
 ## Getting Started
 
-### Prerequisites
-
-- **Python 3.12**
-- **Node.js 20.19+** (for the PlanAlign Studio frontend)
-- Employee census data
-- On-premises deployment environment
-
-### Installation
-
-**macOS/Linux (uv, recommended):**
+You need Python 3.12 and Node.js 20.19+. Full steps for macOS, Linux and
+Windows, plus configuration, are in [docs/installation.md](docs/installation.md).
 
 ```bash
-git clone <repository-url> planalign
-cd planalign
-
-uv venv .venv --python 3.12
-source .venv/bin/activate
+uv venv .venv --python 3.12 && source .venv/bin/activate
 uv pip install -e ".[dev]"
+(cd dbt && dbt deps)
+(cd planalign_studio && npm install)
+planalign health
+planalign studio
 ```
 
-**macOS/Linux (pip):**
+## Documentation
 
-```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -e ".[dev]"
-```
-
-**Windows (PowerShell):**
-
-```powershell
-winget install --id Python.Python.3.12 -e   # then restart the terminal
-git clone <repository-url> planalign
-cd planalign
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install --upgrade pip
-pip install -e ".[dev]"
-```
-
-**Then, for all platforms:**
-
-```bash
-# dbt packages
-cd dbt && dbt deps && cd ..
-
-# Frontend dependencies (required for PlanAlign Studio)
-cd planalign_studio && npm install && cd ..
-```
-
-### Configuration
-
-1. **dbt profile** — `~/.dbt/profiles.yml` (Windows: `%USERPROFILE%\.dbt\profiles.yml`):
-
-```yaml
-planalign_engine:
-  target: dev
-  outputs:
-    dev:
-      type: duckdb
-      path: "{{ env_var('DATABASE_PATH') }}"
-      threads: 1
-```
-
-The profile name must match `profile` in `dbt/dbt_project.yml`. This example
-requires an explicit `DATABASE_PATH`, so direct dbt commands use the database
-you select. To verify this user profile from `dbt/`, run:
-
-```bash
-DATABASE_PATH=/absolute/path/to/isolated/setup-check.duckdb \
-  dbt debug --profiles-dir "$HOME/.dbt"
-```
-
-Create the database's parent directory first. Use a fresh path for validation.
-The repository also ships `dbt/profiles.yml`: `dbt debug --profiles-dir .` from `dbt/` explicitly selects that separate profile path. It
-honors `DATABASE_PATH` but defaults to the shared dev database when unset.
-
-2. **Simulation parameters** — `config/simulation_config.yaml`:
-
-```yaml
-start_year: 2025
-end_year: 2029
-target_growth_rate: 0.03
-total_termination_rate: 0.12
-new_hire_termination_rate: 0.25
-random_seed: 42
-```
-
-3. **Verify the installation**:
-
-```bash
-planalign --version
-planalign health          # system readiness check
-planalign validate        # configuration validation
-cd dbt
-DATABASE_PATH=/absolute/path/to/isolated/setup-check.duckdb \
-  dbt debug --profiles-dir "$HOME/.dbt"  # user-profile connection check
-```
+| Document | What it covers |
+|----------|----------------|
+| [Installation](docs/installation.md) | Prerequisites, setup, configuration, verifying the install |
+| [Architecture](docs/architecture.md) | System and data-flow diagrams, packages, pipeline, dbt layers |
+| [Deployment](docs/deployment.md) | Running PlanAlign on a shared server (draft) |
+| [Runbook](docs/runbook.md) | Start/stop, health checks, logs, common problems, backups, upgrades |
+| [Development](docs/development.md) | Tests, dbt workflow, validating changes |
+| [Data model](docs/data-model.md) | Event types and key tables |
+| [SECURITY.md](SECURITY.md) | Security model and hardening checklist |
 
 ## Running the Platform
 
@@ -396,22 +320,14 @@ cd dbt && dbt compile
 
 ## Deployment
 
-- **On-premises only** — no cloud data transfer; Studio and API default to loopback binding
-- **Production**: on-premises Linux server, persistent DuckDB with backups, systemd/supervisor process management, cron-driven `planalign batch` automation
-- **Security posture**: see [SECURITY.md](SECURITY.md) for the API auth boundary, network defaults, data handling, and vulnerability reporting
+PlanAlign runs on-premises only. See [docs/deployment.md](docs/deployment.md)
+for server setup and [docs/runbook.md](docs/runbook.md) for operating it.
 
 ## Troubleshooting
 
-| Problem | Fix |
-|---------|-----|
-| `ModuleNotFoundError` | Activate the venv: `source .venv/bin/activate` |
-| `Conflicting lock is held` | Close IDE/DBeaver database connections; `planalign health` detects locks |
-| Duplicate enrollment events | Use the temporal accumulator models; never create `int_*` → `fct_*` circular reads |
-| `Maximum number of tokens exceeded (10000)` on Year 2+ | Auto-fixed on first `import planalign_orchestrator` (installs a sqlparse `.pth` override) |
-| Confusing query results from `dbt/simulation.duckdb` | The shared dev DB may be half-built; validate in an isolated database instead |
-| Database path confusion | `python -c "from planalign_orchestrator.config import get_database_path; print(get_database_path())"` |
-
-For diagnostics: `planalign health`, `planalign status --detailed`, `planalign validate`, `dbt debug`, and `--verbose` on any command.
+See [Common problems](docs/runbook.md#common-problems) in the runbook. For
+diagnostics, run `planalign health`, `planalign status --detailed` or
+`planalign validate`, or add `--verbose` to any command.
 
 ## Further Reading
 
