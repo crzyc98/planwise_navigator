@@ -29,6 +29,14 @@ SCANNED = (
     ROOT / "planalign_orchestrator" / "utils.py",
     ROOT / "planalign_orchestrator" / "calibration_runner.py",
     ROOT / "planalign_orchestrator" / "excel_exporter.py",
+    # Read-only connects the API does not reach in-process; listed so a new
+    # one is reviewed. The API imports only errors/report/split from
+    # planalign_backtest; simulate/predicted run in the param-fit child process.
+    ROOT / "planalign_backtest" / "simulate.py",
+    ROOT / "planalign_backtest" / "predicted.py",
+    ROOT / "planalign_orchestrator" / "change_validation.py",
+    ROOT / "planalign_orchestrator" / "state_pipeline_validation.py",
+    ROOT / "planalign_cli" / "commands" / "analyze.py",
 )
 
 # Module-level duckdb functions that run SQL on the shared default connection.
@@ -69,6 +77,15 @@ ALLOWED: dict[str, int] = {
     # The engine's own read-write connections (dbt and engine code legitimately
     # read the census Parquet); read-only pools use the locked connect.
     "planalign_orchestrator/utils.py": 1,
+    # Not reached in the API process (see SCANNED): the param-fit child process
+    # reads seed databases it just simulated, and CLI-only commands
+    # (`planalign validate-change`, state-pipeline validation, `analyze`) read
+    # databases the operator names.
+    "planalign_backtest/simulate.py": 2,
+    "planalign_backtest/predicted.py": 1,
+    "planalign_orchestrator/change_validation.py": 4,
+    "planalign_orchestrator/state_pipeline_validation.py": 2,
+    "planalign_cli/commands/analyze.py": 1,
     # Calibration's own scratch copy: deletes the rows each evaluation rebuilds,
     # in the calibration worker process. Sources are checked before copying.
     "planalign_orchestrator/calibration_runner.py": 1,

@@ -34,6 +34,7 @@ from planalign_orchestrator.calibration_runner import (
 )
 from planalign_orchestrator.calibration_worker import WorkerRequest
 from planalign_orchestrator.exceptions import ConfigurationError
+from planalign_core.duckdb_access import ResultDatabaseAccessError
 from planalign_api.services.calibration_temp import (
     create_calibration_temp_dir,
     remove_calibration_scratch,
@@ -337,7 +338,6 @@ def _materialize_target(
         start_year=start_year,
         end_year=end_year,
     )
-    _require_calibration_source(source_database)
     _require_queue_capacity()
     work_dir = create_calibration_temp_dir()
     config_file = work_dir / "calibration_config.yaml"
@@ -350,6 +350,12 @@ def _materialize_target(
             status_code=409,
             detail="The matched simulation database could not be copied for calibration.",
         )
+    try:
+        # Check the copy calibration will use, so nothing changes in between.
+        _require_calibration_source(database_file)
+    except HTTPException:
+        _remove_temp_config(config_file)
+        raise
     return _ResolvedTarget(
         config_path=config_file,
         database_path=database_file,
@@ -372,15 +378,24 @@ def _write_temp_config(config: Dict[str, Any], target: Path) -> None:
         yaml.safe_dump(config, stream, default_flow_style=False)
 
 
-def _require_calibration_source(source: Path) -> None:
-    """Check the matched database on a locked connection before copying it."""
+def _require_calibration_source(database: Path) -> None:
+    """Check, on a locked connection, that calibration may read ``database``."""
     try:
-        require_base_tables(source)
-    except (ConfigurationError, duckdb.Error) as exc:
-        logger.warning("Calibration source %s refused: %s", source, exc)
+        require_base_tables(database)
+    except (ConfigurationError, ResultDatabaseAccessError) as exc:
+        logger.warning("Calibration source %s refused: %s", database, exc)
         raise HTTPException(
             status_code=409,
             detail="The matched simulation database cannot be used for calibration.",
+        ) from exc
+    except duckdb.Error as exc:  # locked, or not yet fully written
+        logger.warning("Calibration source %s unreadable: %s", database, exc)
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "The matched simulation database is busy or could not be read. "
+                "Try again shortly."
+            ),
         ) from exc
 
 

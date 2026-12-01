@@ -7,6 +7,7 @@ fails without returning the secret or naming its path.
 
 from __future__ import annotations
 
+import pickle
 from pathlib import Path
 
 import duckdb
@@ -14,6 +15,8 @@ import pytest
 from fastapi import HTTPException
 
 from planalign_core.duckdb_access import (
+    ACCESS_REFUSED_MESSAGE,
+    LINKED_FILE_MESSAGE,
     ResultDatabaseAccessError,
     SIDECAR_SUFFIXES,
     connect_locked,
@@ -214,24 +217,62 @@ def test_cleanup_skips_views_and_cannot_read_files(
 # --- 6. Read-only connection pools --------------------------------------------
 
 
-def test_read_only_pool_is_locked(tmp_path: Path, secret_file: Path) -> None:
-    from planalign_orchestrator.utils import DatabaseConnectionManager
-
+@pytest.fixture
+def snapshot_view_run(tmp_path: Path, secret_file: Path) -> Path:
     database = tmp_path / "run.duckdb"
     with duckdb.connect(str(database)) as conn:
         conn.execute(
             "CREATE VIEW fct_workforce_snapshot AS SELECT content AS employee_id "
             f"FROM {_read_text(secret_file)}"
         )
-    with DatabaseConnectionManager(database, read_only=True) as manager:
+    return database
+
+
+@pytest.mark.parametrize("deterministic", [True, False])
+def test_read_only_pool_is_locked(snapshot_view_run: Path, deterministic: bool) -> None:
+    from planalign_orchestrator.utils import DatabaseConnectionManager
+
+    with DatabaseConnectionManager(
+        snapshot_view_run, read_only=True, deterministic=deterministic
+    ) as manager:
         with manager.get_connection() as conn:
             with pytest.raises(duckdb.PermissionException):
                 conn.execute("SELECT * FROM fct_workforce_snapshot").fetchall()
             with pytest.raises(duckdb.InvalidInputException):
                 conn.execute("SET lock_configuration = false")
-        # Coexists in-process with the API's locked readers of the same file.
-        with open_result_database(database) as reader:
+
+
+def test_deterministic_read_only_pool_is_bounded(snapshot_view_run: Path) -> None:
+    """The Studio Excel export worker stays single-threaded and memory-bounded."""
+    from planalign_orchestrator.utils import DatabaseConnectionManager
+
+    with DatabaseConnectionManager(snapshot_view_run, read_only=True) as manager:
+        with manager.get_connection() as conn:
+            threads, memory = conn.execute(
+                "SELECT current_setting('threads'), current_setting('memory_limit')"
+            ).fetchone()  # type: ignore[misc]
+        assert threads == 1
+        assert memory.replace(" ", "").upper().startswith(("1GB", "953.6MIB"))
+        # The exporter's own connection to the same file uses the same settings.
+        with open_result_database(
+            snapshot_view_run, extra_config=manager.read_only_extra_config
+        ) as reader:
             reader.execute("SELECT 1").fetchone()
+
+
+def test_non_deterministic_read_only_pool_coexists_with_api_readers(
+    snapshot_view_run: Path,
+) -> None:
+    from planalign_orchestrator.utils import DatabaseConnectionManager
+
+    with DatabaseConnectionManager(
+        snapshot_view_run, read_only=True, deterministic=False
+    ) as manager:
+        assert manager.read_only_extra_config is None
+        with manager.get_connection() as conn:
+            conn.execute("SELECT 1").fetchone()
+            with open_result_database(snapshot_view_run) as reader:
+                reader.execute("SELECT 1").fetchone()
 
 
 # --- 7. Calibration --------------------------------------------------------------
@@ -273,3 +314,67 @@ def test_calibration_reads_are_locked(tmp_path: Path, secret_file: Path) -> None
     Path(f"{database}.wal.recovery").symlink_to(secret_file)
     with pytest.raises(ResultDatabaseAccessError):
         _existing_table_names(database)
+
+
+def test_dc_prerequisite_view_does_not_count_and_is_refused(
+    tmp_path: Path, secret_file: Path
+) -> None:
+    from planalign_orchestrator.calibration_runner import (
+        DC_PREREQUISITE_TABLES,
+        _existing_table_names,
+        verify_dc_prerequisites,
+    )
+    from planalign_orchestrator.exceptions import ConfigurationError
+
+    database = tmp_path / "calibration.duckdb"
+    viewed = DC_PREREQUISITE_TABLES[0]
+    with duckdb.connect(str(database)) as conn:
+        for table in DC_PREREQUISITE_TABLES[1:]:
+            conn.execute(f"CREATE TABLE {table} AS SELECT 1 AS x")
+        conn.execute(
+            f"CREATE VIEW {viewed} AS SELECT content FROM {_read_text(secret_file)}"
+        )
+    assert viewed not in _existing_table_names(database)
+    with pytest.raises(ConfigurationError) as raised:
+        verify_dc_prerequisites(database)
+    assert viewed in str(raised.value)
+    _assert_path_free(raised.value, secret_file)
+
+
+def test_calibration_source_errors_are_mapped(tmp_path: Path) -> None:
+    from planalign_api.routers.calibration import _require_calibration_source
+
+    not_a_database = tmp_path / "partial.duckdb"
+    not_a_database.write_bytes(b"not a duckdb file")
+    with pytest.raises(HTTPException) as busy:
+        _require_calibration_source(not_a_database)
+    assert busy.value.status_code == 409
+    assert "busy" in str(busy.value.detail)
+
+    real = tmp_path / "real.duckdb"
+    duckdb.connect(str(real)).close()
+    linked = tmp_path / "linked.duckdb"
+    linked.symlink_to(real)
+    with pytest.raises(HTTPException) as unusable:
+        _require_calibration_source(linked)
+    assert "cannot be used" in str(unusable.value.detail)
+
+
+# --- Error type ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("message", [ACCESS_REFUSED_MESSAGE, LINKED_FILE_MESSAGE])
+def test_access_error_pickles(message: str) -> None:
+    error = ResultDatabaseAccessError(message)
+    restored = pickle.loads(pickle.dumps(error))
+    assert type(restored) is ResultDatabaseAccessError
+    assert str(restored) == message
+    assert isinstance(restored, duckdb.Error)
+
+
+def test_linked_file_has_its_own_message(normal_db: Path, secret_file: Path) -> None:
+    _link_sidecar(normal_db, ".wal", secret_file)
+    with pytest.raises(ResultDatabaseAccessError) as raised:
+        with open_result_database(normal_db):
+            pass
+    assert str(raised.value) == LINKED_FILE_MESSAGE

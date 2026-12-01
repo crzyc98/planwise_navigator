@@ -72,6 +72,55 @@ EMPLOYEE_YEAR_TABLES: List[str] = [
     "fct_workforce_snapshot",
 ]
 
+# Relations a calibration reads from its database as-is -- before rebuilding
+# them, or never -- with the engine's ordinary connections, which can read
+# files. Each must be a base table, not a view (#1353).
+#
+# The comp-only dbt build ref()s these without selecting them (calibration runs
+# no `dbt seed`). tests/unit/orchestrator/test_calibration_source_relations.py
+# derives this set from the dbt manifest and fails when the build reads more.
+CALIBRATION_DBT_INPUTS: tuple[str, ...] = (
+    "comp_levers",
+    "comp_targets",
+    "config_age_bands",
+    "config_cola_by_year",
+    "config_irs_limits",
+    "config_job_levels",
+    "config_new_hire_age_distribution",
+    "config_promotion_hazard_age_multipliers",
+    "config_promotion_hazard_base",
+    "config_promotion_hazard_tenure_multipliers",
+    "config_raise_timing_distribution",
+    "config_raises_hazard",
+    "config_tenure_bands",
+    "config_termination_hazard_age_multipliers",
+    "config_termination_hazard_base",
+    "config_termination_hazard_tenure_multipliers",
+    "config_timing_validation_rules",
+    "scenario_meta",
+    *DC_PREREQUISITE_TABLES,
+    "int_reenrollment_sweep_candidates",
+    "enrollment_decision_projection",
+    "workforce_state_projection",
+)
+# Read or emptied by calibration's own Python before its first rebuild: the
+# baseline cost read, the year reset, run provenance, and the prior-state
+# projections (EnrollmentDecisionProjection, WorkforceStateProjection).
+CALIBRATION_PYTHON_INPUTS: tuple[str, ...] = (
+    *EMPLOYEE_YEAR_TABLES,
+    "fct_yearly_events",
+    "int_baseline_workforce",
+    "int_enrollment_state_accumulator",
+    "int_workforce_state_accumulator",
+    "int_plan_design_assignment_accumulator",
+    "run_metadata",
+    "enrollment_decision_projection",
+    "workforce_state_projection",
+)
+CALIBRATION_SOURCE_RELATIONS: frozenset[str] = frozenset(
+    CALIBRATION_DBT_INPUTS + CALIBRATION_PYTHON_INPUTS
+)
+
 
 # ---------------------------------------------------------------------------
 # Entities (see data-model.md)
@@ -256,6 +305,7 @@ def verify_dc_prerequisites(database_path: Path) -> None:
             resolution_hints=[_build_baseline_hint(database_path)],
         )
 
+    require_base_tables(database_path)
     existing = _existing_table_names(database_path)
     missing = [t for t in DC_PREREQUISITE_TABLES if t not in existing]
     if missing:
@@ -267,11 +317,9 @@ def verify_dc_prerequisites(database_path: Path) -> None:
 
 
 def require_base_tables(database_path: Path) -> None:
-    """Refuse a source whose relations calibration reads directly aren't tables.
+    """Refuse a database where a relation calibration reads as-is is a view.
 
-    Run on the source before it is copied: calibration reads and deletes rows
-    in these relations with ordinary connections, so they must hold data, not
-    view definitions.
+    Run on the calibration copy itself (the file calibration will use).
     """
     with open_result_database(database_path) as conn:
         kinds = dict(
@@ -282,7 +330,7 @@ def require_base_tables(database_path: Path) -> None:
         )
     not_tables = sorted(
         name
-        for name in EMPLOYEE_YEAR_TABLES
+        for name in CALIBRATION_SOURCE_RELATIONS
         if name in kinds and kinds[name] != "BASE TABLE"
     )
     if not_tables:
@@ -292,9 +340,11 @@ def require_base_tables(database_path: Path) -> None:
 
 
 def _existing_table_names(database_path: Path) -> set[str]:
+    """Base tables only: a view standing in for a prerequisite doesn't count."""
     with open_result_database(database_path) as conn:
         rows = conn.execute(
-            "SELECT table_name FROM information_schema.tables"
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_type = 'BASE TABLE'"
         ).fetchall()
     return {row[0] for row in rows}
 

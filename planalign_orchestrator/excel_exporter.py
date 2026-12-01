@@ -36,7 +36,7 @@ from planalign_core.constants import (
     TABLE_FCT_WORKFORCE_SNAPSHOT,
     TABLE_FCT_YEARLY_EVENTS,
 )
-from planalign_core.duckdb_access import open_result_database
+from planalign_core.duckdb_access import ConfigValue, open_result_database
 from planalign_core.spreadsheet_safety import neutralize_formula
 from .utils import DatabaseConnectionManager
 
@@ -481,14 +481,22 @@ class ExcelExporter:
             attribution = self._sanitize_for_excel(attribution)
             self._write_formatted_sheet(writer, "Variance_Attribution", attribution)
 
-    @staticmethod
+    def _read_extra_config(self) -> Optional[Dict[str, ConfigValue]]:
+        """Match a read-only pool's settings: DuckDB refuses a second connection
+        to the same file (the batch ensemble workbook) with different ones."""
+        if isinstance(self.db_manager, DatabaseConnectionManager):
+            return self.db_manager.read_only_extra_config
+        return None
+
     def _read_ensemble_distributions(
-        ensemble_db_path: Optional[Path],
+        self, ensemble_db_path: Optional[Path]
     ) -> Optional[pd.DataFrame]:
         """Read aggregate values through a short-lived read-only connection."""
         if ensemble_db_path is None or not ensemble_db_path.exists():
             return None
-        with open_result_database(ensemble_db_path) as conn:
+        with open_result_database(
+            ensemble_db_path, extra_config=self._read_extra_config()
+        ) as conn:
             present = conn.execute(
                 "SELECT 1 FROM information_schema.tables "
                 "WHERE table_schema = 'main' AND table_name = ? LIMIT 1",
@@ -503,14 +511,15 @@ class ExcelExporter:
                 "ORDER BY metric, simulation_year"
             ).df()
 
-    @staticmethod
     def _read_ensemble_attribution(
-        ensemble_db_path: Optional[Path],
+        self, ensemble_db_path: Optional[Path]
     ) -> Optional[pd.DataFrame]:
         """Read attribution evidence when the ensemble completed that opt-in step."""
         if ensemble_db_path is None or not ensemble_db_path.exists():
             return None
-        with open_result_database(ensemble_db_path) as conn:
+        with open_result_database(
+            ensemble_db_path, extra_config=self._read_extra_config()
+        ) as conn:
             present = conn.execute(
                 "SELECT 1 FROM information_schema.tables "
                 "WHERE table_schema = 'main' AND table_name = ? LIMIT 1",

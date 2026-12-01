@@ -35,11 +35,22 @@ LOCKED_READ_CONFIG: Final[dict[str, ConfigValue]] = {
     "enable_external_access": False,
     "lock_configuration": True,
 }
+# Bounded, reproducible settings for a read-only export that is the only
+# connection its process holds to the file (see ``open_result_database``).
+BOUNDED_READ_CONFIG: Final[dict[str, ConfigValue]] = {
+    "threads": 1,
+    "preserve_insertion_order": True,
+    "memory_limit": "1GB",
+}
 # Paths DuckDB lets a connection to ``<db>`` reach even with external access off.
 SIDECAR_SUFFIXES: Final = ("", ".wal", ".wal.recovery", ".wal.checkpoint", ".tmp")
 
 ACCESS_REFUSED_MESSAGE: Final = (
     "Result database is not readable: it refers to data outside the database"
+)
+LINKED_FILE_MESSAGE: Final = (
+    "Result database is not readable: the database or one of its companion "
+    "files (.wal, .tmp) is a symbolic link"
 )
 
 
@@ -47,11 +58,13 @@ class ResultDatabaseAccessError(duckdb.Error):
     """A result database asked for, or links to, a file outside itself.
 
     It subclasses ``duckdb.Error`` so existing "database unreadable" handling
-    applies unchanged; its message never includes a path.
+    applies unchanged. Raise it only with one of this module's messages, which
+    never include a path. The message is its only argument, so it pickles
+    (it can cross the Excel export worker's process boundary).
     """
 
-    def __init__(self) -> None:
-        super().__init__(ACCESS_REFUSED_MESSAGE)
+    def __init__(self, message: str = ACCESS_REFUSED_MESSAGE) -> None:
+        super().__init__(message)
 
 
 @contextmanager
@@ -70,7 +83,7 @@ def require_no_linked_sidecars(path: Path | str) -> None:
         candidate = Path(f"{path}{suffix}")
         if candidate.is_symlink():
             logger.warning("Refused result database with linked file %s", candidate)
-            raise ResultDatabaseAccessError()
+            raise ResultDatabaseAccessError(LINKED_FILE_MESSAGE)
 
 
 def connect_locked(
@@ -96,14 +109,25 @@ def connect_locked_read_only(path: Path | str) -> duckdb.DuckDBPyConnection:
 
 
 @contextmanager
-def open_result_database(path: Path | str) -> Iterator[duckdb.DuckDBPyConnection]:
+def open_result_database(
+    path: Path | str, *, extra_config: dict[str, ConfigValue] | None = None
+) -> Iterator[duckdb.DuckDBPyConnection]:
     """Yield a locked read-only connection to ``path`` and close it afterwards.
 
     DuckDB's refusals, at connect time or in any query run inside the block,
     are re-raised as the path-free :class:`ResultDatabaseAccessError`.
+
+    Every connection one process holds to the same database file must use the
+    same settings: DuckDB shares one instance per file and refuses a second
+    connection with different settings (``ConnectionException: ... different
+    configuration than existing connections``). So every in-process reader of
+    a result database uses this locked configuration, with no extra settings.
+    ``extra_config`` (e.g. :data:`BOUNDED_READ_CONFIG`) is only for a process
+    whose every connection to the file passes the same extras, such as the
+    Excel export worker.
     """
     with refused_access_as_error(path):
-        connection = connect_locked_read_only(path)
+        connection = connect_locked(path, extra_config=extra_config)
         try:
             yield connection
         finally:
@@ -145,5 +169,10 @@ def connect_sandboxed_memory(
 
 
 def _wal_paths(paths: Iterable[Path]) -> list[str]:
-    """Each database path plus the ``.wal`` DuckDB checks when attaching it."""
+    """Each database path plus the ``.wal`` DuckDB checks when attaching it.
+
+    ``.wal.recovery`` and ``.wal.checkpoint`` are left out: on DuckDB 2.0.0 a
+    read-only open or ATTACH ignores them (only read-write recovery uses them),
+    with or without these settings. They are still symlink-checked.
+    """
     return [str(p) + suffix for p in paths for suffix in ("", ".wal")]
