@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Scenario Diff headcount chart is now labelled "Headcount (employed during year)". It counts everyone employed at any point in the year, including people who left, so it runs higher than year-end active headcount.
 - Installing from `requirements.txt` now gives the same packages as `pyproject.toml`: it adds the PDF and PowerPoint report libraries (WeasyPrint, python-pptx) and picks the Tableau export version that has macOS wheels on a Mac. The README's technology table no longer lists out-of-date versions.
 
 ## [3.8.0] - 2026-11-30
