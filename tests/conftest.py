@@ -5,7 +5,6 @@ Pytest Configuration for PlanAlign Engine Testing
 Root conftest.py - delegates to tests/utils/ for reusable components.
 """
 
-import gc
 import hashlib
 import os
 from collections.abc import Iterator
@@ -173,11 +172,6 @@ def pytest_runtest_setup(item):
     """Setup for each test run."""
     warnings.filterwarnings("ignore", category=DeprecationWarning)
     warnings.filterwarnings("ignore", category=FutureWarning)
-
-
-def pytest_runtest_teardown(item):
-    """Teardown after each test run."""
-    gc.collect()
 
 
 def pytest_sessionstart(session):
