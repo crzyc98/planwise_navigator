@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
@@ -41,7 +42,8 @@ def _make_workspace_storage(
     census.write_bytes(b"pii-safe-test-census")
     run_id = str(uuid4())
     source_db = ws_dir / "source.duckdb"
-    source_db.write_bytes(b"source-db")
+    # Calibration opens the source (locked) before copying it.
+    duckdb.connect(str(source_db)).close()
     base_config = {
         "setup": {"census_parquet_path": "census.parquet"},
         "simulation": {
@@ -348,7 +350,8 @@ def test_workspace_config_flows_to_runner(
     census.write_bytes(b"pii-safe-test-census")
     run_id = str(uuid4())
     source_db = tmp_path / "source.duckdb"
-    source_db.write_bytes(b"source-db")
+    # Calibration opens the source (locked) before copying it.
+    duckdb.connect(str(source_db)).close()
 
     class _Workspace:
         base_config = {

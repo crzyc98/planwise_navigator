@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
+import duckdb
 import yaml  # type: ignore[import]
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
@@ -29,8 +30,10 @@ from planalign_orchestrator.calibration_optimizer import (
 from planalign_orchestrator.calibration_runner import (
     CalibrationParameterSet,
     CalibrationRun,
+    require_base_tables,
 )
 from planalign_orchestrator.calibration_worker import WorkerRequest
+from planalign_orchestrator.exceptions import ConfigurationError
 from planalign_api.services.calibration_temp import (
     create_calibration_temp_dir,
     remove_calibration_scratch,
@@ -334,6 +337,7 @@ def _materialize_target(
         start_year=start_year,
         end_year=end_year,
     )
+    _require_calibration_source(source_database)
     _require_queue_capacity()
     work_dir = create_calibration_temp_dir()
     config_file = work_dir / "calibration_config.yaml"
@@ -366,6 +370,18 @@ def _materialize_target(
 def _write_temp_config(config: Dict[str, Any], target: Path) -> None:
     with target.open("w", encoding="utf-8") as stream:
         yaml.safe_dump(config, stream, default_flow_style=False)
+
+
+def _require_calibration_source(source: Path) -> None:
+    """Check the matched database on a locked connection before copying it."""
+    try:
+        require_base_tables(source)
+    except (ConfigurationError, duckdb.Error) as exc:
+        logger.warning("Calibration source %s refused: %s", source, exc)
+        raise HTTPException(
+            status_code=409,
+            detail="The matched simulation database cannot be used for calibration.",
+        ) from exc
 
 
 def _copy_calibration_database(source: Path, work_dir: Path) -> Path:

@@ -119,8 +119,9 @@ class TestCleanupYearsOutsideRange:
     def test_rolls_back_all_deletes_when_later_table_fails(self, tmp_path):
         database = self._create_db_with_table(tmp_path)
         with duckdb.connect(str(database)) as connection:
+            # A later table whose DELETE fails: its years can't be compared.
             connection.execute(
-                "CREATE VIEW fct_yearly_events AS SELECT 2024 AS simulation_year"
+                "CREATE TABLE fct_yearly_events AS SELECT 'x' AS simulation_year"
             )
 
         assert cleanup_years_outside_range(database, 2025, 2027) == {}

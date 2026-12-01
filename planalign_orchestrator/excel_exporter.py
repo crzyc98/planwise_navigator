@@ -24,7 +24,6 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-import duckdb
 import pandas as pd
 from pandas.io.formats.excel import ExcelFormatter
 from xlsxwriter.format import Format
@@ -37,6 +36,7 @@ from planalign_core.constants import (
     TABLE_FCT_WORKFORCE_SNAPSHOT,
     TABLE_FCT_YEARLY_EVENTS,
 )
+from planalign_core.duckdb_access import open_result_database
 from planalign_core.spreadsheet_safety import neutralize_formula
 from .utils import DatabaseConnectionManager
 
@@ -488,7 +488,7 @@ class ExcelExporter:
         """Read aggregate values through a short-lived read-only connection."""
         if ensemble_db_path is None or not ensemble_db_path.exists():
             return None
-        with duckdb.connect(str(ensemble_db_path), read_only=True) as conn:
+        with open_result_database(ensemble_db_path) as conn:
             present = conn.execute(
                 "SELECT 1 FROM information_schema.tables "
                 "WHERE table_schema = 'main' AND table_name = ? LIMIT 1",
@@ -510,7 +510,7 @@ class ExcelExporter:
         """Read attribution evidence when the ensemble completed that opt-in step."""
         if ensemble_db_path is None or not ensemble_db_path.exists():
             return None
-        with duckdb.connect(str(ensemble_db_path), read_only=True) as conn:
+        with open_result_database(ensemble_db_path) as conn:
             present = conn.execute(
                 "SELECT 1 FROM information_schema.tables "
                 "WHERE table_schema = 'main' AND table_name = ? LIMIT 1",

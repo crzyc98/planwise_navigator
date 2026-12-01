@@ -21,6 +21,8 @@ from typing import Callable, Dict, Generator, Optional, Set, TypeVar
 
 import duckdb
 
+from planalign_core.duckdb_access import connect_locked_read_only
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -192,6 +194,8 @@ class DatabaseConnectionPool:
         Returns:
             Configured DuckDB connection
         """
+        if self.read_only:
+            return self._create_locked_read_connection()
         conn = duckdb.connect(str(self.db_path), read_only=self.read_only)
 
         if self.deterministic:
@@ -219,6 +223,18 @@ class DatabaseConnectionPool:
                 logger.warning("Could not set deterministic database settings: %s", e)
 
         return conn
+
+    def _create_locked_read_connection(self) -> duckdb.DuckDBPyConnection:
+        """A read-only connection that cannot reach files or the network.
+
+        Read-only pools read databases this process did not write (Studio's
+        run export, batch ensemble workbooks), so external access is off and
+        the settings locked. They use exactly the shared locked settings, with
+        no deterministic PRAGMAs: DuckDB refuses a second connection to a file
+        in one process if its settings differ, and a locked connection rejects
+        PRAGMAs. Insertion order is preserved by DuckDB's default.
+        """
+        return connect_locked_read_only(self.db_path)
 
     @contextmanager
     def get_connection(

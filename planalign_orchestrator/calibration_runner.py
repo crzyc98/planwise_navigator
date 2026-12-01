@@ -24,6 +24,7 @@ import duckdb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing_extensions import NotRequired, TypedDict
 
+from planalign_core.duckdb_access import open_result_database
 from planalign_orchestrator.config import load_simulation_config
 from planalign_orchestrator.config.dbt_var_validation import (
     new_hire_age_problem,
@@ -265,14 +266,36 @@ def verify_dc_prerequisites(database_path: Path) -> None:
         )
 
 
+def require_base_tables(database_path: Path) -> None:
+    """Refuse a source whose relations calibration reads directly aren't tables.
+
+    Run on the source before it is copied: calibration reads and deletes rows
+    in these relations with ordinary connections, so they must hold data, not
+    view definitions.
+    """
+    with open_result_database(database_path) as conn:
+        kinds = dict(
+            conn.execute(
+                "SELECT table_name, table_type FROM information_schema.tables "
+                "WHERE table_schema = 'main'"
+            ).fetchall()
+        )
+    not_tables = sorted(
+        name
+        for name in EMPLOYEE_YEAR_TABLES
+        if name in kinds and kinds[name] != "BASE TABLE"
+    )
+    if not_tables:
+        raise ConfigurationError(
+            "Calibration source relations must be tables: " + ", ".join(not_tables)
+        )
+
+
 def _existing_table_names(database_path: Path) -> set[str]:
-    conn = duckdb.connect(str(database_path), read_only=True)
-    try:
+    with open_result_database(database_path) as conn:
         rows = conn.execute(
             "SELECT table_name FROM information_schema.tables"
         ).fetchall()
-    finally:
-        conn.close()
     return {row[0] for row in rows}
 
 
@@ -369,7 +392,7 @@ class CalibrationRunner:
         Calibration skips the plan calculations, so the completed run it starts
         from is the only source of employer cost.
         """
-        with duckdb.connect(str(self.database_path), read_only=True) as conn:
+        with open_result_database(self.database_path) as conn:
             columns = {
                 row[0]
                 for row in conn.execute(
@@ -588,8 +611,7 @@ class CalibrationRunner:
 
     def _read_year(self, year: int) -> PerYearCompensationResult:
         target = self._compensation_target()
-        conn = duckdb.connect(str(self.database_path), read_only=True)
-        try:
+        with open_result_database(self.database_path) as conn:
             active = self._read_growth(conn, year)
             per_head = self.run.growth_metric == "payroll_per_head"
             growth = self._read_payroll_per_head(conn, year) if per_head else active
@@ -598,8 +620,6 @@ class CalibrationRunner:
                 active["yoy_growth_pct"] = None
             gap = self._read_snapshot_gap(conn, year)
             total_pay = self._read_total_pay(conn, year)
-        finally:
-            conn.close()
         row = self._assemble_row(year, growth, gap, target)
         row.total_pay = total_pay
         if per_head:

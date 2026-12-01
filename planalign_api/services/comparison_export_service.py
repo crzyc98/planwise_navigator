@@ -7,7 +7,8 @@ the simulations read.
 
 All scenario databases are ATTACHed read-only to one in-memory DuckDB
 connection, so all writers stream from the same SQL. That connection can reach
-only those database files and a fresh staging directory for Parquet output.
+only those database files, a private spill directory and (for Parquet and
+Hyper) a fresh staging directory for its own output.
 
 With an effective year (#791), each non-anchor scenario's snapshot rows before
 that year come from the anchor's run, labelled with the scenario's name, and
@@ -150,22 +151,46 @@ class ComparisonExportService:
         """Write the export into ``output_dir`` and return the file path."""
         extension = "zip" if export_format == "parquet" else export_format
         path = output_dir / f"scenario_comparison.{extension}"
-        with (
-            tempfile.TemporaryDirectory(dir=output_dir) as staging,
-            refused_access_as_error(", ".join(str(s.database_path) for s in scenarios)),
-            _attached(scenarios, Path(staging)) as conn,
-        ):
-            applied = _apply_effective_year(conn, scenarios, effective_year)
-            _create_metadata_table(conn, scenarios, workspace_name, applied)
-            if export_format == "hyper":
+        with tempfile.TemporaryDirectory(dir=output_dir) as root:
+            dirs = _WorkDirs.create(Path(root))
+            writable = [] if export_format == "xlsx" else [dirs.staging]
+            with (
+                refused_access_as_error(
+                    ", ".join(str(s.database_path) for s in scenarios)
+                ),
+                _attached(scenarios, dirs.spill, writable) as conn,
+            ):
+                applied = _apply_effective_year(conn, scenarios, effective_year)
+                _create_metadata_table(conn, scenarios, workspace_name, applied)
+                if export_format == "xlsx":
+                    _write_xlsx(conn, _excel_sheets(conn, scenarios), path)
+                    return path
                 tables = _hyper_tables(conn, scenarios)
-                _write_hyper(conn, tables, path, Path(staging))
-            elif export_format == "parquet":
-                tables = _hyper_tables(conn, scenarios)
-                _write_parquet_archive(conn, tables, path, Path(staging))
-            else:
-                _write_xlsx(conn, _excel_sheets(conn, scenarios), path)
+                if export_format == "hyper":
+                    _write_hyper(conn, tables, path, dirs)
+                else:
+                    _write_parquet_archive(conn, tables, path, dirs.staging)
         return path
+
+
+@dataclass(frozen=True)
+class _WorkDirs:
+    """Sibling scratch directories, so DuckDB's allowed ones hold only its output.
+
+    ``staging`` (Parquet written by DuckDB) and ``spill`` (DuckDB's temp files)
+    are reachable from the export connection; ``hyper_logs`` is not.
+    """
+
+    staging: Path
+    spill: Path
+    hyper_logs: Path
+
+    @classmethod
+    def create(cls, root: Path) -> _WorkDirs:
+        dirs = cls(root / "staging", root / "spill", root / "hyper-logs")
+        for directory in (dirs.staging, dirs.spill, dirs.hyper_logs):
+            directory.mkdir()
+        return dirs
 
 
 # ---------------------------------------------------------------------------
@@ -182,15 +207,17 @@ _LABEL_COLUMNS = ("scenario_name", "scenario_id")
 
 @contextmanager
 def _attached(
-    scenarios: list[ExportScenario], staging: Path
+    scenarios: list[ExportScenario], spill: Path, writable: list[Path]
 ) -> Iterator[duckdb.DuckDBPyConnection]:
     """ATTACH each run database and expose ``s<i>_<table>`` labelled views.
 
-    The connection may read only the attached files and write only ``staging``.
+    The connection may read only the attached files, spill to ``spill``, and
+    write only into ``writable``.
     """
     conn = connect_sandboxed_memory(
-        allowed_paths=[scenario.database_path for scenario in scenarios],
-        allowed_directories=[staging],
+        attach=[scenario.database_path for scenario in scenarios],
+        temp_directory=spill,
+        allowed_directories=writable,
         # TIMESTAMPTZ columns render in UTC in all writers.
         timezone="UTC",
     )
@@ -579,9 +606,12 @@ def _write_hyper(
     conn: duckdb.DuckDBPyConnection,
     tables: list[ExportTable],
     path: Path,
-    staging_dir: Path,
+    dirs: _WorkDirs,
 ) -> None:
-    """Stage each table as Parquet, then let Hyper ingest it natively (types kept)."""
+    """Stage each table as Parquet, then let Hyper ingest it natively (types kept).
+
+    Hyper logs outside the staging directory, which the DuckDB connection can read.
+    """
     try:
         from tableauhyperapi import (
             Connection,
@@ -599,14 +629,14 @@ def _write_hyper(
     with (
         HyperProcess(
             Telemetry.DO_NOT_SEND_USAGE_DATA_TO_TABLEAU,
-            parameters={"log_dir": str(staging_dir)},
+            parameters={"log_dir": str(dirs.hyper_logs)},
         ) as hyper,
         Connection(
             hyper.endpoint, str(path), CreateMode.CREATE_AND_REPLACE
         ) as hyper_conn,
     ):
         for table in tables:
-            parquet = staging_dir / f"{table.name}.parquet"
+            parquet = dirs.staging / f"{table.name}.parquet"
             conn.execute(
                 f"COPY ({table.query}) TO {_literal(str(parquet))} (FORMAT PARQUET)"
             )
