@@ -738,7 +738,7 @@ export default function AnalyticsDashboard() {
                       <YAxis stroke={chartTheme.axis.line} />
                       <Tooltip
                         contentStyle={chartTheme.tooltip.contentStyle}
-                        formatter={(value: number, name: string) => [value.toLocaleString(), name === 'headcount' ? 'Headcount' : 'Avg Comp ($K)']}
+                        formatter={(value: number, name: string) => [value.toLocaleString(), name]}
                       />
                       <Legend verticalAlign="top" height={36} formatter={(value) => <span style={{ color: chartTheme.legendText }}>{value}</span>} />
                       <Line type="monotone" dataKey="headcount" name="Headcount" stroke={chartTheme.semantic.primary} strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
