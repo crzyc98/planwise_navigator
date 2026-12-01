@@ -23,6 +23,7 @@ from ..models.analytics import (
 )
 from ..models.employer_cost import ForfeiturePolicy
 from ..models.vesting import VestingScheduleConfig
+from .duckdb_access import open_result_database
 from planalign_core.constants import TABLE_FCT_WORKFORCE_SNAPSHOT
 
 from ..storage.workspace_storage import WorkspaceStorage
@@ -488,7 +489,6 @@ class AnalyticsService:
         ),
     ) -> GrandfatheredCostComparisonResponse:
         """Splice baseline pre-cutoff cost with each scenario's post-cutoff cost."""
-        import duckdb
 
         baseline_resolved = self.db_resolver.resolve(workspace_id, baseline_scenario_id)
         if not baseline_resolved.exists:
@@ -503,9 +503,7 @@ class AnalyticsService:
         warnings: List[str] = []
         series: List[GrandfatheredCostSeries] = []
 
-        with duckdb.connect(
-            str(baseline_resolved.path), read_only=True
-        ) as baseline_conn:
+        with open_result_database(str(baseline_resolved.path)) as baseline_conn:
             baseline_cost = self._gross_cost_by_year(baseline_conn, baseline_where)
             baseline_forfeitures = (
                 project_forfeitures_for_connection(
@@ -523,7 +521,7 @@ class AnalyticsService:
                 resolved = self.db_resolver.resolve(workspace_id, scenario_id)
                 if not resolved.exists:
                     raise FileNotFoundError(resolved.path)
-                with duckdb.connect(str(resolved.path), read_only=True) as conn:
+                with open_result_database(str(resolved.path)) as conn:
                     proposed_cost = self._gross_cost_by_year(conn, new_hire_where)
                     proposed_forfeitures = (
                         project_forfeitures_for_connection(
@@ -700,12 +698,11 @@ class AnalyticsService:
 
     def simulated_years(self, workspace_id: str, scenario_id: str) -> set[int]:
         """Every year the scenario's selected run simulated."""
-        import duckdb
 
         resolved = self.db_resolver.resolve(workspace_id, scenario_id)
         if not resolved.exists:
             raise FileNotFoundError(resolved.path)
-        with duckdb.connect(str(resolved.path), read_only=True) as conn:
+        with open_result_database(str(resolved.path)) as conn:
             rows = conn.execute(
                 f"SELECT DISTINCT simulation_year FROM {TABLE_FCT_WORKFORCE_SNAPSHOT}"
             ).fetchall()
@@ -720,9 +717,8 @@ class AnalyticsService:
         its default arguments (all employees, gross of forfeitures), without the
         distribution and escalation queries. Raises on an unreadable database.
         """
-        import duckdb
 
-        with duckdb.connect(str(database_path), read_only=True) as conn:
+        with open_result_database(str(database_path)) as conn:
             first_simulation_year = self._resolve_first_simulation_year(
                 conn, workspace_id, scenario_id
             )
@@ -756,14 +752,13 @@ class AnalyticsService:
         Queries fct_workforce_snapshot for contribution data.
         """
         try:
-            import duckdb
 
             resolved = self.db_resolver.resolve(workspace_id, scenario_id)
             if not resolved.exists:
                 logger.error(f"Database not found for scenario {scenario_id}")
                 return None
 
-            with duckdb.connect(str(resolved.path), read_only=True) as conn:
+            with open_result_database(str(resolved.path)) as conn:
                 first_simulation_year = self._resolve_first_simulation_year(
                     conn, workspace_id, scenario_id
                 )

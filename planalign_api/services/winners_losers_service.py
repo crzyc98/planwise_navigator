@@ -6,7 +6,6 @@ from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Dict, List, Optional
 
-import duckdb
 import pandas as pd
 
 from ..models.winners_losers import (
@@ -22,6 +21,7 @@ from .database_path_resolver import (
     ResolvedDatabasePath,
     create_api_database_path_resolver,
 )
+from .duckdb_access import open_result_database
 
 logger = logging.getLogger(__name__)
 
@@ -275,7 +275,7 @@ class WinnersLosersService:
         if not resolved.exists:
             logger.error(f"Database not found for scenario {scenario_id}")
             return set()
-        with duckdb.connect(str(resolved.path), read_only=True) as conn:
+        with open_result_database(str(resolved.path)) as conn:
             rows = conn.execute(
                 "SELECT DISTINCT simulation_year FROM fct_workforce_snapshot "
                 "WHERE simulation_year IS NOT NULL"
@@ -291,8 +291,7 @@ class WinnersLosersService:
     ) -> pd.DataFrame:
         """Query active employees at the selected common year; never fall back."""
         resolved = resolved or self.db_resolver.resolve(workspace_id, scenario_id)
-        conn = duckdb.connect(str(resolved.path), read_only=True)
-        try:
+        with open_result_database(str(resolved.path)) as conn:
             df = conn.execute(
                 """
                 SELECT
@@ -309,8 +308,6 @@ class WinnersLosersService:
             ).fetchdf()
 
             return df
-        finally:
-            conn.close()
 
     @staticmethod
     def _classify_employees(

@@ -171,7 +171,7 @@ def test_census_equality_checks_values_duplicates_and_schema(
     scenarios = [_scenario(tmp_path, "A", 1), _scenario(tmp_path, "B", 1)]
     with duckdb.connect(str(scenarios[1].database_path)) as conn:
         conn.execute(change)
-    with export_module._attached(scenarios) as conn:
+    with export_module._attached(scenarios, tmp_path) as conn:
         result = conn.execute(export_module._census_query(conn, scenarios))
         assert result.description[0][0] == "scenario_name"
         assert {row[0] for row in result.fetchall()} == {"A", "B"}
@@ -184,7 +184,7 @@ def test_identical_stored_census_can_share_despite_different_or_unknown_paths(
         _scenario(tmp_path, "A", 1, census="old.parquet"),
         _scenario(tmp_path, "B", 1, census=None),
     ]
-    with export_module._attached(scenarios) as conn:
+    with export_module._attached(scenarios, tmp_path) as conn:
         result = conn.execute(export_module._census_query(conn, scenarios))
         assert result.description[0][0] == "employee_id"
         assert len(result.fetchall()) == 1

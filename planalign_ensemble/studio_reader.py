@@ -2,7 +2,8 @@
 
 Ensemble databases (``ensemble.duckdb``) are written by :mod:`.aggregate` and
 :mod:`.attribution` and are never dbt models or the shared scenario database
-(see ``docs/guides/seed_ensembles.md``). This module never writes to one.
+(see ``docs/guides/seed_ensembles.md``). This module never writes to one, and
+opens each with DuckDB file and network access turned off.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ from pathlib import Path
 
 import duckdb
 from pydantic import BaseModel, ConfigDict
+
+from planalign_core.duckdb_access import connect_locked_read_only
 
 from .models import (
     AttributionShare,
@@ -134,7 +137,7 @@ def read_distributions(
     database: Path, scenario_id: str, ensemble_id: str
 ) -> list[MetricDistribution]:
     """Read distributions for one scenario/ensemble, ordered for stable display."""
-    with duckdb.connect(str(database), read_only=True) as connection:
+    with connect_locked_read_only(database) as connection:
         rows = connection.execute(
             f"SELECT {', '.join(_DISTRIBUTION_COLUMNS)} FROM fct_metric_distributions "
             "WHERE scenario_id = ? AND ensemble_id = ? "
@@ -148,7 +151,7 @@ def read_seed_values(
     database: Path, scenario_id: str, ensemble_id: str
 ) -> list[MetricSeedValue]:
     """Read per-seed evidence backing the distributions at the same grain."""
-    with duckdb.connect(str(database), read_only=True) as connection:
+    with connect_locked_read_only(database) as connection:
         if not _has_table(database, "fct_metric_seed_values", connection=connection):
             return []
         rows = connection.execute(
@@ -183,7 +186,7 @@ def read_attribution(
     database: Path, scenario_id: str, ensemble_id: str
 ) -> list[AttributionShare]:
     """Read variance attribution ranked like the Excel `Variance_Attribution` sheet."""
-    with duckdb.connect(str(database), read_only=True) as connection:
+    with connect_locked_read_only(database) as connection:
         if not _has_table(database, "fct_variance_attribution", connection=connection):
             return []
         rows = connection.execute(
@@ -206,7 +209,7 @@ def _to_attribution_share(row: tuple) -> AttributionShare:
 
 def _summarize(database: Path) -> EnsembleDatabaseSummary:
     stat = database.stat()
-    with duckdb.connect(str(database), read_only=True) as connection:
+    with connect_locked_read_only(database) as connection:
         sources = connection.execute(
             "SELECT DISTINCT ensemble_id, scenario_id FROM fct_metric_distributions"
         ).fetchall()
@@ -234,7 +237,7 @@ def _has_table(
 ) -> bool:
     if connection is not None:
         return _table_exists(connection, table)
-    with duckdb.connect(str(path), read_only=True) as opened:
+    with connect_locked_read_only(path) as opened:
         return _table_exists(opened, table)
 
 

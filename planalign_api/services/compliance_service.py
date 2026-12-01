@@ -30,6 +30,7 @@ from .database_path_resolver import (
     ResolvedDatabasePath,
     create_api_database_path_resolver,
 )
+from .duckdb_access import open_result_database
 from .ndt_service import (
     NDTService,
     ADPScenarioResult,
@@ -278,7 +279,7 @@ class ComplianceService:
                 "No successful result is available for compliance reporting"
             )
         evidence = _evidence(resolved, year, threshold)
-        with duckdb.connect(str(resolved.path), read_only=True) as conn:
+        with open_result_database(str(resolved.path)) as conn:
             columns = {
                 r[0] for r in conn.execute("DESCRIBE fct_workforce_snapshot").fetchall()
             }

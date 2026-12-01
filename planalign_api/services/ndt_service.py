@@ -7,6 +7,7 @@ from typing import List, Literal, Optional, Protocol, TypeVar
 
 import yaml
 from pydantic import Field, model_validator
+from .duckdb_access import open_result_database
 from .ndt_selection import available_ndt_designs, select_ndt_design
 from .ndt_input_validation import validate_ndt_inputs, validate_ndt_population
 from .ndt_qnec import (
@@ -453,7 +454,6 @@ class NDTService:
         self, workspace_id: str, scenario_id: str, plan_design_id: str | None = None
     ) -> AvailableYearsResponse:
         """Get available simulation years for NDT testing."""
-        import duckdb
 
         resolved = self.db_resolver.resolve(workspace_id, scenario_id)
         if not resolved.exists:
@@ -461,7 +461,7 @@ class NDTService:
 
         designs: list[str] = []
         try:
-            with duckdb.connect(str(resolved.path), read_only=True) as conn:
+            with open_result_database(str(resolved.path)) as conn:
                 if resolved.source in ("scenario", "run"):
                     designs = available_ndt_designs(conn)
                 select_ndt_design(conn, resolved, plan_design_id)
@@ -490,7 +490,6 @@ class NDTService:
         plan_design_id: str | None = None,
     ) -> ACPScenarioResult:
         """Run the ACP non-discrimination test for a single scenario and year."""
-        import duckdb
 
         resolved = self.db_resolver.resolve(workspace_id, scenario_id)
         if not resolved.exists:
@@ -506,7 +505,7 @@ class NDTService:
         assert resolved.path is not None  # guaranteed by resolved.exists check above
 
         try:
-            with duckdb.connect(str(resolved.path), read_only=True) as conn:
+            with open_result_database(str(resolved.path)) as conn:
                 select_ndt_design(conn, resolved, plan_design_id, year, lookback=1)
                 validate_ndt_population(conn, year, 1)
                 validate_ndt_inputs(conn, year, "acp")
@@ -808,7 +807,6 @@ class NDTService:
         plan_design_id: str | None = None,
     ) -> Section401a4ScenarioResult:
         """Run the 401(a)(4) general nondiscrimination test for a single scenario and year."""
-        import duckdb
 
         resolved = self.db_resolver.resolve(workspace_id, scenario_id)
         if not resolved.exists:
@@ -824,7 +822,7 @@ class NDTService:
         assert resolved.path is not None  # guaranteed by resolved.exists check above
 
         try:
-            with duckdb.connect(str(resolved.path), read_only=True) as conn:
+            with open_result_database(str(resolved.path)) as conn:
                 select_ndt_design(conn, resolved, plan_design_id, year, lookback=1)
                 validate_ndt_population(conn, year, 1)
                 validate_ndt_inputs(conn, year, "401a4")
@@ -1192,7 +1190,6 @@ class NDTService:
         plan_design_id: str | None = None,
     ) -> Section415ScenarioResult:
         """Run the Section 415 annual additions limit test for a single scenario and year."""
-        import duckdb
 
         resolved = self.db_resolver.resolve(workspace_id, scenario_id)
         if not resolved.exists:
@@ -1207,7 +1204,7 @@ class NDTService:
 
         assert resolved.path is not None  # guaranteed by resolved.exists check above
         try:
-            with duckdb.connect(str(resolved.path), read_only=True) as conn:
+            with open_result_database(str(resolved.path)) as conn:
                 select_ndt_design(conn, resolved, plan_design_id, year, lookback=0)
                 validate_ndt_population(conn, year, 0)
                 validate_ndt_inputs(conn, year, "415")
@@ -1402,7 +1399,6 @@ class NDTService:
         plan_design_id: str | None = None,
     ) -> ADPScenarioResult:
         """Run the ADP non-discrimination test for a single scenario and year."""
-        import duckdb
 
         # Safe harbor short-circuit
         if safe_harbor and plan_design_id is None:
@@ -1431,7 +1427,7 @@ class NDTService:
 
         assert resolved.path is not None  # guaranteed by resolved.exists check above
         try:
-            with duckdb.connect(str(resolved.path), read_only=True) as conn:
+            with open_result_database(str(resolved.path)) as conn:
                 select_ndt_design(
                     conn,
                     resolved,

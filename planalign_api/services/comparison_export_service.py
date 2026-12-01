@@ -6,7 +6,8 @@ containing the full ``fct_workforce_snapshot`` of every selected scenario (label
 the simulations read.
 
 All scenario databases are ATTACHed read-only to one in-memory DuckDB
-connection, so all writers stream from the same SQL.
+connection, so all writers stream from the same SQL. That connection can reach
+only those database files and a fresh staging directory for Parquet output.
 
 With an effective year (#791), each non-anchor scenario's snapshot rows before
 that year come from the anchor's run, labelled with the scenario's name, and
@@ -33,6 +34,7 @@ from .database_path_resolver import (
     DatabasePathResolver,
     create_api_database_path_resolver,
 )
+from .duckdb_access import connect_sandboxed_memory, refused_access_as_error
 from .run_trust import read_engine_version
 
 ExportFormat = Literal["xlsx", "hyper", "parquet"]
@@ -148,13 +150,19 @@ class ComparisonExportService:
         """Write the export into ``output_dir`` and return the file path."""
         extension = "zip" if export_format == "parquet" else export_format
         path = output_dir / f"scenario_comparison.{extension}"
-        with _attached(scenarios) as conn:
+        with (
+            tempfile.TemporaryDirectory(dir=output_dir) as staging,
+            refused_access_as_error(", ".join(str(s.database_path) for s in scenarios)),
+            _attached(scenarios, Path(staging)) as conn,
+        ):
             applied = _apply_effective_year(conn, scenarios, effective_year)
             _create_metadata_table(conn, scenarios, workspace_name, applied)
             if export_format == "hyper":
-                _write_hyper(conn, _hyper_tables(conn, scenarios), path)
+                tables = _hyper_tables(conn, scenarios)
+                _write_hyper(conn, tables, path, Path(staging))
             elif export_format == "parquet":
-                _write_parquet_archive(conn, _hyper_tables(conn, scenarios), path)
+                tables = _hyper_tables(conn, scenarios)
+                _write_parquet_archive(conn, tables, path, Path(staging))
             else:
                 _write_xlsx(conn, _excel_sheets(conn, scenarios), path)
         return path
@@ -173,12 +181,20 @@ _LABEL_COLUMNS = ("scenario_name", "scenario_id")
 
 
 @contextmanager
-def _attached(scenarios: list[ExportScenario]) -> Iterator[duckdb.DuckDBPyConnection]:
-    """ATTACH each run database and expose ``s<i>_<table>`` labelled views."""
-    conn = duckdb.connect()
-    try:
+def _attached(
+    scenarios: list[ExportScenario], staging: Path
+) -> Iterator[duckdb.DuckDBPyConnection]:
+    """ATTACH each run database and expose ``s<i>_<table>`` labelled views.
+
+    The connection may read only the attached files and write only ``staging``.
+    """
+    conn = connect_sandboxed_memory(
+        allowed_paths=[scenario.database_path for scenario in scenarios],
+        allowed_directories=[staging],
         # TIMESTAMPTZ columns render in UTC in all writers.
-        conn.execute("SET TimeZone = 'UTC'")
+        timezone="UTC",
+    )
+    try:
         for index, scenario in enumerate(scenarios):
             conn.execute(
                 f"ATTACH {_literal(str(scenario.database_path))} "
@@ -560,7 +576,10 @@ def _hyper_tables(
 
 
 def _write_hyper(
-    conn: duckdb.DuckDBPyConnection, tables: list[ExportTable], path: Path
+    conn: duckdb.DuckDBPyConnection,
+    tables: list[ExportTable],
+    path: Path,
+    staging_dir: Path,
 ) -> None:
     """Stage each table as Parquet, then let Hyper ingest it natively (types kept)."""
     try:
@@ -577,40 +596,40 @@ def _write_hyper(
             "Tableau Hyper export is not available on this platform"
         ) from exc
 
-    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
-        staging_dir = Path(staging)
-        with (
-            HyperProcess(
-                Telemetry.DO_NOT_SEND_USAGE_DATA_TO_TABLEAU,
-                parameters={"log_dir": str(staging_dir)},
-            ) as hyper,
-            Connection(
-                hyper.endpoint, str(path), CreateMode.CREATE_AND_REPLACE
-            ) as hyper_conn,
-        ):
-            for table in tables:
-                parquet = staging_dir / f"{table.name}.parquet"
-                conn.execute(
-                    f"COPY ({table.query}) TO {_literal(str(parquet))} (FORMAT PARQUET)"
-                )
-                hyper_conn.execute_command(
-                    f"CREATE TABLE {escape_name(table.name)} AS "
-                    f"(SELECT * FROM external({escape_string_literal(str(parquet))}))"
-                )
+    with (
+        HyperProcess(
+            Telemetry.DO_NOT_SEND_USAGE_DATA_TO_TABLEAU,
+            parameters={"log_dir": str(staging_dir)},
+        ) as hyper,
+        Connection(
+            hyper.endpoint, str(path), CreateMode.CREATE_AND_REPLACE
+        ) as hyper_conn,
+    ):
+        for table in tables:
+            parquet = staging_dir / f"{table.name}.parquet"
+            conn.execute(
+                f"COPY ({table.query}) TO {_literal(str(parquet))} (FORMAT PARQUET)"
+            )
+            hyper_conn.execute_command(
+                f"CREATE TABLE {escape_name(table.name)} AS "
+                f"(SELECT * FROM external({escape_string_literal(str(parquet))}))"
+            )
 
 
 def _write_parquet_archive(
-    conn: duckdb.DuckDBPyConnection, tables: list[ExportTable], path: Path
+    conn: duckdb.DuckDBPyConnection,
+    tables: list[ExportTable],
+    path: Path,
+    staging_dir: Path,
 ) -> None:
     """Export native types to one Parquet file per dataset in a ZIP download."""
-    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
-        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as archive:
-            for table in tables:
-                parquet = Path(staging) / f"{table.name}.parquet"
-                conn.execute(
-                    f"COPY ({table.query}) TO {_literal(str(parquet))} (FORMAT PARQUET)"
-                )
-                archive.write(parquet, arcname=parquet.name)
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as archive:
+        for table in tables:
+            parquet = staging_dir / f"{table.name}.parquet"
+            conn.execute(
+                f"COPY ({table.query}) TO {_literal(str(parquet))} (FORMAT PARQUET)"
+            )
+            archive.write(parquet, arcname=parquet.name)
 
 
 def _archived_census_path(run_dir: Path) -> str | None:

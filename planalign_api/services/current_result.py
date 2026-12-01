@@ -9,11 +9,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-import duckdb
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from planalign_core.constants import DATABASE_FILENAME
+from .duckdb_access import open_result_database
 
 POINTER_FILENAME = "current_result.json"
 RUN_METADATA_FILENAME = "run_metadata.json"
@@ -153,7 +153,7 @@ def _validate_target(
     # is always proven to name a completed run whose database file is present.
     if verify_database:
         try:
-            with duckdb.connect(str(database_path), read_only=True) as connection:
+            with open_result_database(str(database_path)) as connection:
                 connection.execute("SELECT 1").fetchone()
         except Exception as exc:
             raise CurrentResultIntegrityError(
