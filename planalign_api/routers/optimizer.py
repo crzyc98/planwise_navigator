@@ -21,12 +21,13 @@ import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Literal, Optional
+from typing import Any, Callable, Coroutine, Dict, List, Literal, Optional
 from uuid import uuid4
 
 import yaml  # type: ignore[import]
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from pydantic import Field, ValidationError
 
 from planalign_optimizer.baseline import load_baseline, stale_baseline_warning
@@ -71,15 +72,54 @@ from ..storage.workspace_storage import WorkspaceStorage
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
-
-# /optimizer/validate samples and returns at most this many seed-phase
-# candidates, whatever max_runs is. It covers the seed phase of the default
-# PLANALIGN_API_OPTIMIZER_MAX_RUNS (200 runs -> 120 seed candidates) in full.
+# /optimizer/validate samples the full seed phase and returns at most this
+# many of its first candidates. At the default run limit (200 runs -> 120
+# seed candidates) the whole seed phase is returned.
 OPTIMIZER_PREVIEW_MAX_CANDIDATES = 200
 # Request field bounds. `parallel` is ignored by API runs; this only keeps it sane.
 MAX_REQUEST_PARALLEL = 64
 MAX_SPEC_YAML_CHARS = 256_000
+MAX_REQUEST_BODY_BYTES = 1024 * 1024
+
+
+def _check_content_length(value: Optional[str]) -> None:
+    """Bound a POST body from its declared length, before it is read."""
+    if value is None:
+        raise HTTPException(
+            status_code=status.HTTP_411_LENGTH_REQUIRED,
+            detail="A Content-Length header is required",
+        )
+    if not value.isdigit():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid Content-Length header",
+        )
+    if int(value) > MAX_REQUEST_BODY_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Request body must be at most {MAX_REQUEST_BODY_BYTES // (1024 * 1024)} MiB",
+        )
+
+
+class _BoundedBodyRoute(APIRoute):
+    """Checks a POST body's Content-Length before FastAPI reads the body.
+
+    A dependency would run only after FastAPI has read and decoded the JSON.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def bounded_handler(request: Request) -> Response:
+            if request.method == "POST":
+                _check_content_length(request.headers.get("content-length"))
+            return await handler(request)
+
+        return bounded_handler
+
+
+router = APIRouter(route_class=_BoundedBodyRoute)
+
 
 # Generic messages: a response never echoes a server path or file contents, and
 # a path outside the allowed roots fails exactly like a missing one.

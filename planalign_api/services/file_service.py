@@ -66,15 +66,16 @@ def _load_census_table(
     """Read the upload into table ``census`` and return its column names.
 
     Rejects files over ``MAX_IMPORT_COLUMNS`` columns before anything is
-    written: a CSV when DuckDB's own sniffer reports them, and any file once
-    the table exists.
+    written: Parquet from its schema and a CSV from DuckDB's own sniffer,
+    before the table is built, and any file once the table exists.
     """
     if suffix == ".parquet":
+        _reject_wide_parquet(conn, safe_path)
         conn.execute(
             f"CREATE TABLE census AS SELECT * FROM read_parquet('{safe_path}')"
         )
     elif suffix == ".csv":
-        _reject_wide_csv(conn, safe_path)
+        _reject_wide_csv(safe_path)
         conn.execute(
             f"CREATE TABLE census AS SELECT * FROM read_csv('{safe_path}', {_CSV_READ_OPTIONS})"
         )
@@ -88,21 +89,40 @@ def _load_census_table(
     return {row[0] for row in rows}
 
 
-def _reject_wide_csv(conn: duckdb.DuckDBPyConnection, safe_path: str) -> None:
-    """Ask DuckDB's sniffer, with the real read options, how wide the CSV is."""
-    conn.execute(f"SET memory_limit = '{CSV_SNIFF_MEMORY_LIMIT}'")
+def _reject_wide_parquet(conn: duckdb.DuckDBPyConnection, safe_path: str) -> None:
+    """Count the Parquet file's columns from its schema, without reading rows."""
+    columns = conn.execute(
+        f"DESCRIBE SELECT * FROM read_parquet('{safe_path}')"
+    ).fetchall()
+    if len(columns) > MAX_IMPORT_COLUMNS:
+        raise too_many_columns_error()
+
+
+def _reject_wide_csv(safe_path: str) -> None:
+    """Ask DuckDB's sniffer, with the real read options, how wide the CSV is.
+
+    The sniff runs on its own in-memory connection capped at
+    ``CSV_SNIFF_MEMORY_LIMIT``, so the caller's connection settings are never
+    changed (DuckDB reports ``memory_limit`` rounded, so it cannot be set back
+    exactly). Running out of memory means the file is far too wide. Any other
+    sniff error is left for the real read to report, so those files fail
+    exactly as they did before.
+    """
+    sql = f"SELECT len(Columns) FROM sniff_csv('{safe_path}', {_CSV_READ_OPTIONS})"
     try:
-        row = conn.execute(
-            f"SELECT len(Columns) FROM sniff_csv('{safe_path}', {_CSV_READ_OPTIONS})"
-        ).fetchone()
+        with duckdb.connect(
+            ":memory:", config={"memory_limit": CSV_SNIFF_MEMORY_LIMIT}
+        ) as sniffer:
+            width = _fetchone_scalar(sniffer.execute(sql))
     except duckdb.OutOfMemoryException as exc:
         raise UploadShapeError(
             "The file is too wide to read; at most "
             f"{MAX_IMPORT_COLUMNS} columns are supported."
         ) from exc
-    finally:
-        conn.execute("RESET memory_limit")
-    if row is not None and row[0] > MAX_IMPORT_COLUMNS:
+    except duckdb.Error:
+        logger.debug("CSV sniff failed; the full read reports it", exc_info=True)
+        return
+    if width > MAX_IMPORT_COLUMNS:
         raise too_many_columns_error()
 
 

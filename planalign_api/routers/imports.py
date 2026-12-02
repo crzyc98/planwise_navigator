@@ -178,9 +178,10 @@ def _parse_csv(source: bytes | Path) -> tuple[pd.DataFrame, str, list[str]]:
     """Read a CSV as UTF-8, falling back to latin-1.
 
     ``index_col=False`` keeps values past the header's last column from
-    becoming index levels; ``check_csv_width`` bounds the header first.
+    becoming index levels. Each attempt is preceded by ``check_csv_width``
+    with that attempt's BOM handling.
     """
-    check_csv_width(source)
+    check_csv_width(source, strip_bom=True)
     try:
         df = pd.read_csv(
             _pandas_source(source),
@@ -190,6 +191,7 @@ def _parse_csv(source: bytes | Path) -> tuple[pd.DataFrame, str, list[str]]:
         )
         return df, "utf-8", []
     except UnicodeDecodeError:
+        check_csv_width(source, strip_bom=False)
         df = pd.read_csv(
             _pandas_source(source),
             encoding="latin-1",

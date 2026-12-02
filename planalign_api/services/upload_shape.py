@@ -14,7 +14,6 @@ MAX_IMPORT_COLUMNS = 500
 CSV_PROBE_BYTES = 1024 * 1024
 # Records inside the probe whose width is checked.
 CSV_PROBE_RECORDS = 50
-_UTF8_CHUNK_BYTES = 1024 * 1024
 
 
 class UploadShapeError(ValueError):
@@ -26,19 +25,23 @@ def too_many_columns_error() -> UploadShapeError:
     return UploadShapeError(f"The file has more than {MAX_IMPORT_COLUMNS} columns.")
 
 
-def check_csv_width(source: bytes | Path) -> None:
-    """Reject a CSV pandas would read as too wide, reading only its start.
+def check_csv_width(source: bytes | Path, *, strip_bom: bool) -> None:
+    """Reject a CSV whose first rows pandas would read as too wide.
 
-    Reads the first ``CSV_PROBE_BYTES`` with the dialect pandas gets in the
-    import path (comma, double-quote quoting, UTF-8 BOM stripped only when
-    pandas will decode the file as UTF-8) and checks the first
-    ``CSV_PROBE_RECORDS`` records. A header that does not end inside the
-    probe, a record over the column limit, a first data row wider than the
-    header, or any CSV read error is rejected.
+    Reads only the first ``CSV_PROBE_BYTES`` with the dialect pandas gets in
+    the import path (comma, double-quote quoting) and checks the first
+    ``CSV_PROBE_RECORDS`` records. Call it once per parse attempt:
+    ``strip_bom=True`` before the UTF-8 read, ``False`` before the latin-1
+    fallback, which keeps a UTF-8 BOM as text. Rejects a record over the
+    column limit, a header or first data row that does not end inside the
+    probe, a value past the header's last column, or any CSV read error.
+
+    This stops cheap extreme files early; it does not bound the memory of
+    every parse, and rows further down are bounded only by the upload size.
     """
     probe, complete = _read_probe(source)
-    if probe.startswith(codecs.BOM_UTF8) and _is_utf8(source):
-        probe = probe[len(codecs.BOM_UTF8) :]
+    if strip_bom:
+        probe = probe.removeprefix(codecs.BOM_UTF8)
     # Latin-1 maps bytes 1:1, so quotes, commas and newlines keep their places.
     lines = io.StringIO(probe.decode("latin-1"), newline="").readlines()
     records = _probe_records(lines, complete)
@@ -51,8 +54,13 @@ def check_csv_width(source: bytes | Path) -> None:
             "The header row is too long: it must end within the first "
             f"{CSV_PROBE_BYTES // (1024 * 1024)} MiB of the file."
         )
-    if len(records) > 1:
-        _check_first_row(records[0][0], records[1][0])
+    if len(records) > 1 and not records[1][1]:
+        raise UploadShapeError(
+            "A row near the top of the file is too long: the header and first "
+            f"data row must end within the first {CSV_PROBE_BYTES // (1024 * 1024)} "
+            "MiB of the file."
+        )
+    _check_extra_values(records[0][0], [fields for fields, _ in records[1:]])
 
 
 def _read_probe(source: bytes | Path) -> tuple[bytes, bool]:
@@ -63,28 +71,6 @@ def _read_probe(source: bytes | Path) -> tuple[bytes, bool]:
     else:
         data = source[: CSV_PROBE_BYTES + 1]
     return data[:CSV_PROBE_BYTES], len(data) <= CSV_PROBE_BYTES
-
-
-def _is_utf8(source: bytes | Path) -> bool:
-    """Whether the whole file decodes as UTF-8, read in bounded chunks."""
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    try:
-        for chunk in _chunks(source):
-            decoder.decode(chunk)
-        decoder.decode(b"", final=True)
-    except UnicodeDecodeError:
-        return False
-    return True
-
-
-def _chunks(source: bytes | Path) -> Iterator[bytes]:
-    if isinstance(source, Path):
-        with source.open("rb") as handle:
-            while chunk := handle.read(_UTF8_CHUNK_BYTES):
-                yield chunk
-        return
-    for start in range(0, len(source), _UTF8_CHUNK_BYTES):
-        yield source[start : start + _UTF8_CHUNK_BYTES]
 
 
 def _probe_records(lines: list[str], complete: bool) -> list[tuple[list[str], bool]]:
@@ -116,14 +102,15 @@ def _probe_records(lines: list[str], complete: bool) -> list[tuple[list[str], bo
     return records
 
 
-def _check_first_row(header: list[str], row: list[str]) -> None:
-    """Reject a first data row with values past the header's last column.
+def _check_extra_values(header: list[str], rows: list[list[str]]) -> None:
+    """Reject a probed row with a value past the header's last column.
 
-    pandas keeps that row's width as the expected width and, with
-    ``index_col=False``, silently drops the extra values. Empty trailing
-    fields (a trailing delimiter) are fine.
+    With ``index_col=False`` pandas would drop such values without an error.
+    Empty trailing fields (a trailing delimiter) are fine.
     """
-    if any(value.strip() for value in row[len(header) :]):
+    width = len(header)
+    if any(value.strip() for row in rows for value in row[width:]):
         raise UploadShapeError(
-            "The first data row has more values than the header row has columns."
+            "A row near the top of the file has more values than the header "
+            "row has columns."
         )

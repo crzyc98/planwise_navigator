@@ -12,7 +12,13 @@ from .design_space import LEVER_REGISTRY
 from .metrics import OBJECTIVE_METRICS, SUPPORTED_METRICS
 from .models import MAX_LEVER_CHOICES, MAX_LEVERS, OptimizerSpec
 
+# A valid spec nests about six levels deep (root, design_space, levers, a
+# lever, its choices); this leaves headroom.
+MAX_YAML_DEPTH = 32
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 __all__ = [
+    "MAX_YAML_DEPTH",
     "MAX_LEVERS",
     "MAX_LEVER_CHOICES",
     "OptimizerSpecError",
@@ -72,16 +78,34 @@ def validate_spec(spec: OptimizerSpec) -> OptimizerSpec:
 
 
 def _load_yaml(text: str, source: str) -> object:
-    """Load YAML that uses no anchors or aliases, so it cannot expand."""
+    """Load YAML that is shallow and uses no anchors or aliases."""
     try:
-        for event in yaml.parse(text, Loader=yaml.SafeLoader):
-            if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
-                raise OptimizerSpecError(
-                    "optimizer spec must not use YAML anchors or aliases"
-                )
-        return yaml.safe_load(text) or {}
+        _check_yaml_events(text)
+        return yaml.load(text, Loader=_YAML_LOADER) or {}
     except yaml.YAMLError as exc:
         raise OptimizerSpecError(f"invalid YAML in {source}: {exc}") from exc
+    except RecursionError as exc:
+        raise OptimizerSpecError(_too_deep_message()) from exc
+
+
+def _check_yaml_events(text: str) -> None:
+    """Scan parser events, before building anything, for expansion and depth."""
+    depth = 0
+    for event in yaml.parse(text, Loader=_YAML_LOADER):
+        if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+            raise OptimizerSpecError(
+                "optimizer spec must not use YAML anchors or aliases"
+            )
+        if isinstance(event, (yaml.SequenceStartEvent, yaml.MappingStartEvent)):
+            depth += 1
+            if depth > MAX_YAML_DEPTH:
+                raise OptimizerSpecError(_too_deep_message())
+        elif isinstance(event, (yaml.SequenceEndEvent, yaml.MappingEndEvent)):
+            depth -= 1
+
+
+def _too_deep_message() -> str:
+    return f"optimizer spec YAML is nested more than {MAX_YAML_DEPTH} levels deep"
 
 
 def dump_resolved_spec(spec: OptimizerSpec, path: Path) -> None:

@@ -185,3 +185,32 @@ def test_invalid_yaml_message_names_the_file(tmp_path: Path) -> None:
     path.write_text("design_space: [\n", encoding="utf-8")
     with pytest.raises(OptimizerSpecError, match="invalid YAML in optimizer spec"):
         load_spec(path)
+
+
+DEEP_YAML = {
+    "flow_sequence": "[" * 1500 + "]" * 1500,
+    "flow_mapping": "{a: " * 700 + "1" + "}" * 700,
+    "block_sequence": "- " * 1500 + "x",
+    "mixed_flow": "[{a: " * 600 + "1" + "}]" * 600,
+}
+
+
+@pytest.mark.parametrize("name", sorted(DEEP_YAML))
+def test_deeply_nested_yaml_is_a_spec_error(tmp_path: Path, name: str) -> None:
+    import time
+
+    path = tmp_path / "deep.yaml"
+    path.write_text(DEEP_YAML[name], encoding="utf-8")
+    started = time.perf_counter()
+    with pytest.raises(OptimizerSpecError, match="nested more than"):
+        load_spec(path)
+    assert time.perf_counter() - started < 0.5
+
+
+def test_nesting_at_the_limit_still_parses_as_yaml() -> None:
+    from planalign_optimizer.spec_io import MAX_YAML_DEPTH, parse_spec
+
+    nested = "a: " + "[" * (MAX_YAML_DEPTH - 1) + "]" * (MAX_YAML_DEPTH - 1)
+    # Valid YAML within the depth limit reaches model validation.
+    with pytest.raises(OptimizerSpecError, match="invalid optimizer spec"):
+        parse_spec(nested)

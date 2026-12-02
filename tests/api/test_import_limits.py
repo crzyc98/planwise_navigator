@@ -523,7 +523,7 @@ WIDE_FIRST_DATA_ROW = b"A,B\n1,2,3,4\n5,6,7,8\n"
 def test_width_check_accepts_normal_files(content: bytes) -> None:
     from planalign_api.services.upload_shape import check_csv_width
 
-    check_csv_width(content)
+    check_csv_width(content, strip_bom=True)
 
 
 @pytest.mark.parametrize(
@@ -545,26 +545,16 @@ def test_width_check_rejects(content: bytes, message: str) -> None:
     from planalign_api.services.upload_shape import UploadShapeError, check_csv_width
 
     with pytest.raises(UploadShapeError, match=message):
-        check_csv_width(content)
+        check_csv_width(content, strip_bom=True)
 
 
-def test_bom_is_kept_when_pandas_falls_back_to_latin_1() -> None:
-    """With bytes that are not UTF-8, pandas keeps the BOM, so the first quoted
-    header is read literally and its comma splits it: 500 headers become 501."""
-    from planalign_api.services.upload_shape import UploadShapeError, check_csv_width
-
-    check_csv_width(_quoted_comma_csv(500))
-    with pytest.raises(UploadShapeError, match="500 columns"):
-        check_csv_width(_quoted_comma_csv(500) + b"\xff\n")
-
-
-def test_width_check_reads_a_path_in_bounded_chunks(tmp_path: Path) -> None:
+def test_width_check_reads_only_the_probe_from_a_path(tmp_path: Path) -> None:
     from planalign_api.services.upload_shape import UploadShapeError, check_csv_width
 
     path = tmp_path / "wide.csv"
     path.write_bytes(b"," * (8 * 1024 * 1024))
     with pytest.raises(UploadShapeError, match="500 columns"):
-        check_csv_width(path)
+        check_csv_width(path, strip_bom=True)
 
 
 def _no_pandas(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -602,7 +592,8 @@ def test_import_rejects_wide_csv_before_pandas_parses_it(
 def test_import_rejects_a_later_row_wider_than_the_header(
     client: TestClient, workspace_id: str
 ) -> None:
-    content = b"A,B\n1,2\n3,4\n5,6,7\n"
+    # The wide row comes after the probed records, so pandas reports it.
+    content = b"A,B\n" + b"1,2\n" * 60 + b"5,6,7\n"
     result = _upload(client, workspace_id, "late.csv", content)
     assert result["status"] == 422
     assert "Could not parse file" in str(result["body"])
@@ -747,3 +738,157 @@ def test_direct_upload_accepts_normal_csv(
 ) -> None:
     resp = _direct_upload(client, workspace_id, "census.csv", content)
     assert resp.status_code == 201, resp.text
+
+
+# ---------------------------------------------------------------------------
+# Round 3 (#1353): rows near the top, BOM per parse attempt, extra values,
+# Parquet metadata, sniff errors
+# ---------------------------------------------------------------------------
+
+# Header fits; the first data row opens a quoted field that runs past the
+# probe and is followed by millions of commas.
+# A 500-column header; the first data row's values stay within the header's
+# width until the 1 MiB mark, then the row continues with millions of commas.
+LONG_FIRST_ROW = (
+    ",".join(f"c{i}" for i in range(500)).encode()
+    + b"\n"
+    + b",".join([b"x" * 2200] * 499)
+    + b"," * 3_000_000
+    + b"\n"
+)
+# Read as UTF-8 (BOM stripped) the header is 5,000 columns; read with the BOM
+# kept, the quote is literal and the commas fall inside a quoted field. The
+# invalid byte comes after the rows pandas reads.
+BOM_LATE_INVALID_BYTE = (
+    BOM
+    + b'"a\n",'
+    + ",".join(f"c{i}" for i in range(1, 5_000)).encode()
+    + b"\n"
+    + b"1\n" * 2_500_000
+    + b"\xff\n"
+)
+
+
+def test_width_check_rejects_a_long_row_near_the_top() -> None:
+    from planalign_api.services.upload_shape import UploadShapeError, check_csv_width
+
+    with pytest.raises(UploadShapeError, match="row near the top of the file"):
+        check_csv_width(LONG_FIRST_ROW, strip_bom=True)
+
+
+def test_width_check_allows_a_probe_cut_inside_a_later_row() -> None:
+    from planalign_api.services.upload_shape import check_csv_width
+
+    # 1 MiB ends inside a row that is neither the header nor the first data row.
+    content = b"A,B\n1,2\n" + b"3,4\n" * 262_141 + b'5,"' + b"y" * 4096 + b'"\n'
+    assert len(content) > 1024 * 1024 > len(content) - 4100
+    check_csv_width(content, strip_bom=True)
+
+
+def test_width_check_strips_the_bom_only_when_asked() -> None:
+    from planalign_api.services.upload_shape import UploadShapeError, check_csv_width
+
+    quoted = _quoted_comma_csv(500)
+    check_csv_width(quoted, strip_bom=True)
+    with pytest.raises(UploadShapeError, match="500 columns"):
+        check_csv_width(quoted, strip_bom=False)
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (LONG_FIRST_ROW, "row near the top of the file"),
+        (BOM_LATE_INVALID_BYTE, "500 columns"),
+        (b"A,B\n1,2,\n3,4,EXTRA\n", "more values than the header"),
+    ],
+)
+def test_import_rejects_round_three_shapes_before_pandas(
+    client: TestClient,
+    workspace_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+    content: bytes,
+    message: str,
+) -> None:
+    _no_pandas(monkeypatch)
+    result = _upload(client, workspace_id, "shape.csv", content)
+    assert result["status"] == 422
+    assert message in str(result["body"])
+
+
+class _RecordingConnection:
+    """Delegates to a DuckDB connection and records every statement."""
+
+    def __init__(self, conn: object, statements: list[str]) -> None:
+        self._conn = conn
+        self._statements = statements
+
+    def execute(self, sql: str, *args: object) -> object:
+        self._statements.append(sql)
+        return self._conn.execute(sql, *args)  # type: ignore[attr-defined]
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._conn, name)
+
+    def __enter__(self) -> "_RecordingConnection":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._conn.close()  # type: ignore[attr-defined]
+
+
+def test_wide_parquet_is_rejected_before_the_table_is_built(
+    client: TestClient,
+    workspace_id: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import duckdb
+
+    import planalign_api.services.file_service as file_service
+
+    source = tmp_path / "wide-source.parquet"
+    columns = ", ".join(["'E1' AS employee_id"] + [f"1 AS c{i}" for i in range(500)])
+    with duckdb.connect() as conn:
+        conn.execute(f"COPY (SELECT {columns}) TO '{source}' (FORMAT parquet)")
+    statements: list[str] = []
+    real_connect = duckdb.connect
+    monkeypatch.setattr(
+        file_service.duckdb,
+        "connect",
+        lambda *a, **kw: _RecordingConnection(real_connect(*a, **kw), statements),
+    )
+    resp = _direct_upload(client, workspace_id, "wide.parquet", source.read_bytes())
+    assert resp.status_code == 422
+    assert "more than 500 columns" in resp.json()["detail"]
+    assert not any("CREATE TABLE census" in sql for sql in statements)
+
+
+MISSING_EMPLOYEE_ID = (
+    "Failed to parse file: Missing required column(s): employee_id. "
+    "Found columns: column0"
+)
+
+
+@pytest.mark.parametrize("content", [b"", BOM, BOM + b"\n"])
+def test_direct_upload_of_empty_csv_matches_origin_main(
+    client: TestClient, workspace_id: str, content: bytes
+) -> None:
+    """origin/main answers 422 with this message for all three files."""
+    resp = _direct_upload(client, workspace_id, "empty.csv", content)
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == MISSING_EMPLOYEE_ID
+
+
+def test_sniff_leaves_the_callers_memory_limit_alone(tmp_path: Path) -> None:
+    import duckdb
+
+    from planalign_api.services.file_service import _load_census_table
+
+    path = tmp_path / "ok.csv"
+    path.write_bytes(b"employee_id,name\nE1,Ann\n")
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("SET memory_limit = '1GB'")
+        before = conn.execute("SELECT current_setting('memory_limit')").fetchone()
+        assert _load_census_table(conn, ".csv", str(path)) == {"employee_id", "name"}
+        after = conn.execute("SELECT current_setting('memory_limit')").fetchone()
+    assert after == before

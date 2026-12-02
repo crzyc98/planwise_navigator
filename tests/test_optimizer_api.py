@@ -568,3 +568,47 @@ def test_spec_yaml_aliases_are_rejected(client) -> None:
     assert resp.status_code == 200
     assert resp.json()["valid"] is False
     assert "anchors or aliases" in resp.json()["error"]
+
+
+@pytest.mark.parametrize("name", ["flow_sequence", "block_sequence", "mixed_flow"])
+def test_deep_spec_yaml_is_invalid_not_500(client, name) -> None:
+    from tests.test_optimizer_spec_io import DEEP_YAML
+
+    started = time.perf_counter()
+    resp = client.post("/api/optimizer/validate", json={"spec_yaml": DEEP_YAML[name]})
+    assert resp.status_code == 200
+    assert resp.json()["valid"] is False
+    assert "nested more than" in resp.json()["error"]
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize("endpoint", ["validate", "run"])
+def test_request_body_over_1_mib_is_413(client, endpoint) -> None:
+    padding = "x" * (1024 * 1024)
+    resp = client.post(
+        f"/api/optimizer/{endpoint}",
+        json={"spec": {"pad": padding}, "max_runs": 3},
+    )
+    assert resp.status_code == 413
+
+
+def test_request_body_without_a_length_is_rejected(client) -> None:
+    def _chunks():
+        yield b'{"spec": {}, '
+        yield b'"max_runs": 3}'
+
+    resp = client.post(
+        "/api/optimizer/validate",
+        content=_chunks(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 411
+
+
+def test_request_body_under_1_mib_is_accepted(client) -> None:
+    resp = client.post(
+        "/api/optimizer/validate",
+        json={"spec": _valid_spec(), "max_runs": 3},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["valid"] is True

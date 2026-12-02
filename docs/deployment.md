@@ -38,6 +38,27 @@ reverse proxy.
 
 TODO: our actual server size.
 
+### Census upload limits
+
+Census files have a 500-column limit. A mapped import (Data Import) may be up
+to 500 MiB and 2,000,000 rows, and a direct census upload up to 50 MiB. A
+file at the mapped-import limits legitimately needs several GB of memory to
+parse, so size the server for the largest census you expect.
+
+The CSV width checks stop cheap extreme files early. They don't bound
+parser memory for every file:
+
+- **Mapped import (Data Import).** Before pandas parses a CSV, the API reads
+  its first 1 MiB and checks the first 50 records. It rejects a record with
+  more than 500 columns, a header or first data row that doesn't end in that
+  first 1 MiB, and a value past the header's last column. After parsing, the
+  500-column limit is checked again.
+- **Direct census upload.** Before the table is built, DuckDB's own CSV
+  sniffer reports the column count (with a 256 MB memory cap), and a Parquet
+  file's column count comes from its schema. The 500-column limit is checked
+  again once the table exists, before anything is written.
+- A very long row deeper in a CSV is bounded only by the upload size limit.
+
 ## Service account and file layout
 
 - Run PlanAlign under a dedicated low-privilege account. TODO: account name.
