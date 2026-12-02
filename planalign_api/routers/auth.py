@@ -16,10 +16,26 @@ from ..sessions import SESSION_COOKIE_NAME, get_session_store, token_digest
 router = APIRouter()
 
 
-def _is_https(request: Request) -> bool:
-    """Return whether the browser reached Studio over HTTPS, directly or via a proxy."""
-    forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
-    return request.url.scheme == "https" or forwarded.lower() == "https"
+def _forwarded_proto(request: Request, settings: APISettings) -> str:
+    """Return the proxy-reported scheme, only when the direct peer is trusted.
+
+    The rightmost value is the one added by the proxy nearest the API; values
+    to its left came from further away and may have been supplied by a client.
+    """
+    peer = request.client.host if request.client else None
+    if not settings.is_trusted_proxy(peer):
+        return ""
+    values = ",".join(request.headers.getlist("x-forwarded-proto")).split(",")
+    return values[-1].strip().lower()
+
+
+def _cookie_secure(request: Request, settings: APISettings) -> bool:
+    """Decide the session cookie's Secure flag (PLANALIGN_API_COOKIE_SECURE)."""
+    if settings.cookie_secure is not None:
+        return settings.cookie_secure
+    return (
+        request.url.scheme == "https" or _forwarded_proto(request, settings) == "https"
+    )
 
 
 _INVALID_TOKEN_DETAIL = "Invalid PlanAlign API token."
@@ -81,7 +97,7 @@ def create_session(
         path="/",
         httponly=True,
         samesite="strict",
-        secure=_is_https(request),
+        secure=_cookie_secure(request, settings),
     )
     return response
 
@@ -91,7 +107,10 @@ def create_session(
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_allowed_origin)],
 )
-def delete_session(request: Request) -> Response:
+def delete_session(
+    request: Request,
+    settings: APISettings = Depends(get_settings),
+) -> Response:
     """Revoke the current session and clear the session cookie."""
     session_id = request.cookies.get(SESSION_COOKIE_NAME)
     if session_id:
@@ -104,6 +123,6 @@ def delete_session(request: Request) -> Response:
         path="/",
         httponly=True,
         samesite="strict",
-        secure=_is_https(request),
+        secure=_cookie_secure(request, settings),
     )
     return response

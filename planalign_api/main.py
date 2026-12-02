@@ -10,6 +10,7 @@ import logging
 import platform
 import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 # Windows requires ProactorEventLoop for asyncio subprocess support
 # Must be set before any asyncio operations
@@ -28,6 +29,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from planalign_core.process_security import restrict_file_permissions
 
 from .config import get_settings
+from .constants import MAX_SCENARIO_COMPARISON
 from .trusted_hosts import TrustedHostMiddleware
 from .errors import (
     GENERIC_500_DETAIL,
@@ -38,6 +40,8 @@ from .errors import (
     set_request_id,
 )
 from .auth import (
+    DISALLOWED_ORIGIN_DETAIL,
+    is_cross_origin_write,
     require_api_token,
     require_websocket_api_token,
     require_websocket_origin,
@@ -161,6 +165,8 @@ SCENARIO_READ_ROUTES = {
 
 
 _PATH_ID_PARAMS = ("workspace_id", "scenario_id")
+# Maximum number of query-parameter scenario ids looked up for run headers.
+MAX_SCENARIO_READ_HEADER_IDS = MAX_SCENARIO_COMPARISON
 
 
 def require_safe_path_ids(request: Request) -> None:
@@ -194,7 +200,9 @@ def _scenario_ids(request: Request) -> list[str]:
         for item in request.query_params.get("scenarios", "").split(",")
         if item.strip()
     )
-    return list(dict.fromkeys(values))
+    # The comparison routes accept at most MAX_SCENARIO_COMPARISON scenarios,
+    # so a longer list never belongs to a successful read.
+    return list(dict.fromkeys(values))[:MAX_SCENARIO_READ_HEADER_IDS]
 
 
 def _scenario_refs(
@@ -213,6 +221,58 @@ def _scenario_refs(
         if owner:
             refs.append(ScenarioReadRef(owner, scenario_id))
     return refs
+
+
+def _scenario_read_headers_or_error(
+    request: Request, workspaces_root: Path
+) -> dict[str, str] | JSONResponse:
+    """Build run-consistency headers, or the 500 that replaces the response."""
+    storage = WorkspaceStorage(workspaces_root)
+    try:
+        return build_scenario_read_headers(storage, _scenario_refs(request, storage))
+    except (PathGuardError, ProtectedPathError):
+        # A malformed id was already answered by the route.
+        return {}
+    except CurrentResultIntegrityError:
+        # The pointer content is internal; never echo the exception text.
+        sanitize_error(
+            logging.getLogger(__name__),
+            "Current result integrity failure",
+            event="Scenario read integrity failure",
+        )
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Current result integrity failure"},
+        )
+    except Exception:
+        # Answer here so the 500 still passes through the security and CORS
+        # middleware instead of escaping to the server error handler.
+        sanitize_error(
+            logging.getLogger(__name__),
+            GENERIC_500_DETAIL,
+            event="Scenario read header failure",
+        )
+        return JSONResponse(status_code=500, content={"detail": GENERIC_500_DETAIL})
+
+
+def _register_scenario_read_headers(app: FastAPI, workspaces_root: Path) -> None:
+    """Add run-consistency headers to successful scenario-scoped GETs only.
+
+    Error responses (401/403/404/422...) never get them and trigger no storage
+    reads, so unauthenticated callers learn nothing about scenarios or runs.
+    """
+
+    @app.middleware("http")
+    async def add_scenario_read_headers(request: Request, call_next):
+        response = await call_next(request)
+        if request.method != "GET" or not 200 <= response.status_code < 300:
+            return response
+        headers = _scenario_read_headers_or_error(request, workspaces_root)
+        if isinstance(headers, JSONResponse):
+            return headers
+        for name, value in headers.items():
+            response.headers[name] = value
+        return response
 
 
 def _install_run_header_openapi(app: FastAPI) -> None:
@@ -325,7 +385,12 @@ def create_app() -> FastAPI:
         openapi_url=None,
     )
 
-    # Configure CORS
+    # Middleware registered later runs outside middleware registered earlier.
+    # Order, outermost first: TrustedHost, security headers, cross-origin write
+    # check, CORS, scenario-read headers. Responses produced by the inner three
+    # (403s, integrity 500s) therefore still get the security headers.
+    _register_scenario_read_headers(app, settings.workspaces_root)
+
     app.add_middleware(  # type: ignore[call-arg, arg-type]
         CORSMiddleware,  # type: ignore[arg-type]
         allow_origins=settings.cors_origins,
@@ -334,6 +399,17 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=list(RUN_CONSISTENCY_HEADERS),
     )
+
+    @app.middleware("http")
+    async def reject_cross_origin_writes(request: Request, call_next):
+        # App-wide rather than a router dependency, so every HTTP route
+        # (including auth, docs and any router mounted later) is covered.
+        if is_cross_origin_write(request):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": DISALLOWED_ORIGIN_DETAIL},
+            )
+        return await call_next(request)
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
@@ -350,34 +426,6 @@ def create_app() -> FastAPI:
         response.headers["Content-Security-Policy"] = (
             _DOCS_CSP if request.url.path in _DOCS_PATHS else _API_CSP
         )
-        return response
-
-    @app.middleware("http")
-    async def add_scenario_read_headers(request: Request, call_next):
-        response = await call_next(request)
-        if request.method != "GET":
-            return response
-        storage = WorkspaceStorage(settings.workspaces_root)
-        try:
-            headers = build_scenario_read_headers(
-                storage, _scenario_refs(request, storage)
-            )
-        except (PathGuardError, ProtectedPathError):
-            # A malformed id was already answered with 400/404 by the route.
-            return response
-        except CurrentResultIntegrityError:
-            # The pointer content is internal; never echo the exception text.
-            sanitize_error(
-                logging.getLogger(__name__),
-                "Current result integrity failure",
-                event="Scenario read integrity failure",
-            )
-            return JSONResponse(
-                status_code=500,
-                content={"detail": "Current result integrity failure"},
-            )
-        for name, value in headers.items():
-            response.headers[name] = value
         return response
 
     @app.exception_handler(PathGuardError)

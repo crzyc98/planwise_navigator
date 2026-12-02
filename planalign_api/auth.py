@@ -10,7 +10,11 @@ from fastapi import HTTPException, Request, WebSocket, status
 from .config import get_settings
 from .sessions import SESSION_COOKIE_NAME, get_session_store, token_digest
 
-_SAFE_COOKIE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+DISALLOWED_ORIGIN_DETAIL = (
+    "This address is not an allowed origin. Add the Studio address to "
+    "PLANALIGN_API_CORS_ORIGINS."
+)
 
 
 def _tokens_match(supplied_token: str | None, expected_token: str) -> bool:
@@ -31,8 +35,12 @@ def _extract_bearer_token(authorization: str | None) -> str | None:
 
 
 def _is_origin_allowed(origin: str | None, allowed_origins: Sequence[str]) -> bool:
-    """Return whether origin is present and allowed by the CORS configuration."""
-    return bool(origin and ("*" in allowed_origins or origin in allowed_origins))
+    """Return whether origin is present and allowed by the CORS configuration.
+
+    ``Origin: null`` (sandboxed frames, file: pages, some redirects) is never
+    allowed. Wildcard origins are rejected at settings validation.
+    """
+    return bool(origin and origin != "null" and origin in allowed_origins)
 
 
 def require_allowed_origin(request: Request) -> None:
@@ -42,10 +50,7 @@ def require_allowed_origin(request: Request) -> None:
     if not _is_origin_allowed(origin, allowed_origins):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "This address is not an allowed origin. Add the Studio address to "
-                "PLANALIGN_API_CORS_ORIGINS."
-            ),
+            detail=DISALLOWED_ORIGIN_DETAIL,
         )
 
 
@@ -63,6 +68,34 @@ def _has_valid_session_cookie(cookies: Mapping[str, str], expected_token: str) -
         session_id,
         token_digest=token_digest(expected_token),
     )
+
+
+def _is_cross_site(request: Request) -> bool:
+    """Return whether the browser says the request came from another site.
+
+    An Origin header is decisive. Without one, fall back to Sec-Fetch-Site so a
+    browser request that omits Origin is still caught; clients that send
+    neither (CLI, scripts, curl) are not browser cross-site requests.
+    """
+    origin = request.headers.get("origin")
+    if origin is not None:
+        return not _is_origin_allowed(origin, get_settings().cors_origins)
+    return request.headers.get("sec-fetch-site", "").lower() == "cross-site"
+
+
+def is_cross_origin_write(request: Request) -> bool:
+    """Return whether an unsafe-method request comes from a disallowed origin.
+
+    Applies whether or not PLANALIGN_API_TOKEN is set, so a web page on another
+    origin cannot change state through the user's browser. A valid header
+    token proves the caller is not such a page, so it is exempt.
+    """
+    if request.method.upper() in SAFE_METHODS:
+        return False
+    expected_token = get_settings().api_token
+    if expected_token is not None and _has_valid_header_token(request, expected_token):
+        return False
+    return _is_cross_site(request)
 
 
 def is_request_authenticated(request: Request) -> bool:
@@ -85,7 +118,7 @@ async def require_api_token(request: Request) -> None:
         return
 
     if _has_valid_session_cookie(request.cookies, expected_token):
-        if request.method.upper() not in _SAFE_COOKIE_METHODS:
+        if request.method.upper() not in SAFE_METHODS:
             require_allowed_origin(request)
         return
 

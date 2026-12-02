@@ -59,6 +59,8 @@ because those are compiled into the public frontend bundle.
 | `PLANALIGN_API_TOKEN` | Required beyond loopback. At least 16 characters. TODO: where the secret is stored. |
 | `PLANALIGN_API_CORS_ORIGINS` | TODO: the exact URL users open Studio at. Never `*`. |
 | `PLANALIGN_API_ALLOWED_HOSTS` | TODO: the DNS names the API is reached by. |
+| `PLANALIGN_API_COOKIE_SECURE` | `true` when users reach Studio over HTTPS. |
+| `PLANALIGN_API_TRUSTED_PROXIES` | The reverse proxy's IP, if it is not on loopback. |
 | `PLANALIGN_STUDIO_ALLOWED_HOSTS` | TODO: the DNS names the frontend is reached by. |
 | `PLANALIGN_API_WORKSPACES_ROOT` | TODO, if not the default `workspaces/`. |
 | `PLANALIGN_API_STORAGE_LIMIT_GB` | TODO. The default is `10`. Health warns above 90%. |

@@ -125,7 +125,8 @@ seed. Compare those before treating a difference as a bug.
 | HTTP `429` | The simulation queue is full. Wait for runs to finish. Raise `PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS` only if the server has the memory for it. |
 | Live progress never updates | The WebSocket closed with code `1008`. The browser's origin must be listed in `PLANALIGN_API_CORS_ORIGINS`. |
 | API won't start: token error | `PLANALIGN_API_TOKEN` is shorter than 16 characters. Lengthen it, or unset it on a loopback-only install. |
-| API won't start: CORS error | `PLANALIGN_API_CORS_ORIGINS` is `*` while bound beyond loopback. List the origins explicitly. |
+| API won't start: CORS error | `PLANALIGN_API_CORS_ORIGINS` contains `*`. List the origins explicitly. |
+| Saving or running returns 403 "not an allowed origin" | The address Studio is open at is not in `PLANALIGN_API_CORS_ORIGINS`. Add it. |
 | Port already in use | Another copy is running. Find it with `lsof -i :8000` and stop it, or start on other ports. |
 
 ### `ModuleNotFoundError`
