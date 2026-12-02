@@ -10,6 +10,7 @@ import logging
 import platform
 import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 # Windows requires ProactorEventLoop for asyncio subprocess support
 # Must be set before any asyncio operations
@@ -24,6 +25,8 @@ from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute, iter_route_contexts
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.responses import Response
 
 from planalign_core.process_security import restrict_file_permissions
 
@@ -38,6 +41,8 @@ from .errors import (
     set_request_id,
 )
 from .auth import (
+    DISALLOWED_ORIGIN_DETAIL,
+    is_cross_origin_write,
     require_api_token,
     require_websocket_api_token,
     require_websocket_origin,
@@ -161,6 +166,9 @@ SCENARIO_READ_ROUTES = {
 
 
 _PATH_ID_PARAMS = ("workspace_id", "scenario_id")
+# Safety bound on query-parameter scenario ids looked up for run headers.
+# Routes validate their own limits first; this only bounds storage reads.
+MAX_SCENARIO_READ_HEADER_IDS = 100
 
 
 def require_safe_path_ids(request: Request) -> None:
@@ -194,15 +202,21 @@ def _scenario_ids(request: Request) -> list[str]:
         for item in request.query_params.get("scenarios", "").split(",")
         if item.strip()
     )
-    return list(dict.fromkeys(values))
+    unique = list(dict.fromkeys(values))
+    if len(unique) > MAX_SCENARIO_READ_HEADER_IDS:
+        logging.getLogger(__name__).warning(
+            "Scenario read names %d scenarios; run-consistency headers cover "
+            "the first %d",
+            len(unique),
+            MAX_SCENARIO_READ_HEADER_IDS,
+        )
+    return unique[:MAX_SCENARIO_READ_HEADER_IDS]
 
 
 def _scenario_refs(
     request: Request, storage: WorkspaceStorage
 ) -> list[ScenarioReadRef]:
     route = request.scope.get("route")
-    if getattr(route, "name", None) not in SCENARIO_READ_ROUTES:
-        return []
     workspace_id = request.path_params.get("workspace_id")
     scenario_ids = _scenario_ids(request)
     if getattr(route, "name", None) == "list_scenarios" and workspace_id:
@@ -213,6 +227,65 @@ def _scenario_refs(
         if owner:
             refs.append(ScenarioReadRef(owner, scenario_id))
     return refs
+
+
+def _scenario_read_headers_or_error(
+    request: Request, workspaces_root: Path
+) -> dict[str, str] | JSONResponse:
+    """Build run-consistency headers, or the 500 that replaces the response."""
+    try:
+        storage = WorkspaceStorage(workspaces_root)
+        return build_scenario_read_headers(storage, _scenario_refs(request, storage))
+    except (PathGuardError, ProtectedPathError):
+        # A malformed id was already answered by the route.
+        return {}
+    except CurrentResultIntegrityError:
+        # The pointer content is internal; never echo the exception text.
+        sanitize_error(
+            logging.getLogger(__name__),
+            "Current result integrity failure",
+            event="Scenario read integrity failure",
+        )
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Current result integrity failure"},
+        )
+    except Exception:
+        # Answer here so the 500 still passes through the security and CORS
+        # middleware instead of escaping to the server error handler.
+        sanitize_error(
+            logging.getLogger(__name__),
+            GENERIC_500_DETAIL,
+            event="Scenario read header failure",
+        )
+        return JSONResponse(status_code=500, content={"detail": GENERIC_500_DETAIL})
+
+
+def _register_scenario_read_headers(app: FastAPI, workspaces_root: Path) -> None:
+    """Add run-consistency headers to successful scenario-scoped GETs only.
+
+    Error responses (401/403/404/422...) never get them and trigger no storage
+    reads, so unauthenticated callers learn nothing about scenarios or runs.
+    """
+
+    @app.middleware("http")
+    async def add_scenario_read_headers(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        response = await call_next(request)
+        route_name = getattr(request.scope.get("route"), "name", None)
+        if (
+            request.method != "GET"
+            or not 200 <= response.status_code < 300
+            or route_name not in SCENARIO_READ_ROUTES
+        ):
+            return response
+        headers = _scenario_read_headers_or_error(request, workspaces_root)
+        if isinstance(headers, JSONResponse):
+            return headers
+        for name, value in headers.items():
+            response.headers[name] = value
+        return response
 
 
 def _install_run_header_openapi(app: FastAPI) -> None:
@@ -325,7 +398,12 @@ def create_app() -> FastAPI:
         openapi_url=None,
     )
 
-    # Configure CORS
+    # Middleware registered later runs outside middleware registered earlier.
+    # Order, outermost first: TrustedHost, security headers, cross-origin write
+    # check, CORS, scenario-read headers. Responses produced by the inner three
+    # (403s, integrity 500s) therefore still get the security headers.
+    _register_scenario_read_headers(app, settings.workspaces_root)
+
     app.add_middleware(  # type: ignore[call-arg, arg-type]
         CORSMiddleware,  # type: ignore[arg-type]
         allow_origins=settings.cors_origins,
@@ -336,7 +414,22 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
-    async def add_security_headers(request: Request, call_next):
+    async def reject_cross_origin_writes(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        # App-wide rather than a router dependency, so every HTTP route
+        # (including auth, docs and any router mounted later) is covered.
+        if is_cross_origin_write(request):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": DISALLOWED_ORIGIN_DETAIL},
+            )
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def add_security_headers(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
         request_id = normalize_request_id(request.headers.get(REQUEST_ID_HEADER))
         # Scope survives into the unhandled-exception handler; the
         # contextvar alone does not cross middleware/task boundaries.
@@ -350,34 +443,6 @@ def create_app() -> FastAPI:
         response.headers["Content-Security-Policy"] = (
             _DOCS_CSP if request.url.path in _DOCS_PATHS else _API_CSP
         )
-        return response
-
-    @app.middleware("http")
-    async def add_scenario_read_headers(request: Request, call_next):
-        response = await call_next(request)
-        if request.method != "GET":
-            return response
-        storage = WorkspaceStorage(settings.workspaces_root)
-        try:
-            headers = build_scenario_read_headers(
-                storage, _scenario_refs(request, storage)
-            )
-        except (PathGuardError, ProtectedPathError):
-            # A malformed id was already answered with 400/404 by the route.
-            return response
-        except CurrentResultIntegrityError:
-            # The pointer content is internal; never echo the exception text.
-            sanitize_error(
-                logging.getLogger(__name__),
-                "Current result integrity failure",
-                event="Scenario read integrity failure",
-            )
-            return JSONResponse(
-                status_code=500,
-                content={"detail": "Current result integrity failure"},
-            )
-        for name, value in headers.items():
-            response.headers[name] = value
         return response
 
     @app.exception_handler(PathGuardError)
@@ -629,4 +694,6 @@ if __name__ == "__main__":
         host=settings.host,
         port=settings.port,
         reload=settings.debug,
+        # The API decides which proxies to trust (PLANALIGN_API_TRUSTED_PROXIES).
+        proxy_headers=False,
     )

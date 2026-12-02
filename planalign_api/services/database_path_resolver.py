@@ -68,7 +68,7 @@ class ResolvedDatabasePath(BaseModel):
     Example:
         >>> result = resolver.resolve("workspace-123", "scenario-456")
         >>> if result.exists:
-        ...     conn = duckdb.connect(str(result.path))
+        ...     with open_result_database(result.path) as conn: ...
         >>> if result.warning:
         ...     logger.warning(result.warning)
     """
@@ -149,7 +149,7 @@ class DatabasePathResolver:
         >>> resolver = DatabasePathResolver(storage)
         >>> result = resolver.resolve("workspace-123", "scenario-456")
         >>> if result.exists:
-        ...     conn = duckdb.connect(str(result.path))
+        ...     with open_result_database(result.path) as conn: ...
     """
 
     def __init__(

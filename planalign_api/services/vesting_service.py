@@ -7,6 +7,7 @@ from math import isfinite
 from decimal import Decimal
 from typing import List, Optional
 
+from .duckdb_access import open_result_database
 from .vesting_evidence import (
     VestingEvidenceError,
     validate_vesting_history,
@@ -396,15 +397,12 @@ class VestingService:
         self, workspace_id: str, scenario_id: str
     ) -> Optional[ScenarioYearsResponse]:
         """Get available simulation years for a scenario."""
-        import duckdb
-
         resolved = self.db_resolver.resolve(workspace_id, scenario_id)
         if not resolved.exists:
             logger.error(f"Database not found for scenario {scenario_id}")
             return None
 
-        conn = duckdb.connect(str(resolved.path), read_only=True)
-        try:
+        with open_result_database(str(resolved.path)) as conn:
             rows = conn.execute(
                 "SELECT DISTINCT simulation_year FROM fct_workforce_snapshot ORDER BY simulation_year ASC"
             ).fetchall()
@@ -415,8 +413,6 @@ class VestingService:
                 years=years,
                 default_year=max(years),
             )
-        finally:
-            conn.close()
 
     def _get_terminated_employees(self, conn, year: int) -> List[dict]:
         """Query terminated employees with their cumulative employer balance.
@@ -742,8 +738,6 @@ class VestingService:
         per-year employer cost offsets implied by ``policy`` (#444), so the
         Cost Comparison page never has to re-implement the policy semantics.
         """
-        import duckdb
-
         series: List[ScenarioForfeitureSeries] = []
         skipped: List[SkippedScenario] = []
 
@@ -762,11 +756,11 @@ class VestingService:
                 )
                 continue
 
-            conn = duckdb.connect(str(resolved.path), read_only=True)
             try:
-                built = self._build_scenario_series(
-                    scenario_id, scenario_name, conn, schedule, policy
-                )
+                with open_result_database(str(resolved.path)) as conn:
+                    built = self._build_scenario_series(
+                        scenario_id, scenario_name, conn, schedule, policy
+                    )
             except VestingEvidenceError as exc:
                 skipped.append(
                     SkippedScenario(
@@ -776,8 +770,6 @@ class VestingService:
                     )
                 )
                 continue
-            finally:
-                conn.close()
 
             if built is None:
                 skipped.append(
@@ -809,15 +801,12 @@ class VestingService:
         request: VestingAnalysisRequest,
     ) -> Optional[VestingAnalysisResponse]:
         """Run vesting analysis comparing two schedules (T029)."""
-        import duckdb
-
         resolved = self.db_resolver.resolve(workspace_id, scenario_id)
         if not resolved.exists:
             logger.error(f"Database not found for scenario {scenario_id}")
             return None
 
-        conn = duckdb.connect(str(resolved.path), read_only=True)
-        try:
+        with open_result_database(str(resolved.path)) as conn:
             # Get final year if not specified
             year = request.simulation_year or self._get_final_year(conn)
 
@@ -863,5 +852,3 @@ class VestingService:
                 by_tenure_band=by_tenure_band,
                 employee_details=details,
             )
-        finally:
-            conn.close()

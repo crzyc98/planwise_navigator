@@ -21,6 +21,12 @@ from typing import Callable, Dict, Generator, Optional, Set, TypeVar
 
 import duckdb
 
+from planalign_core.duckdb_access import (
+    BOUNDED_READ_CONFIG,
+    ConfigValue,
+    connect_locked,
+)
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -192,6 +198,8 @@ class DatabaseConnectionPool:
         Returns:
             Configured DuckDB connection
         """
+        if self.read_only:
+            return self._create_locked_read_connection()
         conn = duckdb.connect(str(self.db_path), read_only=self.read_only)
 
         if self.deterministic:
@@ -219,6 +227,30 @@ class DatabaseConnectionPool:
                 logger.warning("Could not set deterministic database settings: %s", e)
 
         return conn
+
+    def _create_locked_read_connection(self) -> duckdb.DuckDBPyConnection:
+        """A read-only connection that cannot reach files or the network.
+
+        Read-only pools read databases this process did not write (Studio's
+        run export, batch ensemble workbooks), so external access is off and
+        the settings locked. A locked connection rejects PRAGMAs, so
+        ``deterministic=True`` applies ``BOUNDED_READ_CONFIG`` (one thread,
+        insertion order, 1GB memory) when connecting instead.
+
+        DuckDB refuses connections to one file with different settings in one
+        process, so a deterministic read-only pool cannot share its file with
+        the API's locked readers (``open_result_database``). Its API caller,
+        the run's Excel export, runs in a spawned worker where the pool and the
+        exporter (see ``read_only_extra_config``) are the only readers.
+        """
+        return connect_locked(self.db_path, extra_config=self.read_only_extra_config)
+
+    @property
+    def read_only_extra_config(self) -> Optional[Dict[str, ConfigValue]]:
+        """Settings this pool's read-only connections add to the locked ones."""
+        if self.read_only and self.deterministic:
+            return dict(BOUNDED_READ_CONFIG)
+        return None
 
     @contextmanager
     def get_connection(
@@ -330,6 +362,11 @@ class DatabaseConnectionManager:
 
     def __enter__(self) -> "DatabaseConnectionManager":
         return self
+
+    @property
+    def read_only_extra_config(self) -> Optional[Dict[str, ConfigValue]]:
+        """Settings to use for any other read-only connection to this pool's file."""
+        return self._pool.read_only_extra_config
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         # Release the pool's connections deterministically on scope exit so a

@@ -20,8 +20,9 @@ from typing import Callable, Optional
 
 from pydantic import ValidationError
 
-from ...models.ensemble_job import EnsembleJob
+from ...models.ensemble_job import EnsembleJob, EnsembleOutput
 from ..param_fit.jobs import atomic_write_json
+from ..path_guard import PathGuardError, require_safe_path_component
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ _write_lock = threading.RLock()
 
 def is_job_id(value: str) -> bool:
     """Job ids are generated tokens; anything else never reaches the disk."""
-    return bool(JOB_ID_PATTERN.match(value))
+    return isinstance(value, str) and JOB_ID_PATTERN.fullmatch(value) is not None
 
 
 class EnsembleJobStore:
@@ -47,9 +48,13 @@ class EnsembleJobStore:
         self.workspaces_root = Path(workspaces_root)
 
     def jobs_root(self, workspace_id: str) -> Path:
+        require_safe_path_component(workspace_id, label="workspace_id")
         return self.workspaces_root / workspace_id / JOBS_DIRNAME
 
     def job_dir(self, workspace_id: str, job_id: str) -> Path:
+        """``job_id`` must be one generated token, never a path."""
+        if not is_job_id(job_id):
+            raise PathGuardError("job_id is not a valid identifier")
         return self.jobs_root(workspace_id) / job_id
 
     def work_dir(self, workspace_id: str, job_id: str) -> Path:
@@ -68,10 +73,33 @@ class EnsembleJobStore:
         if not path.is_file():
             return None
         try:
-            return EnsembleJob.model_validate_json(path.read_text(encoding="utf-8"))
+            job = EnsembleJob.model_validate_json(path.read_text(encoding="utf-8"))
         except (OSError, ValidationError, ValueError):
             logger.warning("Unreadable ensemble job record: %s", path)
             return None
+        if job.job_id != job_id:
+            logger.warning("Ignoring ensemble job record for another job: %s", path)
+            return None
+        # The folder is the truth: workspaces imported by earlier releases kept
+        # the source workspace's id and database path in their job records.
+        return job.model_copy(
+            update={
+                "workspace_id": workspace_id,
+                "output": self._own_output(job, path.parent),
+            }
+        )
+
+    @staticmethod
+    def _own_output(job: EnsembleJob, job_dir: Path) -> Optional[EnsembleOutput]:
+        """The job's output read from its own folder, or None without one there."""
+        if job.output is None:
+            return None
+        own = job_dir / ENSEMBLE_DB_FILENAME
+        if own.is_symlink() or not own.is_file():
+            return None
+        return job.output.model_copy(
+            update={"database_path": str(job_dir.resolve() / ENSEMBLE_DB_FILENAME)}
+        )
 
     def list_jobs(self, workspace_id: str) -> list[EnsembleJob]:
         root = self.jobs_root(workspace_id)

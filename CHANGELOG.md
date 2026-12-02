@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Imported workspaces no longer carry job runtime state, and stored job ids are validated. Importing keeps run results, finished fits and fit history but drops unfinished jobs, repairs missing or unreadable workspace and scenario fields, and gives imported scenarios the new workspace's id. Replacing a workspace on import removes the old one only after the new one is in place; if the old one cannot be fully removed, the import is kept and the leftover is renamed and named in a warning. Workspaces, scenarios and jobs are always read under their own folder's id, and one damaged `workspace.json` no longer stops the workspace list from loading.
+
 ### Fixed
 
+- Studio and the API now open scenario, run and ensemble result databases with DuckDB file and network access turned off, including for evidence packs, the optimizer and calibration. A result database that refers to files outside itself, or whose database files are symbolic links, is reported as unreadable.
+- The API refuses state-changing requests from web pages on other origins even when no token is set, and Studio pages can no longer be shown inside other sites' frames. `PLANALIGN_API_CORS_ORIGINS` may no longer contain `*`. The session cookie's `Secure` flag can be forced with `PLANALIGN_API_COOKIE_SECURE`, and `X-Forwarded-Proto` is only trusted from loopback or `PLANALIGN_API_TRUSTED_PROXIES`. Run-status headers are only added to successful scenario reads. `npm run dev` now serves Studio on port 5173, matching the API's default origins; the API's own `/api/docs` page can still make changes; `PLANALIGN_API_CORS_ORIGINS` accepts a comma-separated list; and `planalign studio` allows the hosts in `PLANALIGN_STUDIO_ALLOWED_HOSTS` as origins.
 - The optimizer now limits how large a search one request can ask for: at most 100 choices per discrete lever and 50 constraints, and no YAML anchors, aliases or nesting deeper than 32 levels in spec files (CLI and API). Through the API a search may ask for at most 200 runs (`PLANALIGN_API_OPTIMIZER_MAX_RUNS`) and a request body may be at most 1 MiB. Discrete design spaces are sampled without listing every combination and give the same candidates as before.
 - The 500-column limit on census uploads now applies on every path, including direct CSV and Parquet uploads. CSV files are checked for very wide or very long rows near the top before they are parsed in full. A very long row further down a file is still bounded only by the upload size limit.
 - A mapped CSV import whose first rows have more values than the header has columns is now rejected instead of being shifted into the wrong columns or dropped, and rows that end in an extra comma now keep their values in the right columns.

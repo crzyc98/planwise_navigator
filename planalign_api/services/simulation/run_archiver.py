@@ -7,7 +7,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-import duckdb
 import yaml  # type: ignore[import]  # types-PyYAML not in CI deps
 
 from planalign_core.constants import DATABASE_FILENAME, STATUS_COMPLETED
@@ -15,6 +14,7 @@ from planalign_orchestrator.config.export import resolve_effective_core_contribu
 
 from ...constants import DEFAULT_MAX_RUNS_PER_SCENARIO
 from ...storage.workspace_storage import WorkspaceStorage
+from ..duckdb_access import open_result_database
 from .result_handlers import export_results_to_excel
 
 logger = logging.getLogger(__name__)
@@ -86,7 +86,7 @@ def archive_run(
     if not run_database.is_file():
         raise FileNotFoundError(f"run-local database is missing: {run_database}")
     try:
-        with duckdb.connect(str(run_database), read_only=True) as connection:
+        with open_result_database(str(run_database)) as connection:
             connection.execute("SELECT 1").fetchone()
     except Exception as exc:
         raise RuntimeError("run-local database is not readable") from exc

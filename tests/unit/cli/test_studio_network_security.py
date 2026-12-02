@@ -105,6 +105,16 @@ def test_vite_proxy_sends_the_api_its_own_host() -> None:
     assert source.count("changeOrigin: true") == 2
 
 
+def test_vite_server_refuses_framing() -> None:
+    source = (
+        Path(__file__).parents[3] / "planalign_studio" / "vite.config.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "'X-Frame-Options': 'DENY'" in source
+    assert "'Content-Security-Policy': \"frame-ancestors 'none'\"" in source
+    assert source.count("headers: frameHeaders") == 2
+
+
 def test_studio_launcher_does_not_forward_token_to_vite_env() -> None:
     source = (
         Path(__file__).parents[3] / "planalign_cli" / "commands" / "studio.py"
@@ -142,3 +152,65 @@ def test_studio_allows_the_origins_it_serves_from() -> None:
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
+
+
+def test_studio_origins_include_studio_allowed_hosts(monkeypatch) -> None:
+    monkeypatch.setenv(
+        "PLANALIGN_STUDIO_ALLOWED_HOSTS", "studio-box, ::1,.example.com,localhost"
+    )
+
+    origins = json.loads(studio._studio_cors_origins("127.0.0.1", 5173))
+
+    assert origins == [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://studio-box:5173",
+        "https://studio-box:5173",
+        "http://[::1]:5173",
+        "https://[::1]:5173",
+        "https://localhost:5173",
+    ]
+
+
+def test_studio_origins_parse_as_api_settings(monkeypatch) -> None:
+    import planalign_api.config as api_config
+
+    monkeypatch.setenv("PLANALIGN_STUDIO_ALLOWED_HOSTS", "studio-box")
+    monkeypatch.setenv(
+        "PLANALIGN_API_CORS_ORIGINS", studio._studio_cors_origins("10.0.0.5", 5173)
+    )
+
+    assert "https://studio-box:5173" in api_config.APISettings().cors_origins
+
+
+def test_studio_prints_allowed_origins_only_beyond_loopback(capsys) -> None:
+    origins = '["http://studio-box:5173"]'
+
+    studio._print_allowed_origins("127.0.0.1", origins)
+    assert capsys.readouterr().out == ""
+
+    studio._print_allowed_origins("0.0.0.0", origins)
+    assert "http://studio-box:5173" in capsys.readouterr().out
+
+
+def test_api_launchers_disable_uvicorn_proxy_headers() -> None:
+    # The API decides itself which proxies to trust (PLANALIGN_API_TRUSTED_PROXIES);
+    # uvicorn's own rewriting would replace the direct peer before it can check.
+    root = Path(__file__).parents[3]
+    studio_source = (root / "planalign_cli" / "commands" / "studio.py").read_text()
+    run_source = (root / "planalign_api" / "run.py").read_text()
+    main_source = (root / "planalign_api" / "main.py").read_text()
+
+    # Windows launches planalign_api.run, which sets proxy_headers=False itself.
+    assert studio_source.count('"--no-proxy-headers"') == 1
+    assert "proxy_headers=False" in run_source
+    assert "proxy_headers=False" in main_source
+
+
+def test_vite_dev_server_defaults_to_the_port_the_api_allows() -> None:
+    source = (
+        Path(__file__).parents[3] / "planalign_studio" / "vite.config.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "port: 5173," in source
+    assert "3000" not in source

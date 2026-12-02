@@ -508,13 +508,20 @@ def test_request_defaults_match_the_cli_engine():
     assert options.separation_exposure_gate == cli.separation_exposure_gate
 
 
-def _sleeper(*argv: str):
+def _sleeper(*argv: str, job_id: str | None = None):
+    import os
     import subprocess
     import sys
 
+    from planalign_api.services.param_fit.runner import JOB_ENV_MARKER
+
+    env = {k: v for k, v in os.environ.items() if k != JOB_ENV_MARKER}
+    if job_id is not None:
+        env[JOB_ENV_MARKER] = job_id
     return subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(60)", *argv],
         start_new_session=True,
+        env=env,
     )
 
 
@@ -528,7 +535,7 @@ def test_restart_stops_an_orphaned_child_before_marking_it_interrupted(harness):
             status="running",
         )
     )
-    child = _sleeper("--job", "fit_orphan2")
+    child = _sleeper(job_id="fit_orphan2")
     try:
         store.record_process(harness.workspace_id, "fit_orphan2", child.pid)
 

@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 import duckdb
 import pytest
 
+from planalign_core.duckdb_access import LOCKED_READ_CONFIG
 from planalign_api.services.analytics_service import AnalyticsService
 from planalign_api.services.database_path_resolver import ResolvedDatabasePath
 from planalign_api.services.ndt_service import NDTService
@@ -69,7 +70,9 @@ def test_failure_closes_retained_connection(
 ) -> None:
     with patch("duckdb.connect", return_value=retained_connection) as connect:
         result = _call_service(method, database_path)
-    connect.assert_called_once_with(str(database_path), read_only=True)
+    connect.assert_called_once_with(
+        str(database_path), read_only=True, config=LOCKED_READ_CONFIG
+    )
     if method == "get_dc_plan_analytics":
         assert result is None
     elif method == "get_available_years":

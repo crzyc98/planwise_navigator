@@ -49,6 +49,8 @@ def main():
         port=args.port,
         reload=args.reload,
         reload_dirs=args.reload_dir,
+        # The API decides which proxies to trust (PLANALIGN_API_TRUSTED_PROXIES).
+        proxy_headers=False,
     )
 
 

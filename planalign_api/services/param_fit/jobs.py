@@ -27,6 +27,7 @@ from typing import Any, Callable, Iterable, Optional
 from pydantic import ValidationError
 
 from ...models.param_fit import TERMINAL_STATUSES, ParamFitJob
+from ..path_guard import is_safe_path_component, require_safe_path_component
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +51,12 @@ class JobStore:
     # -- paths ---------------------------------------------------------------
 
     def jobs_root(self, workspace_id: str) -> Path:
+        require_safe_path_component(workspace_id, label="workspace_id")
         return self.workspaces_root / workspace_id / JOBS_DIRNAME
 
     def job_dir(self, workspace_id: str, job_id: str) -> Path:
+        """``job_id`` must be one generated token, never a path."""
+        require_safe_path_component(job_id, label="job_id")
         return self.jobs_root(workspace_id) / job_id
 
     def pack_dir(self, workspace_id: str, job_id: str) -> Path:
@@ -81,10 +85,16 @@ class JobStore:
         if not path.is_file():
             return None
         try:
-            return ParamFitJob.model_validate_json(path.read_text(encoding="utf-8"))
+            job = ParamFitJob.model_validate_json(path.read_text(encoding="utf-8"))
         except (OSError, ValidationError, ValueError):
             logger.warning("Unreadable param-fit job record: %s", path)
             return None
+        if job.job_id != job_id:
+            logger.warning("Ignoring param-fit job record for another job: %s", path)
+            return None
+        # The folder is the truth: workspaces imported by earlier releases kept
+        # the source workspace's id in their job records.
+        return job.model_copy(update={"workspace_id": workspace_id})
 
     def list_jobs(self, workspace_id: str) -> list[ParamFitJob]:
         root = self.jobs_root(workspace_id)
@@ -116,10 +126,13 @@ class JobStore:
     def recorded_process(self, workspace_id: str, job_id: str) -> Optional[int]:
         path = self.job_dir(workspace_id, job_id) / PROCESS_FILENAME
         try:
-            pid = json.loads(path.read_text(encoding="utf-8")).get("pid")
+            record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        return pid if isinstance(pid, int) else None
+        pid = record.get("pid") if isinstance(record, dict) else None
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            return None
+        return pid
 
     def clear_process(self, workspace_id: str, job_id: str) -> None:
         path = self.job_dir(workspace_id, job_id) / PROCESS_FILENAME
@@ -170,5 +183,5 @@ def atomic_write_json(path: Path, payload: Any) -> None:
 
 
 def _is_safe_id(value: str) -> bool:
-    """Job and history ids are generated tokens; reject anything path-like."""
-    return bool(value) and value.replace("_", "").isalnum()
+    """Job ids are generated tokens; reject anything ``job_dir`` would refuse."""
+    return is_safe_path_component(value)

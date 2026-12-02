@@ -303,10 +303,42 @@ def _print_token_sign_in_notice(*, api_only: bool = False) -> None:
     )
 
 
+def _studio_extra_hosts() -> list[str]:
+    """Hosts from PLANALIGN_STUDIO_ALLOWED_HOSTS that can appear in an origin.
+
+    Vite's leading-dot subdomain entries and wildcards cannot, so are skipped.
+    """
+    hosts: list[str] = []
+    for entry in os.environ.get("PLANALIGN_STUDIO_ALLOWED_HOSTS", "").split(","):
+        host = entry.strip().strip("[]")
+        if not host or host.startswith(".") or any(c in host for c in "*/"):
+            continue
+        hosts.append(f"[{host}]" if ":" in host else host)
+    return hosts
+
+
 def _studio_cors_origins(display_host: str, frontend_port: int) -> str:
-    """Return the addresses Studio is served from, as the API's allowed origins."""
-    hosts = dict.fromkeys(["localhost", "127.0.0.1", display_host])
-    return json.dumps([f"http://{host}:{frontend_port}" for host in hosts])
+    """Return the addresses Studio is served from, as the API's allowed origins.
+
+    Hosts named in PLANALIGN_STUDIO_ALLOWED_HOSTS get http and https origins,
+    so Studio opened by a DNS name (for example http://studio-box:5173) works.
+    """
+    origins = [
+        f"http://{host}:{frontend_port}"
+        for host in ("localhost", "127.0.0.1", display_host)
+    ]
+    for host in _studio_extra_hosts():
+        origins += [
+            f"{scheme}://{host}:{frontend_port}" for scheme in ("http", "https")
+        ]
+    return json.dumps(list(dict.fromkeys(origins)))
+
+
+def _print_allowed_origins(bind_host: str, cors_origins: str) -> None:
+    """Show the API's allowed Studio origins when binding beyond loopback."""
+    if bind_host in _LOOPBACK_HOSTS:
+        return
+    console.print(f"[dim]  Allowed Studio origins: {cors_origins}[/dim]")
 
 
 def _warn_for_unsafe_bind(bind_host: str) -> None:
@@ -415,6 +447,7 @@ def launch_studio(
                 "PLANALIGN_API_CORS_ORIGINS",
                 _studio_cors_origins(display_host, frontend_port),
             )
+            _print_allowed_origins(bind_host, api_env["PLANALIGN_API_CORS_ORIGINS"])
 
             # On Windows, use planalign_api.run which sets ProactorEventLoop
             # before uvicorn creates its event loop (required for subprocess support)
@@ -457,6 +490,10 @@ def launch_studio(
                     bind_host,
                     "--port",
                     str(api_port),
+                    # The API decides which proxies to trust
+                    # (PLANALIGN_API_TRUSTED_PROXIES), so uvicorn must not
+                    # rewrite the client address and scheme first.
+                    "--no-proxy-headers",
                     *reload_args,
                 ]
 

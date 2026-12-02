@@ -101,6 +101,10 @@ from .database_path_resolver import (
     DatabasePathResolver,
     create_api_database_path_resolver,
 )
+from .duckdb_access import (
+    ResultDatabaseAccessError,
+    open_result_database,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -699,7 +703,7 @@ def _measure_file(
     ``mtime_ns`` is part of the key only, so a rewritten file is measured again.
     Errors propagate and are not cached.
     """
-    with duckdb.connect(path, read_only=True) as conn:
+    with open_result_database(path) as conn:
         return _measure(conn, configured_end)
 
 
@@ -772,7 +776,8 @@ class CensusTieOutService:
             measured = _measure_file(
                 path, Path(path).stat().st_mtime_ns, inputs.plan_year_end
             )
-        except (OSError, duckdb.IOException) as exc:  # lock, missing or corrupt file
+        except (OSError, duckdb.IOException, ResultDatabaseAccessError) as exc:
+            # Lock, missing or corrupt file, or one that refers outside itself.
             logger.warning("Run %s database is unreadable: %r", resolved.run_id, exc)
             return result.model_copy(
                 update={"unavailable_reason": UNREADABLE_DATABASE_REASON}

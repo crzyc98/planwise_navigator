@@ -7,6 +7,8 @@ from typing import Final
 
 import duckdb
 
+from planalign_core.duckdb_access import open_result_database
+
 from planalign_ensemble.extract import extract_seed_metrics
 from planalign_ensemble.models import CANONICAL_METRICS
 from planalign_ensemble.models import SeedRunOutcome
@@ -61,7 +63,7 @@ def _extract_percentile(
 ) -> float | None:
     if not database.exists():
         return None
-    with duckdb.connect(str(database), read_only=True) as connection:
+    with open_result_database(database) as connection:
         tables = {
             str(row[0])
             for row in connection.execute(
@@ -144,7 +146,7 @@ def _fixed_distribution_percentile(
 
 
 def _extract_compliance_pass(db_path: Path) -> float | None:
-    with duckdb.connect(str(db_path), read_only=True) as connection:
+    with open_result_database(db_path) as connection:
         exists = connection.execute(
             "SELECT 1 FROM information_schema.tables "
             "WHERE table_name = 'dq_compliance_monitoring' LIMIT 1"

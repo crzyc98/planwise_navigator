@@ -273,7 +273,7 @@ def test_api_docs_and_openapi_remain_open_without_configured_token(
 def test_non_loopback_wildcard_cors_is_rejected(monkeypatch) -> None:
     monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
 
-    with pytest.raises(ValidationError, match="must not use wildcard CORS"):
+    with pytest.raises(ValidationError, match="PLANALIGN_API_CORS_ORIGINS"):
         api_config.APISettings(host="0.0.0.0", cors_origins=["*"])
 
 
@@ -288,12 +288,11 @@ def test_non_loopback_explicit_cors_succeeds(monkeypatch) -> None:
     assert settings.cors_origins == ["https://studio.example.test"]
 
 
-def test_loopback_wildcard_cors_succeeds(monkeypatch) -> None:
+def test_loopback_wildcard_cors_is_rejected(monkeypatch) -> None:
     monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
 
-    settings = api_config.APISettings(host="127.0.0.1", cors_origins=["*"])
-
-    assert settings.cors_origins == ["*"]
+    with pytest.raises(ValidationError, match="PLANALIGN_API_CORS_ORIGINS"):
+        api_config.APISettings(host="127.0.0.1", cors_origins=["*"])
 
 
 def test_non_loopback_without_token_logs_security_warning(monkeypatch, caplog) -> None:

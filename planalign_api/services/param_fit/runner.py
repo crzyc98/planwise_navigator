@@ -235,7 +235,10 @@ def _threshold_args(family: str, pair) -> list[str]:
     return [f"--threshold-{family}", f"{pair.warn!r},{pair.fail!r}"]
 
 
-def build_env(work_dir: Path) -> dict[str, str]:
+JOB_ENV_MARKER = "PLANALIGN_PARAM_FIT_JOB"
+
+
+def build_env(work_dir: Path, job_id: str) -> dict[str, str]:
     env = build_child_env()
     env.pop("PLANALIGN_STRUCTURED_TELEMETRY", None)
     # The backtest invokes dbt; find it beside this interpreter even when the
@@ -252,6 +255,8 @@ def build_env(work_dir: Path) -> dict[str, str]:
             # job's scratch, never the shared dev database.
             "DATABASE_PATH": str(work_dir / "guard.duckdb"),
             "PLANALIGN_ENTRY_POINT": "studio_param_fit",
+            # Lets a restarted API recognise exactly this job's process.
+            JOB_ENV_MARKER: job_id,
             "TERM": "dumb",
             "NO_COLOR": "1",
             # Wide enough that Rich never wraps a one-line error message.
@@ -335,7 +340,7 @@ class JobRunner:
         process = subprocess.Popen(
             self.command_factory(job, paths),
             cwd=str(PROJECT_ROOT),
-            env=build_env(paths.work_dir),
+            env=build_env(paths.work_dir, job.job_id),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -511,15 +516,19 @@ def _terminate(process: subprocess.Popen[str]) -> None:
     ).start()
 
 
-def terminate_orphan(pid: int, job_id: str) -> None:
+def terminate_orphan(pid: int, job_id: str, job_dir: Path) -> None:
     """Stop a job's child left running by a dead API process.
 
-    Only a process whose command line names this job is touched, so a
-    recycled PID can never take an unrelated process down.
+    Only this job's child is touched, so a recycled PID can never take an
+    unrelated process down: its environment marker must equal ``job_id``.
+    A child started before the marker existed (no marker at all) must be
+    this app's ``fit``/``backtest`` command naming a path inside ``job_dir``.
     """
+    if pid <= 0:
+        return
     try:
         process = psutil.Process(pid)
-        if not any(job_id in part for part in process.cmdline()):
+        if not _is_job_child(process, job_id, job_dir):
             return
         if IS_POSIX:
             os.killpg(pid, signal.SIGKILL)
@@ -527,6 +536,34 @@ def terminate_orphan(pid: int, job_id: str) -> None:
             logger.warning("Orphaned job %s (pid %s) did not exit", job_id, pid)
     except (psutil.Error, ProcessLookupError, PermissionError) as exc:
         logger.debug("Orphaned job %s (pid %s) not stopped: %s", job_id, pid, exc)
+
+
+def _is_job_child(process: psutil.Process, job_id: str, job_dir: Path) -> bool:
+    marker = process.environ().get(JOB_ENV_MARKER)
+    if marker is not None:
+        return marker == job_id
+    return _is_legacy_fit_command(process.cmdline(), job_dir)
+
+
+def _is_legacy_fit_command(argv: list[str], job_dir: Path) -> bool:
+    """``<python> -m planalign_cli.main fit|backtest`` naming ``job_dir``.
+
+    The exact shape ``build_cli_command`` produced before the marker existed.
+    A ``job_dir`` that is a link is never followed, so it never matches.
+    """
+    if argv[1:3] != ["-m", "planalign_cli.main"] or argv[3:4] not in (
+        ["fit"],
+        ["backtest"],
+    ):
+        return False
+    if job_dir.is_symlink():
+        return False
+    roots = {str(job_dir), str(job_dir.resolve())}
+    return any(
+        part == root or part.startswith(root + os.sep)
+        for part in argv[4:]
+        for root in roots
+    )
 
 
 def _as_int(value: object) -> Optional[int]:
