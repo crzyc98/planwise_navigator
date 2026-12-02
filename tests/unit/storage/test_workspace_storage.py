@@ -558,8 +558,8 @@ class TestCreateMinimalWorkspaceJson:
         assert "created_at" in result
         assert "updated_at" in result
 
-    def test_prefers_salvaged_data(self, storage):
-        """Should prefer salvaged id and name over defaults."""
+    def test_prefers_salvaged_data_but_keeps_the_folder_id(self, storage):
+        """Salvaged name and description win; the id is always the folder's."""
         context = {"workspace_id": "ws-fallback", "workspace_dir": Path("/fake")}
         salvaged = {
             "id": "ws-original",
@@ -568,7 +568,7 @@ class TestCreateMinimalWorkspaceJson:
         }
         result = storage._create_minimal_workspace_json(context, salvaged)
 
-        assert result["id"] == "ws-original"
+        assert result["id"] == "ws-fallback"
         assert result["name"] == "Original Name"
         assert result["description"] == "Saved desc"
 
@@ -604,8 +604,8 @@ class TestCreateMinimalScenarioJson:
         assert result["status"] == "not_run"
         assert result["config_overrides"] == {}
 
-    def test_prefers_salvaged_data(self, storage):
-        """Should prefer salvaged values."""
+    def test_prefers_salvaged_data_but_keeps_the_folder_ids(self, storage):
+        """Salvaged values win except ids, which are always the folders'."""
         context = {
             "workspace_id": "ws-fallback",
             "scenario_id": "sc-fallback",
@@ -618,8 +618,8 @@ class TestCreateMinimalScenarioJson:
         }
         result = storage._create_minimal_scenario_json(context, salvaged)
 
-        assert result["id"] == "sc-original"
-        assert result["workspace_id"] == "ws-original"
+        assert result["id"] == "sc-fallback"
+        assert result["workspace_id"] == "ws-fallback"
         assert result["name"] == "Orig Scenario"
 
 
@@ -1161,12 +1161,26 @@ class TestDeletionPathContainment:
         (ws_dir / "scenarios" / SCENARIO_ID).mkdir(parents=True)
         (ws_dir / "workspace.json").write_text(json.dumps({"id": WORKSPACE_ID}))
         (ws_dir / "scenarios" / SCENARIO_ID / "scenario.json").write_text(
-            json.dumps({"id": SCENARIO_ID, "workspace_id": str(uuid.uuid4())})
+            json.dumps({"id": str(uuid.uuid4()), "workspace_id": WORKSPACE_ID})
         )
 
         with pytest.raises(ProtectedPathError, match="identity"):
             storage.delete_scenario(WORKSPACE_ID, SCENARIO_ID)
         assert (ws_dir / "scenarios" / SCENARIO_ID).exists()
+
+    def test_stale_stored_workspace_id_does_not_block_scenario_deletion(
+        self, storage, tmp_path
+    ):
+        """Scenarios imported by earlier releases kept the source workspace id."""
+        ws_dir = tmp_path / WORKSPACE_ID
+        (ws_dir / "scenarios" / SCENARIO_ID).mkdir(parents=True)
+        (ws_dir / "workspace.json").write_text(json.dumps({"id": WORKSPACE_ID}))
+        (ws_dir / "scenarios" / SCENARIO_ID / "scenario.json").write_text(
+            json.dumps({"id": SCENARIO_ID, "workspace_id": str(uuid.uuid4())})
+        )
+
+        assert storage.delete_scenario(WORKSPACE_ID, SCENARIO_ID) is True
+        assert not (ws_dir / "scenarios" / SCENARIO_ID).exists()
 
     def test_database_cleanup_does_not_follow_run_symlinks(self, storage, tmp_path):
         _make_canonical_workspace(tmp_path)

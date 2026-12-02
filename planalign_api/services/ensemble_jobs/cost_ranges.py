@@ -30,6 +30,7 @@ from planalign_ensemble.studio_reader import (
     validate_ensemble_database,
 )
 
+from ..path_guard import PathGuardError, resolve_within_roots
 from ...models.ensemble_job import (
     MIN_SEED_COUNT,
     CostBand,
@@ -152,12 +153,18 @@ def choose_ensemble(
     return ScenarioEnsemble(job_id=newest, reason=newest_reason)
 
 
-def load_seed_costs(job: EnsembleJob) -> Optional[EnsembleSeedCosts]:
-    """Employer cost per seed and year, and the stamped fingerprint, in one read."""
+def load_seed_costs(
+    job: EnsembleJob, allowed_roots: Sequence[Path]
+) -> Optional[EnsembleSeedCosts]:
+    """Employer cost per seed and year, and the stamped fingerprint, in one read.
+
+    The stored database path is only opened when it lies in ``allowed_roots``.
+    """
     if job.output is None:
         return None
     try:
-        database = validate_ensemble_database(Path(job.output.database_path))
+        contained = resolve_within_roots(job.output.database_path, allowed_roots)
+        database = validate_ensemble_database(contained)
         with open_result_database(str(database)) as connection:
             rows = connection.execute(
                 "SELECT seed, simulation_year, value FROM fct_metric_seed_values "
@@ -166,7 +173,7 @@ def load_seed_costs(job: EnsembleJob) -> Optional[EnsembleSeedCosts]:
                 [job.output.ensemble_scenario_id, job.output.ensemble_id, COST_METRIC],
             ).fetchall()
             fingerprint = _stamped_fingerprint(connection, job.output.ensemble_id)
-    except (InvalidEnsembleDatabaseError, duckdb.Error) as exc:
+    except (PathGuardError, InvalidEnsembleDatabaseError, duckdb.Error) as exc:
         logger.warning("Ensemble %s results are unreadable: %s", job.job_id, exc)
         return None
     values: dict[int, dict[int, float]] = defaultdict(dict)

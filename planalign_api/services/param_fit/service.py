@@ -188,7 +188,8 @@ class ParamFitService:
 
     def report(self, workspace_id: str, job_id: str, kind: str) -> str:
         job = self.get(workspace_id, job_id)
-        pack_dir = self.jobs.pack_dir(workspace_id, job.job_id)
+        # get() only returns a record stored under this job's own folder.
+        pack_dir = self.jobs.pack_dir(workspace_id, job_id)
         path = report_path(pack_dir, kind) if job.status == "completed" else None
         if path is None:
             raise ParamFitError(404, f"no {kind} report for this job")
@@ -483,7 +484,11 @@ class ParamFitService:
                 return
             pid = self.jobs.recorded_process(target.workspace_id, target.job_id)
             if pid is not None:
-                terminate_orphan(pid, target.job_id)
+                terminate_orphan(
+                    pid,
+                    target.job_id,
+                    self.jobs.job_dir(target.workspace_id, target.job_id),
+                )
                 self.jobs.clear_process(target.workspace_id, target.job_id)
             self.jobs.remove_artifacts(target.workspace_id, target.job_id)
             target.status = "failed"

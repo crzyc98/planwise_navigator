@@ -37,6 +37,7 @@ from ..models.export import (
     ManifestContents,
 )
 from .import_service import sanitize_parquet_index
+from .imported_workspace import prepare_imported_workspace
 from .path_guard import PathGuardError, ProtectedPathError
 from ..storage.workspace_storage import WorkspaceStorage
 
@@ -693,11 +694,60 @@ class ExportService:
         warnings.extend(validation.warnings)
 
         # Resolve name conflict
-        final_name = self._resolve_conflict(
+        final_name, replaced_id = self._resolve_conflict(
             manifest.workspace_name, validation.conflict, conflict_resolution, new_name
         )
 
-        return self._create_workspace_from_archive(archive_path, final_name, warnings)
+        # The workspace being replaced is only removed once its replacement
+        # exists, so a bad archive never costs the user their workspace.
+        response = self._create_workspace_from_archive(
+            archive_path, final_name, warnings
+        )
+        if replaced_id is not None:
+            self._delete_replaced_workspace(replaced_id, response)
+        return response
+
+    def _delete_replaced_workspace(
+        self, replaced_id: str, response: ImportResponse
+    ) -> None:
+        """Delete the workspace the import replaces.
+
+        A refusal (raised before anything is removed) undoes the import. A
+        failure part-way through (a locked file, say) keeps the new workspace
+        and names the old one, which may be partly removed, in a warning.
+        """
+        try:
+            self.storage.delete_workspace(replaced_id)
+        except (PathGuardError, ProtectedPathError) as exc:
+            shutil.rmtree(
+                self.storage._workspace_path(response.workspace_id),
+                ignore_errors=True,
+            )
+            raise ValueError(
+                f"Existing workspace '{replaced_id}' cannot be replaced safely: {exc}"
+            ) from exc
+        except OSError as exc:
+            logger.warning(
+                "Could not remove replaced workspace %s: %s", replaced_id, exc
+            )
+            leftover = f"{response.name} (not fully replaced)"
+            renamed = self._rename_leftover(replaced_id, leftover)
+            response.warnings.append(
+                f"The previous workspace '{replaced_id}' could not be fully removed "
+                + (f"and is now named '{leftover}'; " if renamed else "; ")
+                + "delete it by hand"
+            )
+            response.status = ImportStatus.PARTIAL
+
+    def _rename_leftover(self, workspace_id: str, name: str) -> bool:
+        """Rename a part-removed workspace so a later Replace cannot pick it."""
+        try:
+            return self.storage.update_workspace(workspace_id, name=name) is not None
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            logger.warning(
+                "Could not rename leftover workspace %s: %s", workspace_id, exc
+            )
+            return False
 
     def _resolve_conflict(
         self,
@@ -705,7 +755,7 @@ class ExportService:
         conflict: Optional[ImportConflict],
         conflict_resolution: Optional[ConflictResolution],
         new_name: Optional[str],
-    ) -> str:
+    ) -> Tuple[str, Optional[str]]:
         """Resolve a workspace name conflict.
 
         Args:
@@ -715,26 +765,20 @@ class ExportService:
             new_name: Custom name if renaming
 
         Returns:
-            Final workspace name to use
+            Final workspace name to use, and the id of the workspace to
+            delete once the import succeeds (replace only)
 
         Raises:
             ValueError: If conflict exists but no resolution specified
         """
         if not conflict:
-            return workspace_name
+            return workspace_name, None
 
         if conflict_resolution == ConflictResolution.RENAME:
-            return new_name or conflict.suggested_name
+            return new_name or conflict.suggested_name, None
 
         if conflict_resolution == ConflictResolution.REPLACE:
-            try:
-                self.storage.delete_workspace(conflict.existing_workspace_id)
-            except (PathGuardError, ProtectedPathError) as exc:
-                raise ValueError(
-                    f"Existing workspace '{conflict.existing_workspace_id}' "
-                    f"cannot be replaced safely: {exc}"
-                ) from exc
-            return workspace_name
+            return workspace_name, conflict.existing_workspace_id
 
         raise ValueError(
             f"Workspace name '{workspace_name}' already exists. "
@@ -765,7 +809,7 @@ class ExportService:
 
             # Validate checksum
             workspace_json_path = temp_path / "workspace.json"
-            if workspace_json_path.exists():
+            if workspace_json_path.is_file() and not workspace_json_path.is_symlink():
                 with open(workspace_json_path, "rb") as f:
                     actual_checksum = hashlib.sha256(f.read()).hexdigest()
                 if actual_checksum != extracted_manifest.contents.checksum_sha256:
@@ -776,39 +820,20 @@ class ExportService:
             # Create new workspace
             new_workspace_id = str(uuid.uuid4())
             new_workspace_path = self.storage._workspace_path(new_workspace_id)
-            new_workspace_path.mkdir(parents=True)
-
-            # Copy extracted files (excluding manifest)
-            for item in temp_path.iterdir():
-                if item.name == "manifest.json":
-                    continue
-                dest = new_workspace_path / item.name
-                if item.is_dir():
-                    shutil.copytree(item, dest)
-                else:
-                    shutil.copy2(item, dest)
-
-            # Update workspace.json with new ID and name
-            workspace_json_path = new_workspace_path / "workspace.json"
-            if workspace_json_path.exists():
-                with open(workspace_json_path) as f:
-                    workspace_data = json.load(f)
-            else:
-                workspace_data = {}
-
-            workspace_data["id"] = new_workspace_id
-            workspace_data["name"] = final_name
-            workspace_data["updated_at"] = datetime.now(timezone.utc).isoformat()
-
-            with open(workspace_json_path, "w") as f:
-                json.dump(workspace_data, f, indent=2)
-
-            normalize_extracted_permissions(new_workspace_path)
-
-            # Keep imported file records inside the new workspace
-            dropped_records = sanitize_parquet_index(
-                new_workspace_path, new_workspace_id
+            (temp_path / "manifest.json").unlink(missing_ok=True)
+            prepare_imported_workspace(
+                temp_path, new_workspace_path, new_workspace_id, final_name, warnings
             )
+            shutil.copytree(temp_path, new_workspace_path)
+            try:
+                normalize_extracted_permissions(new_workspace_path)
+                # Keep imported file records inside the new workspace
+                dropped_records = sanitize_parquet_index(
+                    new_workspace_path, new_workspace_id
+                )
+            except BaseException:
+                shutil.rmtree(new_workspace_path, ignore_errors=True)
+                raise
             if dropped_records > 0:
                 warnings.append(
                     f"Skipped {dropped_records} imported file record(s) outside the workspace"

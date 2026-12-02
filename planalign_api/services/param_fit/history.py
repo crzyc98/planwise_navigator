@@ -10,6 +10,7 @@ the fitter would reject, the upload rejects, with the fitter's message.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import tempfile
@@ -35,6 +36,8 @@ from planalign_fit.snapshots import (
 
 from ..client_paths import redact_server_paths
 from ...models.param_fit import HistorySet, SnapshotInfo, SplitOption, SplitPreview
+
+logger = logging.getLogger(__name__)
 
 HISTORY_DIRNAME = "fit_history"
 FILES_DIRNAME = "files"
@@ -132,8 +135,12 @@ class HistoryStore:
         record = self.root(workspace_id) / history_id / RECORD_FILENAME
         if not record.is_file():
             return None
-        payload = json.loads(record.read_text(encoding="utf-8"))
-        return datetime.fromisoformat(payload["created_at"])
+        try:
+            payload = json.loads(record.read_text(encoding="utf-8"))
+            return datetime.fromisoformat(payload["created_at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            logger.warning("Skipping unreadable fit history record: %s", record)
+            return None
 
 
 def split_preview(snapshot_set: SnapshotSet, holdout: int) -> SplitOption:

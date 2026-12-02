@@ -31,6 +31,7 @@ from ..services.current_result import (
     resolve_run_directory,
     resolve_scenario_read_context,
 )
+from ..services.path_guard import is_safe_path_component
 from ..storage.workspace_storage import WorkspaceStorage
 from ..models.run_health import RunHealthReport
 from ..models.scenario import Scenario
@@ -1094,7 +1095,7 @@ def get_run_details(
         run_metadata = None
 
         # First try: Look in runs/{run_id}/ directory (new structure)
-        if scenario.last_run_id:
+        if scenario.last_run_id and is_safe_path_component(scenario.last_run_id):
             metadata_path = (
                 scenario_path / "runs" / scenario.last_run_id / "run_metadata.json"
             )
