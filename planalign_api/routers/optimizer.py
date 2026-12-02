@@ -28,7 +28,7 @@ import yaml  # type: ignore[import]
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, field_validator
 
 from planalign_optimizer.baseline import load_baseline, stale_baseline_warning
 from planalign_optimizer.design_space import sample_candidates
@@ -313,6 +313,14 @@ class OptimizerValidateRequest(APIModel):
             f"{OPTIMIZER_PREVIEW_MAX_CANDIDATES} candidates."
         ),
     )
+
+    @field_validator("spec_yaml", mode="before")
+    @classmethod
+    def _replace_unpaired_surrogates(cls, value: object) -> object:
+        """JSON may carry lone surrogates, which are not encodable text."""
+        if isinstance(value, str):
+            return value.encode("utf-8", "replace").decode("utf-8")
+        return value
 
 
 class OptimizerValidateResponse(APIModel):

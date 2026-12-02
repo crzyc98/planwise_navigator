@@ -86,6 +86,11 @@ def _load_yaml(text: str, source: str) -> object:
         raise OptimizerSpecError(f"invalid YAML in {source}: {exc}") from exc
     except RecursionError as exc:
         raise OptimizerSpecError(_too_deep_message()) from exc
+    except UnicodeEncodeError as exc:
+        # The text holds a lone surrogate; never echo it back in the message.
+        raise OptimizerSpecError(
+            f"{source} contains characters that are not valid Unicode text"
+        ) from exc
 
 
 def _check_yaml_events(text: str) -> None:

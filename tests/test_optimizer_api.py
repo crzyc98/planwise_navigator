@@ -612,3 +612,13 @@ def test_request_body_under_1_mib_is_accepted(client) -> None:
     )
     assert resp.status_code == 200
     assert resp.json()["valid"] is True
+
+
+def test_spec_yaml_with_lone_surrogate_is_invalid_not_500(client) -> None:
+    resp = client.post(
+        "/api/optimizer/validate",
+        content=b'{"spec_yaml": "a: \\ud800"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["valid"] is False
