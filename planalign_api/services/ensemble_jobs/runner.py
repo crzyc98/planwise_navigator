@@ -36,6 +36,7 @@ from ...models.ensemble_job import (
     EnsembleJob,
     EnsembleOutput,
 )
+from ..duckdb_access import open_result_database
 from ..simulation.run_execution import build_env
 from ..simulation.run_slots import simulation_slot
 from ..simulation.subprocess_utils import create_subprocess
@@ -361,7 +362,7 @@ def collect_output(paths: JobPaths) -> Optional[EnsembleOutput]:
         return None
     source = candidates[0]
     try:
-        with duckdb.connect(str(source), read_only=True) as connection:
+        with open_result_database(str(source)) as connection:
             rows = connection.execute(
                 "SELECT DISTINCT ensemble_id, scenario_id FROM fct_metric_distributions"
             ).fetchall()

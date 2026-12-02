@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import duckdb
 import pytest
 
+from planalign_core.duckdb_access import LOCKED_READ_CONFIG
 from planalign_api.routers.ndt import get_ndt_service
 from planalign_api.services.database_path_resolver import ResolvedDatabasePath
 from planalign_api.services.ndt_service import NDTService
@@ -46,11 +47,17 @@ def test_ndt_preserves_missing_or_legacy_seed(
     service.db_resolver.resolve.return_value = ResolvedDatabasePath(
         path=database, source="run", run_id="archived"
     )
-    # An existing reader also prevents a hidden read-write connection.
-    with duckdb.connect(str(database), read_only=True) as reader:
+    # An existing reader also prevents a hidden read-write connection. It uses
+    # the API's locked read config: DuckDB refuses a second in-process
+    # connection to one file with different settings.
+    with duckdb.connect(
+        str(database), read_only=True, config=dict(LOCKED_READ_CONFIG)
+    ) as reader:
         with patch("duckdb.connect", wraps=duckdb.connect) as connect:
             result = getattr(service, method)("ws", "sc", "Scenario", 2026)
-        connect.assert_called_once_with(str(database), read_only=True)
+        connect.assert_called_once_with(
+            str(database), read_only=True, config=LOCKED_READ_CONFIG
+        )
         assert result.test_result == "error"
         assert result.test_message is not None
         assert any(

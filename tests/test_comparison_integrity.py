@@ -393,9 +393,9 @@ def test_databases_open_read_only_once_per_scenario(
     calls: list[tuple[str, bool]] = []
     real_connect = run_trust_module.duckdb.connect
 
-    def counting_connect(path: str, read_only: bool = False) -> Any:
+    def counting_connect(path: str, read_only: bool = False, **kwargs: Any) -> Any:
         calls.append((Path(path).parent.parent.parent.name, read_only))
-        return real_connect(path, read_only=read_only)
+        return real_connect(path, read_only=read_only, **kwargs)
 
     monkeypatch.setattr(run_trust_module.duckdb, "connect", counting_connect)
     _evaluate(runs)

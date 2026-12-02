@@ -7,6 +7,8 @@ from typing import SupportsFloat, cast
 
 import duckdb
 
+from planalign_core.duckdb_access import open_result_database
+
 from .models import (
     CANONICAL_METRICS,
     METRIC_REGISTRY,
@@ -28,7 +30,7 @@ def extract_seed_metrics(
     """
     if not outcome.succeeded:
         return []
-    with duckdb.connect(str(outcome.db_path), read_only=True) as conn:
+    with open_result_database(outcome.db_path) as conn:
         if not _table_exists(conn, _SNAPSHOT_TABLE):
             return []
         columns = _table_columns(conn, _SNAPSHOT_TABLE)

@@ -41,6 +41,7 @@ from ...models.ensemble_job import (
     YearCostBand,
     YearDifferenceRange,
 )
+from ..duckdb_access import open_result_database
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,7 @@ def load_seed_costs(
     try:
         contained = resolve_within_roots(job.output.database_path, allowed_roots)
         database = validate_ensemble_database(contained)
-        with duckdb.connect(str(database), read_only=True) as connection:
+        with open_result_database(str(database)) as connection:
             rows = connection.execute(
                 "SELECT seed, simulation_year, value FROM fct_metric_seed_values "
                 "WHERE scenario_id = ? AND ensemble_id = ? AND metric = ? "

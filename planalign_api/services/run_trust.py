@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from _version import __version__
 
 from ..models.comparison import RunTrustResult
+from .duckdb_access import open_result_database
 from .provenance.capture import MANIFEST_NAME
 
 logger = logging.getLogger(__name__)
@@ -81,7 +82,7 @@ __all__ = ["evaluate_run_trust"]
 def read_run_trust(database_path, run_id: str | None) -> RunTrustResult:
     """Read at most the selected and prior metadata generations read-only."""
     try:
-        with duckdb.connect(str(database_path), read_only=True) as connection:
+        with open_result_database(str(database_path)) as connection:
             columns = {
                 row[0]
                 for row in connection.execute(

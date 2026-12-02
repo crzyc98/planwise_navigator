@@ -14,6 +14,7 @@ from ..models.comparison import (
     WorkforceComparisonYear,
     WorkforceMetrics,
 )
+from .duckdb_access import open_result_database
 from planalign_core.constants import (
     EVENT_TYPE_HIRE,
     EVENT_TYPE_PROMOTION,
@@ -261,7 +262,7 @@ class ComparisonService:
             if resolved.path is None or not resolved.path.is_file():
                 raise ComparisonDataError(scenario_id, "database missing")
 
-            with duckdb.connect(str(resolved.path), read_only=True) as conn:
+            with open_result_database(str(resolved.path)) as conn:
                 result = {
                     "workforce": self._query_workforce(conn),
                     "events": self._query_events(conn),

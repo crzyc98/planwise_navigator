@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import py7zr
+import duckdb
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -395,7 +396,8 @@ def test_calibration_job_dir_contains_db_and_is_removed_with_wage_evidence_sibli
     census.write_bytes(b"census")
     run_id = str(uuid4())
     source_db = tmp_path / "source.duckdb"
-    source_db.write_bytes(b"duckdb-source")
+    # Calibration opens the source (locked) before copying it.
+    duckdb.connect(str(source_db)).close()
 
     base_config = {
         "setup": {"census_parquet_path": "census.parquet"},
