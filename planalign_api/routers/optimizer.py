@@ -73,6 +73,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# /optimizer/validate samples and returns at most this many seed-phase
+# candidates, whatever max_runs is. It covers the seed phase of the default
+# PLANALIGN_API_OPTIMIZER_MAX_RUNS (200 runs -> 120 seed candidates) in full.
+OPTIMIZER_PREVIEW_MAX_CANDIDATES = 200
+
 # Generic messages: a response never echoes a server path or file contents, and
 # a path outside the allowed roots fails exactly like a missing one.
 _OUTPUT_DIR_ERROR = (
@@ -258,7 +263,12 @@ class OptimizerValidateRequest(APIModel):
     max_runs: Optional[int] = Field(
         default=None,
         ge=1,
-        description="If given, also return a seed-phase dry-run preview.",
+        description=(
+            "If given, also return a seed-phase dry-run preview. At most the "
+            "server's optimizer_max_runs (PLANALIGN_API_OPTIMIZER_MAX_RUNS, "
+            "default 200); the preview lists at most "
+            f"{OPTIMIZER_PREVIEW_MAX_CANDIDATES} candidates."
+        ),
     )
 
 
@@ -279,9 +289,23 @@ class OptimizerValidateResponse(APIModel):
 
 class OptimizerRunRequest(APIModel):
     spec: dict
-    max_runs: int = Field(..., ge=1)
+    max_runs: int = Field(
+        ...,
+        ge=1,
+        description=(
+            "At most the server's optimizer_max_runs "
+            "(PLANALIGN_API_OPTIMIZER_MAX_RUNS, default 200)."
+        ),
+    )
     search_seed: Optional[int] = None
-    parallel: Optional[int] = Field(default=None, ge=1)
+    parallel: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description=(
+            "At most the server's simulation slot limit "
+            "(PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS)."
+        ),
+    )
     workspace_id: Optional[str] = None
     database_dir: Optional[str] = None
     output_dir: Optional[str] = None
@@ -489,6 +513,29 @@ def _parse_spec(spec: Optional[dict], spec_yaml: Optional[str]) -> OptimizerSpec
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _check_run_limits(
+    max_runs: Optional[int], parallel: Optional[int], settings: APISettings
+) -> None:
+    """Reject budgets over the server's limits with a 422."""
+    if max_runs is not None and max_runs > settings.optimizer_max_runs:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"max_runs must be at most {settings.optimizer_max_runs} "
+                "(PLANALIGN_API_OPTIMIZER_MAX_RUNS)"
+            ),
+        )
+    if parallel is not None and parallel > settings.max_concurrent_simulations:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"parallel must be at most {settings.max_concurrent_simulations}, "
+                "the server's simulation slot limit "
+                "(PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS)"
+            ),
+        )
+
+
 def _generate_unique_scenario_name(base_name: str, scenarios: list[Scenario]) -> str:
     """Mirror export name-collision suffixing for scenario promotion."""
     existing_names = {scenario.name.lower() for scenario in scenarios}
@@ -512,9 +559,11 @@ def validate_optimizer_spec(
 ) -> OptimizerValidateResponse:
     """Cheap, synchronous spec validation + optional seed-phase dry-run preview.
 
-    Always returns 200; a bad spec is reported via `valid`/`error`, not raised,
-    since this endpoint exists precisely to preview invalid input.
+    A bad spec is reported via `valid`/`error` with a 200, not raised, since
+    this endpoint exists precisely to preview invalid input. A `max_runs` over
+    the server limit is a 422. The preview lists at most 200 candidates.
     """
+    _check_run_limits(request.max_runs, None, settings)
     if (request.spec is None) == (request.spec_yaml is None):
         return OptimizerValidateResponse(
             valid=False, error="exactly one of `spec` or `spec_yaml` is required"
@@ -538,7 +587,11 @@ def validate_optimizer_spec(
     response = OptimizerValidateResponse(valid=True, resolved_spec=parsed)
     if request.max_runs is not None:
         seed_count = seed_phase_count(request.max_runs)
-        candidates = sample_candidates(parsed.design_space, seed_count, seed=0)
+        candidates = sample_candidates(
+            parsed.design_space,
+            min(seed_count, OPTIMIZER_PREVIEW_MAX_CANDIDATES),
+            seed=0,
+        )
         response.seed_phase_candidates = candidates
         response.seed_phase_count = seed_count
     return response
@@ -556,6 +609,7 @@ def start_optimizer_run(
     non-fresh output directory); build-time failures surface on the job
     record instead (409 spec/baseline resolution issue, 500 unexpected).
     """
+    _check_run_limits(request.max_runs, request.parallel, settings)
     spec = _parse_spec(request.spec, None)
     runs_root = settings.optimizer_runs_root
     try:

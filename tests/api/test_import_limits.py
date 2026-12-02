@@ -465,3 +465,137 @@ def test_mapped_preview_with_bad_expression_is_422(
     assert preview.status_code == 422
     assert "only on numbers" in preview.json()["detail"]
     assert flagged.status_code == 409
+
+
+# ---------------------------------------------------------------------------
+# Header-width pre-check: a wide CSV is rejected before it is parsed (#1353)
+# ---------------------------------------------------------------------------
+
+
+def _wide_csv(columns: int) -> bytes:
+    header = ",".join(f"c{i}" for i in range(columns))
+    return (header + "\n" + ",".join("1" for _ in range(columns)) + "\n").encode()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"A,B\n1,2\n",
+        b"\xef\xbb\xbfA,B\n1,2\n",
+        b'"last, first","id"\n"Lee, Ann",1\n',
+        b'"two\nline header",B\r\n1,2\r\n',
+        b"\n\n   \nA,B\n1,2\n",
+        "Café,Naïve,…\n1,2,3\n".encode(),
+        "Café,B\n1,2\n".encode("latin-1"),
+        _wide_csv(500),
+        # Larger than the probe, with a normal header: decided from the probe.
+        b"A,B\n" + b"1,2\n" * 400_000,
+        b"",
+    ],
+)
+def test_header_check_accepts_normal_files(content: bytes) -> None:
+    from planalign_api.services.upload_shape import (
+        SNIFFED_CSV_DELIMITERS,
+        check_csv_header_width,
+    )
+
+    check_csv_header_width(content)
+    check_csv_header_width(content, delimiters=SNIFFED_CSV_DELIMITERS)
+
+
+def test_header_check_counts_quoted_commas_as_one_column() -> None:
+    from planalign_api.services.upload_shape import check_csv_header_width
+
+    quoted = ",".join(f'"h,{i}"' for i in range(400))
+    check_csv_header_width((quoted + "\n").encode())
+
+
+@pytest.mark.parametrize(
+    ("content", "delimiters", "message"),
+    [
+        (_wide_csv(501), ",", "500 columns"),
+        (_wide_csv(501).replace(b",", b";"), ",;\t|", "500 columns"),
+        # One enormous header line, larger than the probe.
+        (b"," * (4 * 1024 * 1024) + b"\n1\n", ",", "500 columns"),
+        (b"x" * (2 * 1024 * 1024) + b"\n1\n", ",", "header row is too long"),
+        (b'"' + b"x" * (2 * 1024 * 1024) + b'"\n1\n', ",", "header row is too long"),
+    ],
+)
+def test_header_check_rejects_wide_or_huge_headers(
+    content: bytes, delimiters: str, message: str
+) -> None:
+    from planalign_api.services.upload_shape import (
+        UploadShapeError,
+        check_csv_header_width,
+    )
+
+    with pytest.raises(UploadShapeError, match=message):
+        check_csv_header_width(content, delimiters=delimiters)
+
+
+def test_header_check_reads_only_the_probe_from_a_path(tmp_path: Path) -> None:
+    from planalign_api.services.upload_shape import (
+        UploadShapeError,
+        check_csv_header_width,
+    )
+
+    path = tmp_path / "wide.csv"
+    path.write_bytes(b"," * (8 * 1024 * 1024))
+    with pytest.raises(UploadShapeError, match="500 columns"):
+        check_csv_header_width(path)
+
+
+def test_import_rejects_wide_csv_before_pandas_parses_it(
+    client: TestClient, workspace_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import planalign_api.routers.imports as imports_router
+
+    def _no_parse(*args: object, **kwargs: object) -> object:
+        raise AssertionError("pandas must not parse a too-wide CSV")
+
+    monkeypatch.setattr(imports_router.pd, "read_csv", _no_parse)
+    result = _upload(client, workspace_id, "wide.csv", _wide_csv(5_000))
+    assert result["status"] == 422
+    assert "500 columns" in str(result["body"])
+
+
+def test_import_keeps_quoted_and_bom_headers(
+    client: TestClient, workspace_id: str
+) -> None:
+    content = b'\xef\xbb\xbf"last, first","two\nline",ID\n"Lee, Ann",x,1\n'
+    result = _upload(client, workspace_id, "quoted.csv", content)
+    assert result["status"] == 201
+    body = result["body"]
+    assert isinstance(body, dict)
+    names = [column["name"] for column in body["detected_columns"]]
+    assert names == ["last, first", "two\nline", "ID"]
+
+
+def test_direct_upload_rejects_wide_csv_before_parsing_it(
+    client: TestClient, workspace_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from planalign_api.services.file_service import FileService
+
+    def _no_parse(*args: object, **kwargs: object) -> object:
+        raise AssertionError("a too-wide CSV must not be parsed")
+
+    monkeypatch.setattr(FileService, "_normalize_and_save_census", _no_parse)
+    wide = _wide_csv(5_000).replace(b",", b";")
+    resp = client.post(
+        f"/api/workspaces/{workspace_id}/upload",
+        files={"file": ("wide.csv", wide, "text/csv")},
+    )
+    assert resp.status_code == 422
+    assert "500 columns" in resp.json()["detail"]
+
+
+def test_direct_upload_accepts_normal_csv(
+    client: TestClient, workspace_id: str
+) -> None:
+    content = b'\xef\xbb\xbfemployee_id,"name, full"\nE1,"Lee, Ann"\nE2,Bob\n'
+    resp = client.post(
+        f"/api/workspaces/{workspace_id}/upload",
+        files={"file": ("census.csv", content, "text/csv")},
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["row_count"] == 2

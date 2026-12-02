@@ -85,3 +85,62 @@ baseline:
 def test_output_path_cannot_be_the_shared_dev_database() -> None:
     with pytest.raises(ValueError, match="--output"):
         resolve_output_paths(Path("/tmp/optimizer-iso"), Path("dbt/simulation.duckdb"))
+
+
+def _write_discrete_spec(tmp_path: Path, choice_count: int) -> Path:
+    choices = ", ".join(
+        str(round(0.01 + index * 0.0001, 4)) for index in range(choice_count)
+    )
+    spec_path = tmp_path / "discrete.yaml"
+    spec_path.write_text(
+        f"""
+design_space:
+  levers:
+    - name: auto_enrollment.default_deferral_rate
+      kind: discrete
+      choices: [{choices}]
+    - name: auto_enrollment.scope
+      kind: discrete
+      choices: [new_hires_only, all_eligible_employees]
+objective:
+  objectives:
+    - metric: participation_rate
+      direction: maximize
+baseline:
+  config_path: config/simulation_config.yaml
+""",
+        encoding="utf-8",
+    )
+    return spec_path
+
+
+def test_dry_run_accepts_a_realistic_discrete_spec(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "optimize",
+            str(_write_discrete_spec(tmp_path, 6)),
+            "--max-runs",
+            "500",
+            "--seed",
+            "1",
+            "--dry-run",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "12 / 500 budget" in result.output
+
+
+def test_dry_run_rejects_a_lever_over_the_choice_limit(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "optimize",
+            str(_write_discrete_spec(tmp_path, 101)),
+            "--max-runs",
+            "20",
+            "--dry-run",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "declares 101 choices" in result.output

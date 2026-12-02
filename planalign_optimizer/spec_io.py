@@ -10,9 +10,14 @@ from pydantic import ValidationError
 
 from .design_space import LEVER_REGISTRY
 from .metrics import OBJECTIVE_METRICS, SUPPORTED_METRICS
-from .models import OptimizerSpec
+from .models import LeverSpec, OptimizerSpec
 
 MAX_LEVERS = 8
+# A lever with more distinct values than this is better declared continuous.
+MAX_LEVER_CHOICES = 100
+# Product of every discrete lever's choice count: room for all eight levers
+# with ten choices each. Sampling never builds the grid; this bounds the spec.
+MAX_DISCRETE_GRID_SIZE = 100_000_000
 
 
 class OptimizerSpecError(ValueError):
@@ -48,6 +53,7 @@ def validate_spec(spec: OptimizerSpec) -> OptimizerSpec:
     for lever in spec.design_space.levers:
         if lever.name not in LEVER_REGISTRY:
             raise OptimizerSpecError(f"unknown optimizer lever '{lever.name}'")
+    _validate_discrete_size(spec.design_space.levers)
     for objective in spec.objective.objectives:
         if objective.metric not in OBJECTIVE_METRICS:
             raise OptimizerSpecError(_unknown_metric_message(objective.metric))
@@ -55,6 +61,27 @@ def validate_spec(spec: OptimizerSpec) -> OptimizerSpec:
         if constraint.metric not in SUPPORTED_METRICS:
             raise OptimizerSpecError(_unknown_metric_message(constraint.metric))
     return spec
+
+
+def _validate_discrete_size(levers: tuple[LeverSpec, ...]) -> None:
+    """Bound each discrete lever's choices and the grid they span together."""
+    grid_size = 1
+    for lever in levers:
+        if lever.kind != "discrete":
+            continue
+        choice_count = len(lever.choices or ())
+        if choice_count > MAX_LEVER_CHOICES:
+            raise OptimizerSpecError(
+                f"discrete lever '{lever.name}' declares {choice_count} choices; "
+                f"at most {MAX_LEVER_CHOICES} are supported (use a continuous "
+                "lever for a wide range)"
+            )
+        grid_size *= choice_count
+    if grid_size > MAX_DISCRETE_GRID_SIZE:
+        raise OptimizerSpecError(
+            f"discrete levers span {grid_size:,} combinations; at most "
+            f"{MAX_DISCRETE_GRID_SIZE:,} are supported (declare fewer choices)"
+        )
 
 
 def dump_resolved_spec(spec: OptimizerSpec, path: Path) -> None:

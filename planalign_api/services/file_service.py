@@ -44,6 +44,7 @@ from .census_schema import (
 from .client_paths import redact_server_paths
 from .mapping_engine import MAX_EXAMPLE_ROWS, row_numbers
 from .path_guard import resolve_child_path, resolve_workspace_file_path
+from .upload_shape import SNIFFED_CSV_DELIMITERS, check_csv_header_width
 
 logger = logging.getLogger(__name__)
 
@@ -253,6 +254,8 @@ class FileService:
             raise ValueError(
                 f"File exceeds maximum size of {self.MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB"
             )
+        if suffix == ".csv":
+            check_csv_header_width(file_content, delimiters=SNIFFED_CSV_DELIMITERS)
 
         # Normalize columns and save as canonical parquet
         data_dir = self._get_data_directory(workspace_id)

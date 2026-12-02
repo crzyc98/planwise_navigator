@@ -46,6 +46,11 @@ from ..services.import_service import ImportService
 from ..services.mapping_engine import MappingError
 from ..services.mapping_validation import MappingValidationFailed, validate_mappings
 from ..services.suggestion_engine import SuggestionEngine
+from ..services.upload_shape import (
+    MAX_IMPORT_COLUMNS,
+    UploadShapeError,
+    check_csv_header_width,
+)
 from ..services.upload_stream import stream_upload_to_tempfile
 from ..storage.workspace_storage import WorkspaceStorage
 
@@ -55,13 +60,8 @@ MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MB
 IMPORT_FILE_TYPES = ("csv", "xlsx")
 # Shape limits for a parsed upload; the unpacked .xlsx size is a setting.
 XLSX_MAX_MEMBERS = 2_000
-MAX_IMPORT_COLUMNS = 500
 MAX_HEADER_LENGTH = 256
 MAX_IMPORT_ROWS = 2_000_000
-
-
-class UploadShapeError(ValueError):
-    """An upload is over a size or shape limit; the message is safe to show."""
 
 
 def _df_to_records(df: pd.DataFrame) -> list[dict]:
@@ -212,6 +212,7 @@ def _parse_dataframe(
     if suffix == "xlsx":
         df, available_sheets = _parse_excel(source, sheet_name)
     else:
+        check_csv_header_width(source)
         df, encoding_used, encoding_warnings = _parse_csv(source)
     _check_frame_shape(df)
     return df, available_sheets, encoding_used, encoding_warnings

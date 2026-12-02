@@ -52,7 +52,10 @@ the same memory-aware worker-pool behavior as batch and ensemble runs.
 ## Supported spec shape
 
 Version 1 accepts zero to eight mixed levers. Continuous levers require
-inclusive `[min, max]` bounds; discrete levers require non-empty choices.
+inclusive `[min, max]` bounds; discrete levers require non-empty choices, at
+most 100 per lever, and together at most 100,000,000 combinations (for
+example, eight levers with ten choices each). Declare a lever with a wider
+range as continuous.
 Supported areas are match tiers/caps, auto-enrollment rate/scope, escalation,
 eligibility, and vesting-schedule choice. Every undeclared configuration field
 is structurally pinned to the baseline.
@@ -130,6 +133,12 @@ Search cost is dominated by scenario runs: approximately 90–120 seconds per
 five-year candidate at measured development/client scale. Approximate wall
 time is `max_runs / workers × per-run time`; choose the budget before launching
 a client-scale run.
+
+Through the API and Studio, one search may ask for at most 200 runs; a server
+can change this with `PLANALIGN_API_OPTIMIZER_MAX_RUNS`. `parallel` may not
+exceed the server's simulation slots (`PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS`),
+and the Studio validation preview lists at most 200 seed candidates. Requests
+over a limit get a 422 that names it. The CLI has no run limit.
 
 Validate changes only with isolated paths:
 

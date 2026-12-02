@@ -13279,6 +13279,7 @@
             "title": "Database Dir"
           },
           "max_runs": {
+            "description": "At most the server's optimizer_max_runs (PLANALIGN_API_OPTIMIZER_MAX_RUNS, default 200).",
             "minimum": 1.0,
             "title": "Max Runs",
             "type": "integer"
@@ -13304,6 +13305,7 @@
                 "type": "null"
               }
             ],
+            "description": "At most the server's simulation slot limit (PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS).",
             "title": "Parallel"
           },
           "search_seed": {
@@ -13404,7 +13406,7 @@
                 "type": "null"
               }
             ],
-            "description": "If given, also return a seed-phase dry-run preview.",
+            "description": "If given, also return a seed-phase dry-run preview. At most the server's optimizer_max_runs (PLANALIGN_API_OPTIMIZER_MAX_RUNS, default 200); the preview lists at most 200 candidates.",
             "title": "Max Runs"
           },
           "spec": {
@@ -23056,7 +23058,7 @@
     },
     "/api/optimizer/validate": {
       "post": {
-        "description": "Cheap, synchronous spec validation + optional seed-phase dry-run preview.\n\nAlways returns 200; a bad spec is reported via `valid`/`error`, not raised,\nsince this endpoint exists precisely to preview invalid input.",
+        "description": "Cheap, synchronous spec validation + optional seed-phase dry-run preview.\n\nA bad spec is reported via `valid`/`error` with a 200, not raised, since\nthis endpoint exists precisely to preview invalid input. A `max_runs` over\nthe server limit is a 422. The preview lists at most 200 candidates.",
         "operationId": "validate_optimizer_spec_api_optimizer_validate_post",
         "requestBody": {
           "content": {

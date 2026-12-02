@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The optimizer now limits how large a search one request can ask for: at most 100 choices per discrete lever and 100,000,000 discrete combinations (CLI and API), and through the API at most 200 runs per search (`PLANALIGN_API_OPTIMIZER_MAX_RUNS`) and no more parallel workers than the server's simulation slots. Discrete design spaces are sampled without listing every combination, giving the same candidates as before. CSV uploads with more than 500 columns, or a header row that does not end within the first 1 MiB, are rejected before the file is read in full; this now also applies to direct census CSV uploads.
 - Hovering the Analyze overview's Workforce Headcount Over Time chart now labels the value "Headcount" instead of "Avg Comp ($K)".
 - The Scenario Diff headcount chart is now labelled "Headcount (employed during year)". It counts everyone employed at any point in the year, including people who left, so it runs higher than year-end active headcount.
 - Installing from `requirements.txt` now gives the same packages as `pyproject.toml`: it adds the PDF and PowerPoint report libraries (WeasyPrint, python-pptx) and picks the Tableau export version that has macOS wheels on a Mac. The README's technology table no longer lists out-of-date versions.

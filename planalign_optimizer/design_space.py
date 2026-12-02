@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import itertools
 import math
 import random
+from collections.abc import Sequence
 from typing import Final
 
 from .models import DesignSpaceSpec, LeverSpec, LeverValue
@@ -146,26 +146,32 @@ def _discrete_grid(
     near its first choice whenever the budget is smaller than the full grid.
     A deterministic, seeded, budget-sized sample spread across the whole grid
     keeps every lever actually explored instead of exploring a narrow slice.
+
+    The grid is never built: points are decoded from their position in
+    ``itertools.product`` order, so work grows with the budget, not the grid.
     """
     domains = [lever.choices or () for lever in levers]
-    full = list(itertools.product(*domains))
-    points = (
-        full
-        if len(full) <= candidate_count
-        else _evenly_spread_sample(full, candidate_count, seed)
-    )
+    grid_size = math.prod(len(domain) for domain in domains)
+    indices: Sequence[int] = range(grid_size)
+    if grid_size > candidate_count:
+        indices = sorted(random.Random(seed).sample(indices, candidate_count))
     return [
-        {lever.name: value for lever, value in zip(levers, point, strict=True)}
-        for point in points
+        {
+            lever.name: value
+            for lever, value in zip(levers, _grid_point(domains, index), strict=True)
+        }
+        for index in indices
     ]
 
 
-def _evenly_spread_sample(
-    population: list[tuple[LeverValue, ...]], count: int, seed: int
-) -> list[tuple[LeverValue, ...]]:
-    rng = random.Random(seed)
-    indices = sorted(rng.sample(range(len(population)), count))
-    return [population[index] for index in indices]
+def _grid_point(domains: list[tuple[LeverValue, ...]], index: int) -> list[LeverValue]:
+    """Return the ``index``-th point of ``itertools.product(*domains)``."""
+    point: list[LeverValue] = []
+    for domain in reversed(domains):
+        index, digit = divmod(index, len(domain))
+        point.append(domain[digit])
+    point.reverse()
+    return point
 
 
 def _stratified_seeds(
