@@ -12,6 +12,7 @@ from .database_path_resolver import (
     ResolvedDatabasePath,
     create_api_database_path_resolver,
 )
+from .duckdb_access import open_result_database
 
 
 class EventExplorerDatabaseNotFoundError(LookupError):
@@ -66,11 +67,8 @@ class EventExplorerService:
             raise EventExplorerDatabaseNotFoundError(
                 f"Scenario {scenario_id} has no results database"
             )
-        connection = duckdb.connect(str(resolved.path), read_only=True)
-        try:
+        with open_result_database(resolved.path) as connection:
             yield connection, resolved
-        finally:
-            connection.close()
 
     def list_events(
         self,

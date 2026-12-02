@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Studio and the API now open scenario, run and ensemble result databases with DuckDB file and network access turned off, including for evidence packs, the optimizer and calibration. A result database that refers to files outside itself, or whose database files are symbolic links, is reported as unreadable.
 - Hovering the Analyze overview's Workforce Headcount Over Time chart now labels the value "Headcount" instead of "Avg Comp ($K)".
 - The Scenario Diff headcount chart is now labelled "Headcount (employed during year)". It counts everyone employed at any point in the year, including people who left, so it runs higher than year-end active headcount.
 - Installing from `requirements.txt` now gives the same packages as `pyproject.toml`: it adds the PDF and PowerPoint report libraries (WeasyPrint, python-pptx) and picks the Tableau export version that has macOS wheels on a Mac. The README's technology table no longer lists out-of-date versions.

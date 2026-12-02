@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
+import duckdb
 import yaml  # type: ignore[import]
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
@@ -29,8 +30,11 @@ from planalign_orchestrator.calibration_optimizer import (
 from planalign_orchestrator.calibration_runner import (
     CalibrationParameterSet,
     CalibrationRun,
+    require_base_tables,
 )
 from planalign_orchestrator.calibration_worker import WorkerRequest
+from planalign_orchestrator.exceptions import ConfigurationError
+from planalign_core.duckdb_access import ResultDatabaseAccessError
 from planalign_api.services.calibration_temp import (
     create_calibration_temp_dir,
     remove_calibration_scratch,
@@ -346,6 +350,12 @@ def _materialize_target(
             status_code=409,
             detail="The matched simulation database could not be copied for calibration.",
         )
+    try:
+        # Check the copy calibration will use, so nothing changes in between.
+        _require_calibration_source(database_file)
+    except HTTPException:
+        _remove_temp_config(config_file)
+        raise
     return _ResolvedTarget(
         config_path=config_file,
         database_path=database_file,
@@ -366,6 +376,27 @@ def _materialize_target(
 def _write_temp_config(config: Dict[str, Any], target: Path) -> None:
     with target.open("w", encoding="utf-8") as stream:
         yaml.safe_dump(config, stream, default_flow_style=False)
+
+
+def _require_calibration_source(database: Path) -> None:
+    """Check, on a locked connection, that calibration may read ``database``."""
+    try:
+        require_base_tables(database)
+    except (ConfigurationError, ResultDatabaseAccessError) as exc:
+        logger.warning("Calibration source %s refused: %s", database, exc)
+        raise HTTPException(
+            status_code=409,
+            detail="The matched simulation database cannot be used for calibration.",
+        ) from exc
+    except duckdb.Error as exc:  # locked, or not yet fully written
+        logger.warning("Calibration source %s unreadable: %s", database, exc)
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "The matched simulation database is busy or could not be read. "
+                "Try again shortly."
+            ),
+        ) from exc
 
 
 def _copy_calibration_database(source: Path, work_dir: Path) -> Path:

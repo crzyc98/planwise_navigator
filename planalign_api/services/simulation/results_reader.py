@@ -15,6 +15,7 @@ from ...constants import DEFAULT_PARTICIPATION_RATE
 from ...models.simulation import MinimumWageYear, SimulationResults
 from ...storage.workspace_storage import WorkspaceStorage
 from ..database_path_resolver import DatabasePathResolver, ResolvedDatabasePath
+from ..duckdb_access import open_result_database
 
 logger = logging.getLogger(__name__)
 
@@ -63,34 +64,29 @@ def read_results(
     logger.info(f"Loading results from {db_source} database: {resolved.path}")
 
     try:
-        conn = duckdb.connect(str(resolved.path), read_only=True)
-    except Exception as e:
-        logger.error(f"Failed to connect to database: {e}")
-        return None
+        with open_result_database(str(resolved.path)) as conn:
+            pop_filter = _population_filter(population)
 
-    try:
-        pop_filter = _population_filter(population)
-
-        workforce_progression = _query_workforce_progression(
-            conn, config_start_year, config_end_year, pop_filter
-        )
-        compensation_by_status = _query_compensation_by_status(
-            conn, config_start_year, config_end_year, pop_filter
-        )
-        event_trends = _query_event_trends(conn, config_start_year, config_end_year)
-        minimum_wage = _query_minimum_wage(conn, config_start_year, config_end_year)
-        acquired_hires = _query_acquired_hires(conn, config_start_year, config_end_year)
-        acquisition_split = _query_acquisition_split(
-            conn, config_start_year, config_end_year, pop_filter
-        )
-        participation_rate = _query_participation_rate(
-            conn, config_end_year, pop_filter
-        )
+            workforce_progression = _query_workforce_progression(
+                conn, config_start_year, config_end_year, pop_filter
+            )
+            compensation_by_status = _query_compensation_by_status(
+                conn, config_start_year, config_end_year, pop_filter
+            )
+            event_trends = _query_event_trends(conn, config_start_year, config_end_year)
+            minimum_wage = _query_minimum_wage(conn, config_start_year, config_end_year)
+            acquired_hires = _query_acquired_hires(
+                conn, config_start_year, config_end_year
+            )
+            acquisition_split = _query_acquisition_split(
+                conn, config_start_year, config_end_year, pop_filter
+            )
+            participation_rate = _query_participation_rate(
+                conn, config_end_year, pop_filter
+            )
     except Exception as e:
         logger.error(f"Failed to load results: {e}")
         return None
-    finally:
-        conn.close()
 
     cagr_metrics, summary = _compute_cagr_metrics(workforce_progression)
 

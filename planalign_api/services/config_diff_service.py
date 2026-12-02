@@ -28,6 +28,7 @@ from .database_path_resolver import (
     create_api_database_path_resolver,
 )
 from .config_paths import EMPTY_MEANS_UNSET, ignored_delta
+from .duckdb_access import open_result_database
 from .run_trust import evaluate_run_trust
 
 logger = logging.getLogger(__name__)
@@ -136,7 +137,7 @@ class ConfigDiffService:
         if not resolved.exists or resolved.source not in {"scenario", "run"}:
             return ScenarioProvenance(available=False)
         try:
-            with duckdb.connect(str(resolved.path), read_only=True) as connection:
+            with open_result_database(str(resolved.path)) as connection:
                 rows = connection.execute(
                     "SELECT run_timestamp, run_type, config_fingerprint, "
                     "random_seed, full_reset, planalign_version "
