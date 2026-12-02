@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from ..auth import (
@@ -14,28 +16,50 @@ from ..models.auth import SessionSignInRequest, SessionStatusResponse
 from ..sessions import SESSION_COOKIE_NAME, get_session_store, token_digest
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+# One warning per process about an untrusted X-Forwarded-Proto: https.
+_warned_untrusted_forwarded_proto = False
 
 
-def _forwarded_proto(request: Request, settings: APISettings) -> str:
-    """Return the proxy-reported scheme, only when the direct peer is trusted.
+def _rightmost_forwarded_proto(request: Request) -> str:
+    """Return the last X-Forwarded-Proto value, lower-cased.
 
     The rightmost value is the one added by the proxy nearest the API; values
     to its left came from further away and may have been supplied by a client.
     """
-    peer = request.client.host if request.client else None
-    if not settings.is_trusted_proxy(peer):
-        return ""
     values = ",".join(request.headers.getlist("x-forwarded-proto")).split(",")
     return values[-1].strip().lower()
+
+
+def _warn_untrusted_forwarded_https_once(peer: str | None) -> None:
+    global _warned_untrusted_forwarded_proto
+    if _warned_untrusted_forwarded_proto:
+        return
+    _warned_untrusted_forwarded_proto = True
+    logger.warning(
+        "Ignoring X-Forwarded-Proto: https from %s, which is not a trusted proxy; "
+        "the session cookie is issued without Secure. List the proxy in "
+        "PLANALIGN_API_TRUSTED_PROXIES or set PLANALIGN_API_COOKIE_SECURE=true.",
+        peer,
+    )
+
+
+def _forwarded_https(request: Request, settings: APISettings) -> bool:
+    """Return whether a trusted direct peer reports the browser used HTTPS."""
+    if _rightmost_forwarded_proto(request) != "https":
+        return False
+    peer = request.client.host if request.client else None
+    if settings.is_trusted_proxy(peer):
+        return True
+    _warn_untrusted_forwarded_https_once(peer)
+    return False
 
 
 def _cookie_secure(request: Request, settings: APISettings) -> bool:
     """Decide the session cookie's Secure flag (PLANALIGN_API_COOKIE_SECURE)."""
     if settings.cookie_secure is not None:
         return settings.cookie_secure
-    return (
-        request.url.scheme == "https" or _forwarded_proto(request, settings) == "https"
-    )
+    return request.url.scheme == "https" or _forwarded_https(request, settings)
 
 
 _INVALID_TOKEN_DETAIL = "Invalid PlanAlign API token."

@@ -26,7 +26,7 @@ export default defineConfig(({ mode }) => {
     };
     return {
       server: {
-        port: 3000,
+        port: 5173,
         headers: frameHeaders,
         host: bindHost,
         allowedHosts,

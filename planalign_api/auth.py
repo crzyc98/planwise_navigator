@@ -8,9 +8,12 @@ import secrets
 from fastapi import HTTPException, Request, WebSocket, status
 
 from .config import get_settings
+from .origins import request_origin
 from .sessions import SESSION_COOKIE_NAME, get_session_store, token_digest
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# Sec-Fetch-Site values that show the request did not come from another site.
+_ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
 DISALLOWED_ORIGIN_DETAIL = (
     "This address is not an allowed origin. Add the Studio address to "
     "PLANALIGN_API_CORS_ORIGINS."
@@ -43,11 +46,25 @@ def _is_origin_allowed(origin: str | None, allowed_origins: Sequence[str]) -> bo
     return bool(origin and origin != "null" and origin in allowed_origins)
 
 
+def _is_trusted_origin(request: Request, origins: Sequence[str]) -> bool:
+    """Return whether exactly one Origin was sent and it is trusted.
+
+    Trusted means listed in PLANALIGN_API_CORS_ORIGINS, or the API's own origin
+    (its own pages, such as /api/docs). The Host header behind the own-origin
+    comparison was already checked against PLANALIGN_API_ALLOWED_HOSTS.
+    """
+    if len(origins) != 1:
+        return False
+    origin = origins[0]
+    if _is_origin_allowed(origin, get_settings().cors_origins):
+        return True
+    own_origin = request_origin(request.url.scheme, request.headers.get("host"))
+    return own_origin is not None and origin == own_origin
+
+
 def require_allowed_origin(request: Request) -> None:
-    """Require an HTTP Origin header allowed by the CORS configuration."""
-    origin = request.headers.get("origin")
-    allowed_origins = get_settings().cors_origins
-    if not _is_origin_allowed(origin, allowed_origins):
+    """Require one HTTP Origin header that is allowed or the API's own."""
+    if not _is_trusted_origin(request, request.headers.getlist("origin")):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=DISALLOWED_ORIGIN_DETAIL,
@@ -73,14 +90,21 @@ def _has_valid_session_cookie(cookies: Mapping[str, str], expected_token: str) -
 def _is_cross_site(request: Request) -> bool:
     """Return whether the browser says the request came from another site.
 
-    An Origin header is decisive. Without one, fall back to Sec-Fetch-Site so a
-    browser request that omits Origin is still caught; clients that send
-    neither (CLI, scripts, curl) are not browser cross-site requests.
+    An Origin header is decisive (more than one is never trusted). Without
+    one, every Sec-Fetch-Site value must be same-origin or none, so a browser
+    request that omits Origin is still caught; clients that send neither (CLI,
+    scripts, curl) are not browser cross-site requests.
     """
-    origin = request.headers.get("origin")
-    if origin is not None:
-        return not _is_origin_allowed(origin, get_settings().cors_origins)
-    return request.headers.get("sec-fetch-site", "").lower() == "cross-site"
+    origins = request.headers.getlist("origin")
+    if origins:
+        return not _is_trusted_origin(request, origins)
+    sites = {
+        item.strip().lower()
+        for value in request.headers.getlist("sec-fetch-site")
+        for item in value.split(",")
+        if item.strip()
+    }
+    return not sites <= _ALLOWED_FETCH_SITES
 
 
 def is_cross_origin_write(request: Request) -> bool:
@@ -147,10 +171,10 @@ async def require_websocket_api_token(websocket: WebSocket) -> bool:
 
 
 async def require_websocket_origin(websocket: WebSocket) -> bool:
-    """Require a WebSocket handshake Origin allowed by the CORS configuration."""
-    origin = websocket.headers.get("origin")
+    """Require one WebSocket handshake Origin allowed by the CORS configuration."""
+    origins = websocket.headers.getlist("origin")
     allowed_origins = get_settings().cors_origins
-    if _is_origin_allowed(origin, allowed_origins):
+    if len(origins) == 1 and _is_origin_allowed(origins[0], allowed_origins):
         return True
 
     await websocket.close(code=status.WS_1008_POLICY_VIOLATION)

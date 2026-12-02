@@ -25,11 +25,12 @@ from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute, iter_route_contexts
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.responses import Response
 
 from planalign_core.process_security import restrict_file_permissions
 
 from .config import get_settings
-from .constants import MAX_SCENARIO_COMPARISON
 from .trusted_hosts import TrustedHostMiddleware
 from .errors import (
     GENERIC_500_DETAIL,
@@ -165,8 +166,9 @@ SCENARIO_READ_ROUTES = {
 
 
 _PATH_ID_PARAMS = ("workspace_id", "scenario_id")
-# Maximum number of query-parameter scenario ids looked up for run headers.
-MAX_SCENARIO_READ_HEADER_IDS = MAX_SCENARIO_COMPARISON
+# Safety bound on query-parameter scenario ids looked up for run headers.
+# Routes validate their own limits first; this only bounds storage reads.
+MAX_SCENARIO_READ_HEADER_IDS = 100
 
 
 def require_safe_path_ids(request: Request) -> None:
@@ -200,17 +202,21 @@ def _scenario_ids(request: Request) -> list[str]:
         for item in request.query_params.get("scenarios", "").split(",")
         if item.strip()
     )
-    # The comparison routes accept at most MAX_SCENARIO_COMPARISON scenarios,
-    # so a longer list never belongs to a successful read.
-    return list(dict.fromkeys(values))[:MAX_SCENARIO_READ_HEADER_IDS]
+    unique = list(dict.fromkeys(values))
+    if len(unique) > MAX_SCENARIO_READ_HEADER_IDS:
+        logging.getLogger(__name__).warning(
+            "Scenario read names %d scenarios; run-consistency headers cover "
+            "the first %d",
+            len(unique),
+            MAX_SCENARIO_READ_HEADER_IDS,
+        )
+    return unique[:MAX_SCENARIO_READ_HEADER_IDS]
 
 
 def _scenario_refs(
     request: Request, storage: WorkspaceStorage
 ) -> list[ScenarioReadRef]:
     route = request.scope.get("route")
-    if getattr(route, "name", None) not in SCENARIO_READ_ROUTES:
-        return []
     workspace_id = request.path_params.get("workspace_id")
     scenario_ids = _scenario_ids(request)
     if getattr(route, "name", None) == "list_scenarios" and workspace_id:
@@ -227,8 +233,8 @@ def _scenario_read_headers_or_error(
     request: Request, workspaces_root: Path
 ) -> dict[str, str] | JSONResponse:
     """Build run-consistency headers, or the 500 that replaces the response."""
-    storage = WorkspaceStorage(workspaces_root)
     try:
+        storage = WorkspaceStorage(workspaces_root)
         return build_scenario_read_headers(storage, _scenario_refs(request, storage))
     except (PathGuardError, ProtectedPathError):
         # A malformed id was already answered by the route.
@@ -263,9 +269,16 @@ def _register_scenario_read_headers(app: FastAPI, workspaces_root: Path) -> None
     """
 
     @app.middleware("http")
-    async def add_scenario_read_headers(request: Request, call_next):
+    async def add_scenario_read_headers(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
         response = await call_next(request)
-        if request.method != "GET" or not 200 <= response.status_code < 300:
+        route_name = getattr(request.scope.get("route"), "name", None)
+        if (
+            request.method != "GET"
+            or not 200 <= response.status_code < 300
+            or route_name not in SCENARIO_READ_ROUTES
+        ):
             return response
         headers = _scenario_read_headers_or_error(request, workspaces_root)
         if isinstance(headers, JSONResponse):
@@ -401,7 +414,9 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
-    async def reject_cross_origin_writes(request: Request, call_next):
+    async def reject_cross_origin_writes(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
         # App-wide rather than a router dependency, so every HTTP route
         # (including auth, docs and any router mounted later) is covered.
         if is_cross_origin_write(request):
@@ -412,7 +427,9 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     @app.middleware("http")
-    async def add_security_headers(request: Request, call_next):
+    async def add_security_headers(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
         request_id = normalize_request_id(request.headers.get(REQUEST_ID_HEADER))
         # Scope survives into the unhandled-exception handler; the
         # contextvar alone does not cross middleware/task boundaries.
@@ -677,4 +694,6 @@ if __name__ == "__main__":
         host=settings.host,
         port=settings.port,
         reload=settings.debug,
+        # The API decides which proxies to trust (PLANALIGN_API_TRUSTED_PROXIES).
+        proxy_headers=False,
     )
