@@ -18,9 +18,16 @@ export default defineConfig(({ mode }) => {
       .split(',')
       .map((host) => host.trim())
       .filter(Boolean);
+    // Studio pages must not be framed by other sites. The API sets the same
+    // headers on its own responses.
+    const frameHeaders = {
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': "frame-ancestors 'none'",
+    };
     return {
       server: {
         port: 3000,
+        headers: frameHeaders,
         host: bindHost,
         allowedHosts,
         proxy: {
@@ -29,6 +36,9 @@ export default defineConfig(({ mode }) => {
           '/api': { target: `http://${proxyHost}:${apiPort}`, changeOrigin: true },
           '/ws': { target: `ws://${proxyHost}:${apiPort}`, ws: true, changeOrigin: true },
         },
+      },
+      preview: {
+        headers: frameHeaders,
       },
       plugins: [tailwindcss(), react()],
       resolve: {

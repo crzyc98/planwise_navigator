@@ -105,6 +105,16 @@ def test_vite_proxy_sends_the_api_its_own_host() -> None:
     assert source.count("changeOrigin: true") == 2
 
 
+def test_vite_server_refuses_framing() -> None:
+    source = (
+        Path(__file__).parents[3] / "planalign_studio" / "vite.config.ts"
+    ).read_text(encoding="utf-8")
+
+    assert "'X-Frame-Options': 'DENY'" in source
+    assert "'Content-Security-Policy': \"frame-ancestors 'none'\"" in source
+    assert source.count("headers: frameHeaders") == 2
+
+
 def test_studio_launcher_does_not_forward_token_to_vite_env() -> None:
     source = (
         Path(__file__).parents[3] / "planalign_cli" / "commands" / "studio.py"
