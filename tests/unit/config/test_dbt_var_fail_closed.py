@@ -163,7 +163,7 @@ _SHA = hashlib.sha256(b"x").hexdigest()
 NEW_VARS: dict[str, tuple[list[Any], list[Any]]] = {
     "cola_rate": ([0, 0.02, 1], [-0.01, 1.5, "0.02", True, float("nan")]),
     "merit_budget": ([0.035], [2, None]),
-    "raise_budget": ([0.04], [-1, "x"]),
+    "raise_budget": ([0.04, 1.4, 2], [-1, 2.1, "x"]),
     "raise_coverage": ([0.9, 1], [1.1, None]),
     "raise_flat_share": ([None, 0, 0.5], [1.2, "0.5"]),
     "total_termination_rate": ([0, 0.12], [1.01, None]),
@@ -179,37 +179,44 @@ NEW_VARS: dict[str, tuple[list[Any], list[Any]]] = {
     "hire_pay_ratio": ([0.5, 1.0, 1.5], [0.4, 1.6, None]),
     "market_scenario_adjustment": ([-5, 0, 10], [500, "5", None]),
     "employer_core_points_pre_service_rate": ([0, 1.0, 100], [101, -1, None]),
-    "employer_core_integration_level_value": ([None, 0, 80.0, 50000], [-1, "x"]),
+    "employer_core_integration_level_value": (
+        [None, -5, 0, 80.0, 50000],
+        ["x", float("inf")],
+    ),
     "employer_core_points_min_service_years": ([1, 3], [0, 2.5, "3", True]),
-    "voluntary_enrollment_income_multipliers_low": ([0.7, 1.25], [-0.1, "1"]),
+    "voluntary_enrollment_income_multipliers_low": ([0.7, 1.25, -0.1], ["1"]),
     "voluntary_enrollment_job_level_multipliers_manager": ([1.1], [None]),
-    "year_over_year_conversion_income_multipliers_low_income": ([0.8], [-1]),
+    "year_over_year_conversion_income_multipliers_low_income": ([0.8], [float("nan")]),
     "year_over_year_conversion_tenure_multipliers_new_employee": ([0.7], ["0.7"]),
     "shared_pay_scale": ([True, False], [1, "true", None]),
     "new_hire_eligibility_match_census": ([False], [0]),
     "enforce_contracts": ([True], ["yes"]),
     "deterministic_execution": ([True], [1]),
-    "dbt_threads": ([1, 6], [-1, 1.5, "6", True]),
-    "event_shards": ([1], [-1, None]),
-    "max_parallel_years": ([1], ["1"]),
+    "dbt_threads": ([1, 6], [0, -1, 1.5, "6", True]),
+    "event_shards": ([1], [0, None]),
+    "max_parallel_years": ([1], [0, "1"]),
     "deferral_spread_max_lift": ([0, 4], [-1, 4.5]),
     "shard_id": ([0, 3], [-1, "0"]),
-    "total_shards": ([2], [None]),
+    "total_shards": ([1, 2], [0, None]),
     "thread_local_seed": ([0, 2**31 - 1], [-1, "1"]),
     "model_execution_order": ([0, 12], [-1, 1.0]),
-    "random_seed_termination": ([0, 42], [-1, "42"]),
-    "random_seed_hiring": ([7], [None]),
+    "random_seed_termination": ([-1, 0, 42], ["42", True]),
+    "random_seed_hiring": ([-7], [None]),
     "random_seed_promotion": ([7], [1.5]),
     "plan_eligibility_minimum_age": ([0, 21], [22, -1, 18.0, None]),
     "event_generation_mode": (["sql"], ["polars", "", None]),
     "contribution_wage_evidence_path": (
-        ["", "/runs/o'brien run/run.wage_evidence.parquet"],
-        [None, 1, "/runs/a\nb.parquet"],
+        ["", "/runs/o'brien run/run.wage_evidence.parquet", "/runs/a\xa0b.parquet"],
+        [None, 1, "/runs/a\x00b.parquet"],
     ),
     "hazard_params_hash": ([_SHA], ["default", _SHA.upper(), _SHA + "\n", None]),
     "model_execution_id": (
-        ["1a2b3c4d:model_001:int_x:int_x:1"],
-        ["", "a b", "x'y", "a\n", None],
+        [
+            "1a2b3c4d:model_001:int_x:int_x:1",
+            "1a2b3c4d:model_002:staging.*:staging.*",
+            "tag:foundation +int_x",
+        ],
+        ["", "x'y", 'x"y', "a\\b", "{x}", "a\n", "x" * 513, None],
     ),
 }
 
@@ -230,3 +237,112 @@ def test_newly_registered_var_rejects_bad_value(name: str, value: Any) -> None:
     problems = validate_dbt_vars({name: value})
     assert [problem["field"] for problem in problems] == [name]
     assert problems[0]["message"] != "is not a recognized engine variable"
+
+
+# Free-form mapping fields in the config, by their path in the YAML.
+FREE_FORM_MAPPINGS = (
+    ("enrollment", "voluntary_enrollment", "base_rates_by_age"),
+    ("enrollment", "voluntary_enrollment", "income_multipliers"),
+    ("enrollment", "voluntary_enrollment", "job_level_multipliers"),
+    (
+        "enrollment",
+        "voluntary_enrollment",
+        "deferral_rates",
+        "demographic_base_rates",
+    ),
+    ("enrollment", "year_over_year_conversion", "base_rates_by_age"),
+    ("enrollment", "year_over_year_conversion", "income_multipliers"),
+    ("enrollment", "year_over_year_conversion", "tenure_multipliers"),
+    ("compensation", "promotion_compensation", "advanced", "market_adjustments"),
+)
+ODD_KEYS = ("Manager", "Low", "low-income", "0-2", "new employee", "25_34")
+
+
+def _set_path(raw: dict[str, Any], path: tuple[str, ...], value: Any) -> None:
+    node = raw
+    for key in path[:-1]:
+        if not isinstance(node.get(key), dict):
+            node[key] = {}
+        node = node[key]
+    node[path[-1]] = value
+
+
+@pytest.mark.parametrize("path", FREE_FORM_MAPPINGS, ids=".".join)
+def test_free_form_mapping_keys_never_fail_validation(
+    path: tuple[str, ...], caplog: pytest.LogCaptureFixture
+) -> None:
+    raw = _default_raw()
+    _set_path(raw, path, {key: 0.5 for key in ODD_KEYS})
+    variables = to_dbt_vars(_config(raw))
+    assert validate_dbt_vars(variables) == []
+    if path[-1] != "market_adjustments":
+        assert not any(key.endswith(ODD_KEYS) for key in variables)
+        assert f"{'.'.join(path)}.Manager" in caplog.text
+
+
+def test_known_segments_are_still_exported() -> None:
+    raw = _default_raw()
+    _set_path(
+        raw,
+        ("enrollment", "voluntary_enrollment", "job_level_multipliers"),
+        {"manager": 1.3, "Manager": 9.0},
+    )
+    variables = to_dbt_vars(_config(raw))
+    assert variables["voluntary_enrollment_job_level_multipliers_manager"] == 1.3
+
+
+def test_disabled_core_integration_with_negative_level_exports_cleanly() -> None:
+    raw = _default_raw()
+    raw["employer_core_contribution"] = {
+        **(raw.get("employer_core_contribution") or {}),
+        "integration": {
+            "enabled": False,
+            "level_mode": "fixed_dollar",
+            "level_value": -5,
+            "disparity_rate": 0.0,
+        },
+    }
+    variables = to_dbt_vars(_config(raw))
+    assert variables["employer_core_integration_level_value"] == -5
+    assert validate_dbt_vars(variables) == []
+
+
+def test_disabled_studio_core_integration_with_negative_level() -> None:
+    raw = _default_raw()
+    raw["dc_plan"] = {
+        **(raw.get("dc_plan") or {}),
+        "core_integration_enabled": False,
+        "core_integration_level_mode": "fixed_dollar",
+        "core_integration_level_value": -5,
+    }
+    assert validate_dbt_vars(to_dbt_vars(_config(raw))) == []
+
+
+def test_negative_frozen_subsystem_seed_validates() -> None:
+    config = _config(_default_raw())
+    ensemble = config.ensemble.model_copy(
+        update={"frozen_subsystem_seeds": {"promotion": -3}}
+    )
+    variables = to_dbt_vars(config.model_copy(update={"ensemble": ensemble}))
+    assert variables["random_seed_promotion"] == -3
+    assert validate_dbt_vars(variables) == []
+
+
+def test_calibration_raise_budget_above_one_validates(tmp_path: Path) -> None:
+    from planalign_orchestrator.calibration_runner import (
+        CalibrationParameterSet,
+        CalibrationRun,
+        CalibrationRunner,
+    )
+
+    run = CalibrationRun(
+        start_year=2025, end_year=2026, database_path=tmp_path / "cal.duckdb"
+    )
+    runner = CalibrationRunner(run, threads=1)
+    runner._config.compensation.raise_budget = 0.04
+    runner._apply_param_overrides(
+        CalibrationParameterSet(merit_budget=0.9, cola_rate=0.5)
+    )
+    variables = to_dbt_vars(runner._config, database_path=runner.database_path)
+    assert variables["raise_budget"] == pytest.approx(1.4)
+    assert validate_dbt_vars(variables) == []

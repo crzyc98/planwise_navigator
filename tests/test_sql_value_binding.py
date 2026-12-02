@@ -228,3 +228,11 @@ def test_import_sheet_select_writes_under_a_quoted_root(quoted_client: Any) -> N
     )
     assert selected.status_code == 200, selected.text
     assert selected.json()["row_count"] == 2
+
+
+def test_identifier_pattern_is_anchored_for_match() -> None:
+    from planalign_core.sql_identifiers import VALID_IDENTIFIER_PATTERN
+
+    assert VALID_IDENTIFIER_PATTERN.match("employee_id; DROP") is None
+    assert VALID_IDENTIFIER_PATTERN.match("employee_id\n") is None
+    assert VALID_IDENTIFIER_PATTERN.match("employee_id") is not None

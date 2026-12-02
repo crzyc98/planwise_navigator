@@ -7,8 +7,8 @@ Lives in ``planalign_core`` so the orchestrator and the API share one check;
 import re
 
 # ASCII letters, digits and underscores, starting with a letter or underscore.
-# Use fullmatch: re.ASCII keeps \w to ASCII and fullmatch rejects a trailing newline.
-VALID_IDENTIFIER_PATTERN = re.compile(r"[a-zA-Z_]\w*", re.ASCII)
+# \A and \Z anchor the whole string (no trailing newline), so .match is safe too.
+VALID_IDENTIFIER_PATTERN = re.compile(r"\A[a-zA-Z_]\w*\Z", re.ASCII)
 
 # Maximum identifier length (DuckDB limit)
 MAX_IDENTIFIER_LENGTH = 255
