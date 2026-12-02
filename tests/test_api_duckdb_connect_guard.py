@@ -55,7 +55,8 @@ ALLOWED: dict[str, int] = {
     "planalign_api/services/census_analysis_service.py": 1,
     "planalign_api/services/compensation_solver.py": 1,
     "planalign_api/services/deferral_segment_service.py": 1,
-    "planalign_api/services/file_service.py": 6,
+    # Includes the memory-limited connection that checks a CSV upload's shape.
+    "planalign_api/services/file_service.py": 7,
     "planalign_api/services/opt_out_service.py": 1,
     "planalign_api/services/turnover_service.py": 1,
     # In-memory DataFrame queries, or the import's own Parquet copy.
