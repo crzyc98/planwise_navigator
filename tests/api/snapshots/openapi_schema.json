@@ -7868,6 +7868,7 @@
             "items": {
               "$ref": "#/components/schemas/LeverSpec"
             },
+            "maxItems": 8,
             "title": "Levers",
             "type": "array"
           }
@@ -12782,6 +12783,7 @@
             "items": {
               "$ref": "#/components/schemas/ConstraintSpec"
             },
+            "maxItems": 50,
             "title": "Constraints",
             "type": "array"
           },
@@ -13279,6 +13281,7 @@
             "title": "Database Dir"
           },
           "max_runs": {
+            "description": "At most the server's optimizer_max_runs (PLANALIGN_API_OPTIMIZER_MAX_RUNS, default 200).",
             "minimum": 1.0,
             "title": "Max Runs",
             "type": "integer"
@@ -13297,6 +13300,7 @@
           "parallel": {
             "anyOf": [
               {
+                "maximum": 64.0,
                 "minimum": 1.0,
                 "type": "integer"
               },
@@ -13304,6 +13308,7 @@
                 "type": "null"
               }
             ],
+            "description": "Accepted for CLI parity and ignored: an API optimizer job runs one simulation at a time in its simulation slot.",
             "title": "Parallel"
           },
           "search_seed": {
@@ -13404,7 +13409,7 @@
                 "type": "null"
               }
             ],
-            "description": "If given, also return a seed-phase dry-run preview.",
+            "description": "If given, also return a seed-phase dry-run preview. At most the server's optimizer_max_runs (PLANALIGN_API_OPTIMIZER_MAX_RUNS, default 200); the preview lists at most 200 candidates.",
             "title": "Max Runs"
           },
           "spec": {
@@ -13422,6 +13427,7 @@
           "spec_yaml": {
             "anyOf": [
               {
+                "maxLength": 256000,
                 "type": "string"
               },
               {
@@ -23056,7 +23062,7 @@
     },
     "/api/optimizer/validate": {
       "post": {
-        "description": "Cheap, synchronous spec validation + optional seed-phase dry-run preview.\n\nAlways returns 200; a bad spec is reported via `valid`/`error`, not raised,\nsince this endpoint exists precisely to preview invalid input.",
+        "description": "Cheap, synchronous spec validation + optional seed-phase dry-run preview.\n\nA bad spec is reported via `valid`/`error` with a 200, not raised, since\nthis endpoint exists precisely to preview invalid input. A `max_runs` over\nthe server's run limit is a 422. The preview lists at most 200 candidates.",
         "operationId": "validate_optimizer_spec_api_optimizer_validate_post",
         "requestBody": {
           "content": {

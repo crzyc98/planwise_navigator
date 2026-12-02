@@ -46,6 +46,12 @@ from ..services.import_service import ImportService
 from ..services.mapping_engine import MappingError
 from ..services.mapping_validation import MappingValidationFailed, validate_mappings
 from ..services.suggestion_engine import SuggestionEngine
+from ..services.upload_shape import (
+    MAX_IMPORT_COLUMNS,
+    UploadShapeError,
+    check_csv_width,
+    too_many_columns_error,
+)
 from ..services.upload_stream import stream_upload_to_tempfile
 from ..storage.workspace_storage import WorkspaceStorage
 
@@ -55,13 +61,8 @@ MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MB
 IMPORT_FILE_TYPES = ("csv", "xlsx")
 # Shape limits for a parsed upload; the unpacked .xlsx size is a setting.
 XLSX_MAX_MEMBERS = 2_000
-MAX_IMPORT_COLUMNS = 500
 MAX_HEADER_LENGTH = 256
 MAX_IMPORT_ROWS = 2_000_000
-
-
-class UploadShapeError(ValueError):
-    """An upload is over a size or shape limit; the message is safe to show."""
 
 
 def _df_to_records(df: pd.DataFrame) -> list[dict]:
@@ -145,7 +146,11 @@ def _check_xlsx_archive(source: bytes | Path) -> None:
 def _check_frame_shape(df: pd.DataFrame) -> None:
     """Reject parsed uploads with too many columns or rows, or long headers."""
     if len(df.columns) > MAX_IMPORT_COLUMNS:
-        raise UploadShapeError(f"The file has more than {MAX_IMPORT_COLUMNS} columns.")
+        raise too_many_columns_error()
+    if df.index.nlevels > 1:
+        raise UploadShapeError(
+            "Some rows have more values than the header row has columns."
+        )
     if any(len(str(col)) > MAX_HEADER_LENGTH for col in df.columns):
         raise UploadShapeError(
             f"A column header is longer than {MAX_HEADER_LENGTH} characters."
@@ -170,18 +175,29 @@ def _parse_excel(
 
 
 def _parse_csv(source: bytes | Path) -> tuple[pd.DataFrame, str, list[str]]:
-    """Read a CSV as UTF-8, falling back to latin-1."""
+    """Read a CSV as UTF-8, falling back to latin-1.
+
+    ``index_col=False`` keeps values past the header's last column from
+    becoming index levels. Each attempt is preceded by ``check_csv_width``
+    with that attempt's BOM handling.
+    """
+    check_csv_width(source, strip_bom=True)
     try:
         df = pd.read_csv(
-            _pandas_source(source), dtype=object, nrows=MAX_IMPORT_ROWS + 1
+            _pandas_source(source),
+            dtype=object,
+            nrows=MAX_IMPORT_ROWS + 1,
+            index_col=False,
         )
         return df, "utf-8", []
     except UnicodeDecodeError:
+        check_csv_width(source, strip_bom=False)
         df = pd.read_csv(
             _pandas_source(source),
             encoding="latin-1",
             dtype=object,
             nrows=MAX_IMPORT_ROWS + 1,
+            index_col=False,
         )
     warnings: list[str] = []
     null_like = (

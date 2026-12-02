@@ -426,8 +426,9 @@ export interface paths {
          * Validate Optimizer Spec
          * @description Cheap, synchronous spec validation + optional seed-phase dry-run preview.
          *
-         *     Always returns 200; a bad spec is reported via `valid`/`error`, not raised,
-         *     since this endpoint exists precisely to preview invalid input.
+         *     A bad spec is reported via `valid`/`error` with a 200, not raised, since
+         *     this endpoint exists precisely to preview invalid input. A `max_runs` over
+         *     the server's run limit is a 422. The preview lists at most 200 candidates.
          */
         post: operations["validate_optimizer_spec_api_optimizer_validate_post"];
         delete?: never;
@@ -9170,11 +9171,17 @@ export interface components {
             compare_baseline_to?: string | null;
             /** Database Dir */
             database_dir?: string | null;
-            /** Max Runs */
+            /**
+             * Max Runs
+             * @description At most the server's optimizer_max_runs (PLANALIGN_API_OPTIMIZER_MAX_RUNS, default 200).
+             */
             max_runs: number;
             /** Output Dir */
             output_dir?: string | null;
-            /** Parallel */
+            /**
+             * Parallel
+             * @description Accepted for CLI parity and ignored: an API optimizer job runs one simulation at a time in its simulation slot.
+             */
             parallel?: number | null;
             /** Search Seed */
             search_seed?: number | null;
@@ -9215,7 +9222,7 @@ export interface components {
         OptimizerValidateRequest: {
             /**
              * Max Runs
-             * @description If given, also return a seed-phase dry-run preview.
+             * @description If given, also return a seed-phase dry-run preview. At most the server's optimizer_max_runs (PLANALIGN_API_OPTIMIZER_MAX_RUNS, default 200); the preview lists at most 200 candidates.
              */
             max_runs?: number | null;
             /** Spec */

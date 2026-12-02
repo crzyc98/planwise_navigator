@@ -67,6 +67,8 @@ const LEVER_NAMES = [
 ] as const;
 
 const MAX_LEVERS = 8;
+/** planalign_optimizer/models.py::MAX_LEVER_CHOICES */
+const MAX_LEVER_CHOICES = 100;
 
 /** planalign_optimizer/metrics.py::OBJECTIVE_METRICS (usable as objective or constraint). */
 const OBJECTIVE_METRICS = [
@@ -463,7 +465,12 @@ export default function OptimizerPanel() {
                   ))}
                   <input
                     type="text"
-                    placeholder="add value, Enter"
+                    placeholder={
+                      row.choices.length >= MAX_LEVER_CHOICES
+                        ? `max ${MAX_LEVER_CHOICES} values`
+                        : 'add value, Enter'
+                    }
+                    disabled={row.choices.length >= MAX_LEVER_CHOICES}
                     className="w-32 rounded-md border border-border-strong p-1.5 text-xs shadow-sm"
                     value={row.choiceDraft}
                     onChange={(e) => updateLeverRow(row.id, { choiceDraft: e.target.value })}

@@ -52,7 +52,10 @@ the same memory-aware worker-pool behavior as batch and ensemble runs.
 ## Supported spec shape
 
 Version 1 accepts zero to eight mixed levers. Continuous levers require
-inclusive `[min, max]` bounds; discrete levers require non-empty choices.
+inclusive `[min, max]` bounds; discrete levers require non-empty choices, at
+most 100 per lever. Declare a lever with a wider range as continuous. A spec
+may list at most 50 constraints, and spec YAML may not use anchors or aliases
+or nest more than 32 levels deep.
 Supported areas are match tiers/caps, auto-enrollment rate/scope, escalation,
 eligibility, and vesting-schedule choice. Every undeclared configuration field
 is structurally pinned to the baseline.
@@ -130,6 +133,15 @@ Search cost is dominated by scenario runs: approximately 90–120 seconds per
 five-year candidate at measured development/client scale. Approximate wall
 time is `max_runs / workers × per-run time`; choose the budget before launching
 a client-scale run.
+
+Through the API and Studio, one search may ask for at most 200 runs; a server
+can change this with `PLANALIGN_API_OPTIMIZER_MAX_RUNS` (up to 10,000). A
+request over it gets a 422 that states the limit. The Studio validation
+preview lists the first 200 seed-phase candidates. API runs evaluate one
+candidate at a time, so `parallel` is accepted (up to 64) but has no effect
+there. Spec YAML sent to the API may be at most 256,000 characters, and an
+optimizer request body at most 1 MiB. The CLI
+has no run limit.
 
 Validate changes only with isolated paths:
 

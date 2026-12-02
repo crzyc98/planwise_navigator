@@ -144,6 +144,10 @@ class APISettings(BaseSettings):
     optimizer_runs_root: Path = Field(
         default_factory=lambda: Path("var/optimizer_runs")
     )
+    # Largest max_runs one optimizer request may ask for
+    # (PLANALIGN_API_OPTIMIZER_MAX_RUNS). Each run is a full simulation; the
+    # ceiling keeps the validate preview's seed-phase sampling bounded.
+    optimizer_max_runs: int = Field(default=200, ge=1, le=10_000)
 
     # Git remote sync policy (SSRF / outbound-network control)
     # Allowed URL schemes for sync remotes; widen only deliberately.

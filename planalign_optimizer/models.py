@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 LeverValue = str | int | float | bool
+
+MAX_LEVERS = 8
+# A lever with more distinct values than this is better declared continuous.
+MAX_LEVER_CHOICES = 100
+MAX_CONSTRAINTS = 50
 
 
 class LeverSpec(BaseModel):
@@ -27,6 +33,12 @@ class LeverSpec(BaseModel):
                 raise ValueError(
                     f"discrete lever '{self.name}' requires non-empty choices and no bounds"
                 )
+            if len(self.choices) > MAX_LEVER_CHOICES:
+                raise ValueError(
+                    f"discrete lever '{self.name}' declares {len(self.choices)} "
+                    f"choices; at most {MAX_LEVER_CHOICES} are supported (use a "
+                    "continuous lever for a wide range)"
+                )
         elif self.bounds is None or self.choices is not None:
             raise ValueError(
                 f"continuous lever '{self.name}' requires bounds and no choices"
@@ -42,12 +54,12 @@ class DesignSpaceSpec(BaseModel):
     """The complete set of levers the optimizer may mutate."""
 
     model_config = ConfigDict(frozen=True)
-    levers: tuple[LeverSpec, ...] = Field(default_factory=tuple)
+    levers: tuple[LeverSpec, ...] = Field(default_factory=tuple, max_length=MAX_LEVERS)
 
     @model_validator(mode="after")
     def reject_duplicate_names(self) -> "DesignSpaceSpec":
-        names = [lever.name for lever in self.levers]
-        duplicates = sorted({name for name in names if names.count(name) > 1})
+        counts = Counter(lever.name for lever in self.levers)
+        duplicates = sorted(name for name, count in counts.items() if count > 1)
         if duplicates:
             raise ValueError(f"duplicate lever name(s): {', '.join(duplicates)}")
         return self
@@ -88,7 +100,9 @@ class ObjectiveConstraintSpec(BaseModel):
         max_length=2,
         description="1 entry ranks candidates; 2 entries unlock the Pareto frontier.",
     )
-    constraints: tuple[ConstraintSpec, ...] = Field(default_factory=tuple)
+    constraints: tuple[ConstraintSpec, ...] = Field(
+        default_factory=tuple, max_length=MAX_CONSTRAINTS
+    )
 
 
 class BaselineSpec(BaseModel):

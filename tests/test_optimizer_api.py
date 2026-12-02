@@ -380,3 +380,245 @@ def test_workspace_baseline_rejects_census_outside_workspaces_root(tmp_path) -> 
         optimizer_router._workspace_baseline_path(ws.id, storage)
     assert exc_info.value.status_code == 422
     assert "outside allowed directories" in exc_info.value.detail
+
+
+# ---------------------------------------------------------------------------
+# Request size limits (#1353)
+# ---------------------------------------------------------------------------
+
+
+def _discrete_spec(choice_counts: list[int]) -> dict:
+    # Levers the baseline config resolves (it has two match tiers).
+    names = [
+        "employer_match.tier_1_rate",
+        "employer_match.tier_2_rate",
+        "employer_match.tier_1_cap",
+        "employer_match.tier_2_cap",
+    ]
+    spec = _valid_spec()
+    spec["design_space"]["levers"] = [
+        {"name": name, "kind": "discrete", "choices": list(range(count))}
+        for name, count in zip(names, choice_counts)
+    ]
+    return spec
+
+
+def _limited_client(tmp_path: Path, **limits: int) -> TestClient:
+    from fastapi import FastAPI
+
+    settings = APISettings(optimizer_runs_root=tmp_path, **limits)
+    app = FastAPI()
+    app.include_router(optimizer_router.router, prefix="/api")
+    app.dependency_overrides[optimizer_router.get_settings] = lambda: settings
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("endpoint", ["validate", "run"])
+def test_max_runs_over_server_limit_is_422(tmp_path, endpoint) -> None:
+    client = _limited_client(tmp_path, optimizer_max_runs=50)
+    resp = client.post(
+        f"/api/optimizer/{endpoint}", json={"spec": _valid_spec(), "max_runs": 51}
+    )
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert detail == "max_runs must be at most 50, the server's run limit"
+
+
+def test_max_runs_setting_defaults_to_200_with_a_ceiling() -> None:
+    from pydantic import ValidationError
+
+    assert APISettings().optimizer_max_runs == 200
+    assert APISettings(optimizer_max_runs=10_000).optimizer_max_runs == 10_000
+    with pytest.raises(ValidationError):
+        APISettings(optimizer_max_runs=10_001)
+
+
+def test_max_runs_at_server_limit_is_accepted(tmp_path, monkeypatch) -> None:
+    client = _limited_client(tmp_path, optimizer_max_runs=50)
+    monkeypatch.setattr(
+        optimizer_router, "run_optimizer", lambda *a, **kw: (_sample_run(), None)
+    )
+    validated = client.post(
+        "/api/optimizer/validate", json={"spec": _valid_spec(), "max_runs": 50}
+    )
+    assert validated.status_code == 200
+    assert validated.json()["valid"] is True
+    started = client.post(
+        "/api/optimizer/run",
+        json={
+            "spec": _valid_spec(),
+            "max_runs": 50,
+            "database_dir": str(tmp_path / "db"),
+        },
+    )
+    assert started.status_code == 202
+    assert _await_job(client, started.json()["run_id"])["status"] == "completed"
+
+
+def test_parallel_is_accepted_and_ignored_up_to_its_bound(
+    client, monkeypatch, tmp_path
+) -> None:
+    seen: list[object] = []
+
+    def _fake(*args, **kwargs):
+        seen.append(kwargs.get("parallel"))
+        return _sample_run(), None
+
+    monkeypatch.setattr(optimizer_router, "run_optimizer", _fake)
+    limit = optimizer_router.MAX_REQUEST_PARALLEL
+    started = client.post(
+        "/api/optimizer/run",
+        json={
+            "spec": _valid_spec(),
+            "max_runs": 3,
+            "parallel": limit,
+            "database_dir": str(tmp_path / "db"),
+        },
+    )
+    assert started.status_code == 202
+    assert _await_job(client, started.json()["run_id"])["status"] == "completed"
+    assert seen == [1]
+    too_many = client.post(
+        "/api/optimizer/run",
+        json={"spec": _valid_spec(), "max_runs": 3, "parallel": limit + 1},
+    )
+    assert too_many.status_code == 422
+
+
+def test_validate_preview_is_a_prefix_of_the_seed_phase(tmp_path, monkeypatch) -> None:
+    from planalign_optimizer.design_space import sample_candidates
+    from planalign_optimizer.models import OptimizerSpec
+
+    client = _limited_client(tmp_path, optimizer_max_runs=1_000)
+    resp = client.post(
+        "/api/optimizer/validate", json={"spec": _valid_spec(), "max_runs": 1_000}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    cap = optimizer_router.OPTIMIZER_PREVIEW_MAX_CANDIDATES
+    assert body["seed_phase_count"] == 600
+    space = OptimizerSpec.model_validate(_valid_spec()).design_space
+    expected = sample_candidates(space, 600, seed=0)[:cap]
+    assert body["seed_phase_candidates"] == expected
+
+
+def test_default_max_runs_preview_is_complete(client) -> None:
+    resp = client.post(
+        "/api/optimizer/validate", json={"spec": _valid_spec(), "max_runs": 200}
+    )
+    body = resp.json()
+    assert body["seed_phase_count"] == 120
+    assert len(body["seed_phase_candidates"]) == 120
+
+
+def test_preview_at_the_setting_ceiling_is_fast(tmp_path) -> None:
+    client = _limited_client(tmp_path, optimizer_max_runs=10_000)
+    started = time.perf_counter()
+    resp = client.post(
+        "/api/optimizer/validate", json={"spec": _valid_spec(), "max_runs": 10_000}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["seed_phase_count"] == 6_000
+    assert len(resp.json()["seed_phase_candidates"]) == 200
+    assert time.perf_counter() - started < 5.0
+
+
+def test_lever_over_choice_limit_is_rejected(client) -> None:
+    spec = _discrete_spec([101])
+    validated = client.post(
+        "/api/optimizer/validate", json={"spec": spec, "max_runs": 20}
+    )
+    assert validated.status_code == 200
+    assert validated.json()["valid"] is False
+    assert "declares 101 choices" in validated.json()["error"]
+    started = client.post("/api/optimizer/run", json={"spec": spec, "max_runs": 20})
+    assert started.status_code == 422
+    assert "declares 101 choices" in started.json()["detail"]
+
+
+def test_large_discrete_grid_previews_without_enumerating_it(
+    client, monkeypatch
+) -> None:
+    import itertools
+
+    def _no_product(*args: object) -> object:
+        raise AssertionError("the discrete grid must not be enumerated")
+
+    monkeypatch.setattr(itertools, "product", _no_product)
+    resp = client.post(
+        "/api/optimizer/validate",
+        json={"spec": _discrete_spec([100] * 4), "max_runs": 20},
+    )
+    body = resp.json()
+    assert body["valid"] is True, body["error"]
+    assert len(body["seed_phase_candidates"]) == 12
+
+
+def test_spec_yaml_length_is_bounded(client) -> None:
+    limit = optimizer_router.MAX_SPEC_YAML_CHARS
+    resp = client.post("/api/optimizer/validate", json={"spec_yaml": "#" * (limit + 1)})
+    assert resp.status_code == 422
+
+
+def test_spec_yaml_aliases_are_rejected(client) -> None:
+    resp = client.post(
+        "/api/optimizer/validate",
+        json={"spec_yaml": "a: &a [x, x]\nb: [*a, *a]\n"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["valid"] is False
+    assert "anchors or aliases" in resp.json()["error"]
+
+
+@pytest.mark.parametrize("name", ["flow_sequence", "block_sequence", "mixed_flow"])
+def test_deep_spec_yaml_is_invalid_not_500(client, name) -> None:
+    from tests.test_optimizer_spec_io import DEEP_YAML
+
+    started = time.perf_counter()
+    resp = client.post("/api/optimizer/validate", json={"spec_yaml": DEEP_YAML[name]})
+    assert resp.status_code == 200
+    assert resp.json()["valid"] is False
+    assert "nested more than" in resp.json()["error"]
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize("endpoint", ["validate", "run"])
+def test_request_body_over_1_mib_is_413(client, endpoint) -> None:
+    padding = "x" * (1024 * 1024)
+    resp = client.post(
+        f"/api/optimizer/{endpoint}",
+        json={"spec": {"pad": padding}, "max_runs": 3},
+    )
+    assert resp.status_code == 413
+
+
+def test_request_body_without_a_length_is_rejected(client) -> None:
+    def _chunks():
+        yield b'{"spec": {}, '
+        yield b'"max_runs": 3}'
+
+    resp = client.post(
+        "/api/optimizer/validate",
+        content=_chunks(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 411
+
+
+def test_request_body_under_1_mib_is_accepted(client) -> None:
+    resp = client.post(
+        "/api/optimizer/validate",
+        json={"spec": _valid_spec(), "max_runs": 3},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["valid"] is True
+
+
+def test_spec_yaml_with_lone_surrogate_is_invalid_not_500(client) -> None:
+    resp = client.post(
+        "/api/optimizer/validate",
+        content=b'{"spec_yaml": "a: \\ud800"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["valid"] is False

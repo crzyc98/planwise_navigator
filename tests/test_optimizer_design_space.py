@@ -84,3 +84,76 @@ def test_full_grid_is_exhausted_when_budget_covers_it() -> None:
     values = sample_candidates(space, 50, seed=1)
     assert {item["a"] for item in values} == {"a1", "a2", "a3"}
     assert len(values) == 3
+
+
+def _old_discrete_grid(
+    levers: tuple[LeverSpec, ...], candidate_count: int, *, seed: int
+) -> list[dict[str, object]]:
+    """The pre-#1353 implementation, kept verbatim as the equivalence oracle."""
+    import itertools
+    import random
+
+    domains = [lever.choices or () for lever in levers]
+    full = list(itertools.product(*domains))
+    if len(full) <= candidate_count:
+        points = full
+    else:
+        rng = random.Random(seed)
+        indices = sorted(rng.sample(range(len(full)), candidate_count))
+        points = [full[index] for index in indices]
+    return [
+        {lever.name: value for lever, value in zip(levers, point, strict=True)}
+        for point in points
+    ]
+
+
+def _discrete_space(*choice_sets: tuple[object, ...]) -> DesignSpaceSpec:
+    return DesignSpaceSpec(
+        levers=tuple(
+            LeverSpec(name=f"lever_{index}", kind="discrete", choices=choices)
+            for index, choices in enumerate(choice_sets)
+        )
+    )
+
+
+EQUIVALENCE_SPACES = [
+    _discrete_space(("a", "b", "c")),
+    _discrete_space((1, 2), (0.1, 0.2, 0.3)),
+    _discrete_space((True, False), ("x", "y", "z", "w"), (1, 2, 3, 4, 5)),
+    _discrete_space(tuple(range(7)), tuple(range(11)), tuple(range(3))),
+    _discrete_space(*[tuple(range(4))] * 6),
+    _discrete_space(tuple(range(100)), tuple(range(100))),
+    # Repeated choices are legal and must decode to the same duplicates.
+    _discrete_space(("a", "a", "b"), (0, 1)),
+]
+
+
+@pytest.mark.parametrize("space", EQUIVALENCE_SPACES)
+@pytest.mark.parametrize("budget", [1, 2, 5, 17, 60, 4096, 20000])
+@pytest.mark.parametrize("seed", [0, 1, 42, 1353])
+def test_discrete_sampling_matches_previous_implementation(
+    space: DesignSpaceSpec, budget: int, seed: int
+) -> None:
+    expected = _old_discrete_grid(space.levers, budget, seed=seed)
+    assert sample_candidates(space, budget, seed=seed) == expected
+
+
+def test_discrete_sampling_never_enumerates_the_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import itertools
+    import time
+
+    def _no_product(*args: object) -> object:
+        raise AssertionError("the discrete grid must not be enumerated")
+
+    monkeypatch.setattr(itertools, "product", _no_product)
+    # 100**8 = 1e16 points: far beyond what a list could ever hold.
+    space = _discrete_space(*[tuple(range(100))] * 8)
+    started = time.perf_counter()
+    first = sample_candidates(space, 120, seed=7)
+    elapsed = time.perf_counter() - started
+    assert len(first) == 120
+    assert len({candidate_identity(values) for values in first}) == 120
+    assert first == sample_candidates(space, 120, seed=7)
+    assert elapsed < 1.0

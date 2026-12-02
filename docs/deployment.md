@@ -38,6 +38,27 @@ reverse proxy.
 
 TODO: our actual server size.
 
+### Census upload limits
+
+Census files have a 500-column limit. A mapped import (Data Import) may be up
+to 500 MiB and 2,000,000 rows, and a direct census upload up to 50 MiB. A
+file at the mapped-import limits legitimately needs several GB of memory to
+parse, so size the server for the largest census you expect.
+
+The CSV width checks stop cheap extreme files early. They don't bound
+parser memory for every file:
+
+- **Mapped import (Data Import).** Before pandas parses a CSV, the API reads
+  its first 1 MiB and checks the first 50 records. It rejects a record with
+  more than 500 columns, a header or first data row that doesn't end in that
+  first 1 MiB, and a value past the header's last column. After parsing, the
+  500-column limit is checked again.
+- **Direct census upload.** Before the table is built, DuckDB's own CSV
+  sniffer reports the column count (with a 256 MB memory cap), and a Parquet
+  file's column count comes from its schema. The 500-column limit is checked
+  again once the table exists, before anything is written.
+- A very long row deeper in a CSV is bounded only by the upload size limit.
+
 ## Service account and file layout
 
 - Run PlanAlign under a dedicated low-privilege account. TODO: account name.
@@ -65,6 +86,7 @@ because those are compiled into the public frontend bundle.
 | `PLANALIGN_API_WORKSPACES_ROOT` | TODO, if not the default `workspaces/`. |
 | `PLANALIGN_API_STORAGE_LIMIT_GB` | TODO. The default is `10`. Health warns above 90%. |
 | `PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS` | `1` unless the server has the memory for more. |
+| `PLANALIGN_API_OPTIMIZER_MAX_RUNS` | The most runs one optimizer search may ask for. The default is `200`; the highest allowed is `10000`. Each run is a full simulation. |
 | `PLANALIGN_API_ALLOW_PROJECT_DB_FALLBACK` | Leave unset. |
 
 Follow the hardening checklist in [SECURITY.md](../SECURITY.md#hardening-checklist-for-non-local-deployments).

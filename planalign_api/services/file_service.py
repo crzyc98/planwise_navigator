@@ -44,8 +44,86 @@ from .census_schema import (
 from .client_paths import redact_server_paths
 from .mapping_engine import MAX_EXAMPLE_ROWS, row_numbers
 from .path_guard import resolve_child_path, resolve_workspace_file_path
+from .upload_shape import (
+    MAX_IMPORT_COLUMNS,
+    UploadShapeError,
+    too_many_columns_error,
+)
 
 logger = logging.getLogger(__name__)
+
+
+# DuckDB memory for sniffing an uploaded CSV. A 500-column file sniffs in a
+# small fraction of this; a file with thousands of columns runs out instead of
+# using gigabytes (about 34 KB per column).
+CSV_SNIFF_MEMORY_LIMIT = "256MB"
+_CSV_READ_OPTIONS = "header=true, auto_detect=true, all_varchar=true"
+
+
+def _load_census_table(
+    conn: duckdb.DuckDBPyConnection, suffix: str, safe_path: str
+) -> set[str]:
+    """Read the upload into table ``census`` and return its column names.
+
+    Rejects files over ``MAX_IMPORT_COLUMNS`` columns before anything is
+    written: Parquet from its schema and a CSV from DuckDB's own sniffer,
+    before the table is built, and any file once the table exists.
+    """
+    if suffix == ".parquet":
+        _reject_wide_parquet(conn, safe_path)
+        conn.execute(
+            f"CREATE TABLE census AS SELECT * FROM read_parquet('{safe_path}')"
+        )
+    elif suffix == ".csv":
+        _reject_wide_csv(safe_path)
+        conn.execute(
+            f"CREATE TABLE census AS SELECT * FROM read_csv('{safe_path}', {_CSV_READ_OPTIONS})"
+        )
+    else:
+        raise ValueError(f"Unsupported file type: {suffix}")
+    rows = conn.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'census'"
+    ).fetchall()
+    if len(rows) > MAX_IMPORT_COLUMNS:
+        raise too_many_columns_error()
+    return {row[0] for row in rows}
+
+
+def _reject_wide_parquet(conn: duckdb.DuckDBPyConnection, safe_path: str) -> None:
+    """Count the Parquet file's columns from its schema, without reading rows."""
+    columns = conn.execute(
+        f"DESCRIBE SELECT * FROM read_parquet('{safe_path}')"
+    ).fetchall()
+    if len(columns) > MAX_IMPORT_COLUMNS:
+        raise too_many_columns_error()
+
+
+def _reject_wide_csv(safe_path: str) -> None:
+    """Ask DuckDB's sniffer, with the real read options, how wide the CSV is.
+
+    The sniff runs on its own in-memory connection capped at
+    ``CSV_SNIFF_MEMORY_LIMIT``, so the caller's connection settings are never
+    changed (DuckDB reports ``memory_limit`` rounded, so it cannot be set back
+    exactly). Running out of memory means the file is far too wide. Any other
+    sniff error is left for the real read to report, so those files fail
+    exactly as they did before.
+    """
+    sql = f"SELECT len(Columns) FROM sniff_csv('{safe_path}', {_CSV_READ_OPTIONS})"
+    try:
+        with duckdb.connect(
+            ":memory:", config={"memory_limit": CSV_SNIFF_MEMORY_LIMIT}
+        ) as sniffer:
+            width = _fetchone_scalar(sniffer.execute(sql))
+    except duckdb.OutOfMemoryException as exc:
+        raise UploadShapeError(
+            "The file is too wide to read; at most "
+            f"{MAX_IMPORT_COLUMNS} columns are supported."
+        ) from exc
+    except duckdb.Error:
+        logger.debug("CSV sniff failed; the full read reports it", exc_info=True)
+        return
+    if width > MAX_IMPORT_COLUMNS:
+        raise too_many_columns_error()
 
 
 def _failing_rows(
@@ -333,23 +411,7 @@ class FileService:
                 except SQLSecurityError as e:
                     raise ValueError(str(e))
 
-                # Read into DuckDB
-                if suffix == ".parquet":
-                    conn.execute(
-                        f"CREATE TABLE census AS SELECT * FROM read_parquet('{safe_temp_path}')"
-                    )
-                elif suffix == ".csv":
-                    conn.execute(
-                        f"CREATE TABLE census AS SELECT * FROM read_csv('{safe_temp_path}', header=true, auto_detect=true, all_varchar=true)"
-                    )
-                else:
-                    raise ValueError(f"Unsupported file type: {suffix}")
-
-                # Get current columns
-                columns_result = conn.execute(
-                    "SELECT column_name FROM information_schema.columns WHERE table_name = 'census'"
-                ).fetchall()
-                columns = {row[0] for row in columns_result}
+                columns = _load_census_table(conn, suffix, str(safe_temp_path))
 
                 # Detect and rename alias columns
                 renames: List[Dict[str, str]] = []
