@@ -428,7 +428,7 @@ export interface paths {
          *
          *     A bad spec is reported via `valid`/`error` with a 200, not raised, since
          *     this endpoint exists precisely to preview invalid input. A `max_runs` over
-         *     the server limit is a 422. The preview lists at most 200 candidates.
+         *     the server's run limit is a 422. The preview lists at most 200 candidates.
          */
         post: operations["validate_optimizer_spec_api_optimizer_validate_post"];
         delete?: never;
@@ -9180,7 +9180,7 @@ export interface components {
             output_dir?: string | null;
             /**
              * Parallel
-             * @description At most the server's simulation slot limit (PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS).
+             * @description Accepted for CLI parity and ignored: an API optimizer job runs one simulation at a time in its simulation slot.
              */
             parallel?: number | null;
             /** Search Seed */

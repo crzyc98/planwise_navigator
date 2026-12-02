@@ -766,12 +766,6 @@ def test_optimizer_respects_concurrency_limit_and_caps_inner_parallel(
     total: int,
 ) -> None:
     _set_limits(monkeypatch, max_concurrent=limit, max_queued=10)
-    # The router checks `parallel` against the same slot limit.
-    overrides = optimizer_client.app.dependency_overrides  # type: ignore[attr-defined]
-    router_settings = overrides[optimizer_router.get_settings]().model_copy(
-        update={"max_concurrent_simulations": limit}
-    )
-    overrides[optimizer_router.get_settings] = lambda: router_settings
     gate = threading.Event()
     lock = threading.Lock()
     state = {"active": 0, "peak": 0}
@@ -798,9 +792,7 @@ def test_optimizer_respects_concurrency_limit_and_caps_inner_parallel(
             json={
                 "spec": _optimizer_spec(),
                 "max_runs": 3,
-                # The most the slot limit allows; each slot still runs one
-                # simulation at a time.
-                "parallel": limit,
+                "parallel": 8,
                 "database_dir": f"run_{idx}",
             },
         )

@@ -49,7 +49,8 @@ from ..services.suggestion_engine import SuggestionEngine
 from ..services.upload_shape import (
     MAX_IMPORT_COLUMNS,
     UploadShapeError,
-    check_csv_header_width,
+    check_csv_width,
+    too_many_columns_error,
 )
 from ..services.upload_stream import stream_upload_to_tempfile
 from ..storage.workspace_storage import WorkspaceStorage
@@ -145,7 +146,11 @@ def _check_xlsx_archive(source: bytes | Path) -> None:
 def _check_frame_shape(df: pd.DataFrame) -> None:
     """Reject parsed uploads with too many columns or rows, or long headers."""
     if len(df.columns) > MAX_IMPORT_COLUMNS:
-        raise UploadShapeError(f"The file has more than {MAX_IMPORT_COLUMNS} columns.")
+        raise too_many_columns_error()
+    if df.index.nlevels > 1:
+        raise UploadShapeError(
+            "Some rows have more values than the header row has columns."
+        )
     if any(len(str(col)) > MAX_HEADER_LENGTH for col in df.columns):
         raise UploadShapeError(
             f"A column header is longer than {MAX_HEADER_LENGTH} characters."
@@ -170,10 +175,18 @@ def _parse_excel(
 
 
 def _parse_csv(source: bytes | Path) -> tuple[pd.DataFrame, str, list[str]]:
-    """Read a CSV as UTF-8, falling back to latin-1."""
+    """Read a CSV as UTF-8, falling back to latin-1.
+
+    ``index_col=False`` keeps values past the header's last column from
+    becoming index levels; ``check_csv_width`` bounds the header first.
+    """
+    check_csv_width(source)
     try:
         df = pd.read_csv(
-            _pandas_source(source), dtype=object, nrows=MAX_IMPORT_ROWS + 1
+            _pandas_source(source),
+            dtype=object,
+            nrows=MAX_IMPORT_ROWS + 1,
+            index_col=False,
         )
         return df, "utf-8", []
     except UnicodeDecodeError:
@@ -182,6 +195,7 @@ def _parse_csv(source: bytes | Path) -> tuple[pd.DataFrame, str, list[str]]:
             encoding="latin-1",
             dtype=object,
             nrows=MAX_IMPORT_ROWS + 1,
+            index_col=False,
         )
     warnings: list[str] = []
     null_like = (
@@ -212,7 +226,6 @@ def _parse_dataframe(
     if suffix == "xlsx":
         df, available_sheets = _parse_excel(source, sheet_name)
     else:
-        check_csv_header_width(source)
         df, encoding_used, encoding_warnings = _parse_csv(source)
     _check_frame_shape(df)
     return df, available_sheets, encoding_used, encoding_warnings

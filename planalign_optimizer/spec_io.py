@@ -10,14 +10,17 @@ from pydantic import ValidationError
 
 from .design_space import LEVER_REGISTRY
 from .metrics import OBJECTIVE_METRICS, SUPPORTED_METRICS
-from .models import LeverSpec, OptimizerSpec
+from .models import MAX_LEVER_CHOICES, MAX_LEVERS, OptimizerSpec
 
-MAX_LEVERS = 8
-# A lever with more distinct values than this is better declared continuous.
-MAX_LEVER_CHOICES = 100
-# Product of every discrete lever's choice count: room for all eight levers
-# with ten choices each. Sampling never builds the grid; this bounds the spec.
-MAX_DISCRETE_GRID_SIZE = 100_000_000
+__all__ = [
+    "MAX_LEVERS",
+    "MAX_LEVER_CHOICES",
+    "OptimizerSpecError",
+    "dump_resolved_spec",
+    "load_spec",
+    "parse_spec",
+    "validate_spec",
+]
 
 
 class OptimizerSpecError(ValueError):
@@ -29,31 +32,36 @@ def load_spec(path: Path | str) -> OptimizerSpec:
     spec_path = Path(path)
     if not spec_path.exists():
         raise OptimizerSpecError(f"optimizer spec not found: {spec_path}")
-    try:
-        raw = yaml.safe_load(spec_path.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as exc:
-        raise OptimizerSpecError(
-            f"invalid YAML in optimizer spec {spec_path}: {exc}"
-        ) from exc
-    if not isinstance(raw, Mapping):
+    return parse_spec(
+        spec_path.read_text(encoding="utf-8"), source=f"optimizer spec {spec_path}"
+    )
+
+
+def parse_spec(
+    raw: str | Mapping[str, object], *, source: str = "optimizer spec"
+) -> OptimizerSpec:
+    """Parse YAML text or an already-decoded mapping into a validated spec.
+
+    The CLI and API share this, so both apply the same limits and messages.
+    """
+    data = _load_yaml(raw, source) if isinstance(raw, str) else raw
+    if not isinstance(data, Mapping):
         raise OptimizerSpecError("optimizer spec root must be a mapping")
     try:
-        spec = OptimizerSpec.model_validate(dict(raw))
+        spec = OptimizerSpec.model_validate(dict(data))
     except ValidationError as exc:
         raise OptimizerSpecError(f"invalid optimizer spec: {exc}") from exc
     return validate_spec(spec)
 
 
 def validate_spec(spec: OptimizerSpec) -> OptimizerSpec:
-    """Validate registered levers and the shared metric vocabulary."""
-    if len(spec.design_space.levers) > MAX_LEVERS:
-        raise OptimizerSpecError(
-            f"design_space declares {len(spec.design_space.levers)} levers; v1 supports at most {MAX_LEVERS}"
-        )
+    """Validate registered levers and the shared metric vocabulary.
+
+    Lever, choice and constraint counts are bounded by the models themselves.
+    """
     for lever in spec.design_space.levers:
         if lever.name not in LEVER_REGISTRY:
             raise OptimizerSpecError(f"unknown optimizer lever '{lever.name}'")
-    _validate_discrete_size(spec.design_space.levers)
     for objective in spec.objective.objectives:
         if objective.metric not in OBJECTIVE_METRICS:
             raise OptimizerSpecError(_unknown_metric_message(objective.metric))
@@ -63,25 +71,17 @@ def validate_spec(spec: OptimizerSpec) -> OptimizerSpec:
     return spec
 
 
-def _validate_discrete_size(levers: tuple[LeverSpec, ...]) -> None:
-    """Bound each discrete lever's choices and the grid they span together."""
-    grid_size = 1
-    for lever in levers:
-        if lever.kind != "discrete":
-            continue
-        choice_count = len(lever.choices or ())
-        if choice_count > MAX_LEVER_CHOICES:
-            raise OptimizerSpecError(
-                f"discrete lever '{lever.name}' declares {choice_count} choices; "
-                f"at most {MAX_LEVER_CHOICES} are supported (use a continuous "
-                "lever for a wide range)"
-            )
-        grid_size *= choice_count
-    if grid_size > MAX_DISCRETE_GRID_SIZE:
-        raise OptimizerSpecError(
-            f"discrete levers span {grid_size:,} combinations; at most "
-            f"{MAX_DISCRETE_GRID_SIZE:,} are supported (declare fewer choices)"
-        )
+def _load_yaml(text: str, source: str) -> object:
+    """Load YAML that uses no anchors or aliases, so it cannot expand."""
+    try:
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
+                raise OptimizerSpecError(
+                    "optimizer spec must not use YAML anchors or aliases"
+                )
+        return yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise OptimizerSpecError(f"invalid YAML in {source}: {exc}") from exc
 
 
 def dump_resolved_spec(spec: OptimizerSpec, path: Path) -> None:

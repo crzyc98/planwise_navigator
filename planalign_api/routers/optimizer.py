@@ -43,7 +43,7 @@ from planalign_optimizer.search import run_optimizer, seed_phase_count
 from planalign_optimizer.spec_io import (
     OptimizerSpecError,
     dump_resolved_spec,
-    validate_spec,
+    parse_spec,
 )
 from planalign_orchestrator.config import SimulationConfig
 
@@ -77,6 +77,9 @@ router = APIRouter()
 # candidates, whatever max_runs is. It covers the seed phase of the default
 # PLANALIGN_API_OPTIMIZER_MAX_RUNS (200 runs -> 120 seed candidates) in full.
 OPTIMIZER_PREVIEW_MAX_CANDIDATES = 200
+# Request field bounds. `parallel` is ignored by API runs; this only keeps it sane.
+MAX_REQUEST_PARALLEL = 64
+MAX_SPEC_YAML_CHARS = 256_000
 
 # Generic messages: a response never echoes a server path or file contents, and
 # a path outside the allowed roots fails exactly like a missing one.
@@ -259,7 +262,7 @@ class OptimizerValidateRequest(APIModel):
     """Exactly one of ``spec``/``spec_yaml`` must be given."""
 
     spec: Optional[dict] = None
-    spec_yaml: Optional[str] = None
+    spec_yaml: Optional[str] = Field(default=None, max_length=MAX_SPEC_YAML_CHARS)
     max_runs: Optional[int] = Field(
         default=None,
         ge=1,
@@ -301,9 +304,10 @@ class OptimizerRunRequest(APIModel):
     parallel: Optional[int] = Field(
         default=None,
         ge=1,
+        le=MAX_REQUEST_PARALLEL,
         description=(
-            "At most the server's simulation slot limit "
-            "(PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS)."
+            "Accepted for CLI parity and ignored: an API optimizer job runs one "
+            "simulation at a time in its simulation slot."
         ),
     )
     workspace_id: Optional[str] = None
@@ -495,45 +499,53 @@ def _run_baseline(
     return baseline
 
 
+def _spec_from_request(spec: Optional[dict], spec_yaml: Optional[str]) -> OptimizerSpec:
+    """Parse exactly one of ``spec``/``spec_yaml``; raises OptimizerSpecError."""
+    if spec_yaml is not None and spec is None:
+        return parse_spec(spec_yaml)
+    if spec is not None and spec_yaml is None:
+        return parse_spec(spec)
+    raise OptimizerSpecError("exactly one of `spec` or `spec_yaml` is required")
+
+
 def _parse_spec(spec: Optional[dict], spec_yaml: Optional[str]) -> OptimizerSpec:
-    if (spec is None) == (spec_yaml is None):
-        raise HTTPException(
-            status_code=422, detail="exactly one of `spec` or `spec_yaml` is required"
-        )
     try:
-        if spec_yaml is not None:
-            raw = yaml.safe_load(spec_yaml) or {}
-            if not isinstance(raw, dict):
-                raise OptimizerSpecError("optimizer spec root must be a mapping")
-            parsed = OptimizerSpec.model_validate(raw)
-        else:
-            parsed = OptimizerSpec.model_validate(spec)
-        return validate_spec(parsed)
-    except (yaml.YAMLError, ValidationError, OptimizerSpecError) as exc:
+        return _spec_from_request(spec, spec_yaml)
+    except OptimizerSpecError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def _check_run_limits(
-    max_runs: Optional[int], parallel: Optional[int], settings: APISettings
-) -> None:
-    """Reject budgets over the server's limits with a 422."""
+def _check_max_runs(max_runs: Optional[int], settings: APISettings) -> None:
+    """Reject a budget over the server's run limit with a 422."""
     if max_runs is not None and max_runs > settings.optimizer_max_runs:
         raise HTTPException(
             status_code=422,
             detail=(
-                f"max_runs must be at most {settings.optimizer_max_runs} "
-                "(PLANALIGN_API_OPTIMIZER_MAX_RUNS)"
+                f"max_runs must be at most {settings.optimizer_max_runs}, "
+                "the server's run limit"
             ),
         )
-    if parallel is not None and parallel > settings.max_concurrent_simulations:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"parallel must be at most {settings.max_concurrent_simulations}, "
-                "the server's simulation slot limit "
-                "(PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS)"
-            ),
-        )
+
+
+def _check_spec_baseline(spec: OptimizerSpec, settings: APISettings) -> None:
+    """Resolve the spec's baseline and ensemble paths the way a run would."""
+    _api_ensemble_database(spec, settings)
+    config_path = _api_baseline_config(spec.baseline.config_path, settings)
+    baseline = _load_api_baseline(config_path)
+    validate_levers_against_baseline(baseline, spec.design_space.levers)
+
+
+def _seed_preview(
+    spec: OptimizerSpec, max_runs: int
+) -> tuple[int, List[Dict[str, LeverValue]]]:
+    """The run's seed-phase candidates (search seed 0), cut to the preview cap.
+
+    The full seed phase is sampled so the preview is always its prefix;
+    ``optimizer_max_runs`` keeps that bounded.
+    """
+    seed_count = seed_phase_count(max_runs)
+    candidates = sample_candidates(spec.design_space, seed_count, seed=0)
+    return seed_count, candidates[:OPTIMIZER_PREVIEW_MAX_CANDIDATES]
 
 
 def _generate_unique_scenario_name(base_name: str, scenarios: list[Scenario]) -> str:
@@ -561,39 +573,20 @@ def validate_optimizer_spec(
 
     A bad spec is reported via `valid`/`error` with a 200, not raised, since
     this endpoint exists precisely to preview invalid input. A `max_runs` over
-    the server limit is a 422. The preview lists at most 200 candidates.
+    the server's run limit is a 422. The preview lists at most 200 candidates.
     """
-    _check_run_limits(request.max_runs, None, settings)
-    if (request.spec is None) == (request.spec_yaml is None):
-        return OptimizerValidateResponse(
-            valid=False, error="exactly one of `spec` or `spec_yaml` is required"
-        )
+    _check_max_runs(request.max_runs, settings)
     try:
-        if request.spec_yaml is not None:
-            raw = yaml.safe_load(request.spec_yaml) or {}
-            if not isinstance(raw, dict):
-                raise OptimizerSpecError("optimizer spec root must be a mapping")
-            parsed = OptimizerSpec.model_validate(raw)
-        else:
-            parsed = OptimizerSpec.model_validate(request.spec)
-        parsed = validate_spec(parsed)
-        _api_ensemble_database(parsed, settings)
-        config_path = _api_baseline_config(parsed.baseline.config_path, settings)
-        baseline = _load_api_baseline(config_path)
-        validate_levers_against_baseline(baseline, parsed.design_space.levers)
-    except (yaml.YAMLError, ValidationError, OptimizerSpecError, ValueError) as exc:
+        parsed = _spec_from_request(request.spec, request.spec_yaml)
+        _check_spec_baseline(parsed, settings)
+    except ValueError as exc:
         return OptimizerValidateResponse(valid=False, error=str(exc))
 
     response = OptimizerValidateResponse(valid=True, resolved_spec=parsed)
     if request.max_runs is not None:
-        seed_count = seed_phase_count(request.max_runs)
-        candidates = sample_candidates(
-            parsed.design_space,
-            min(seed_count, OPTIMIZER_PREVIEW_MAX_CANDIDATES),
-            seed=0,
+        response.seed_phase_count, response.seed_phase_candidates = _seed_preview(
+            parsed, request.max_runs
         )
-        response.seed_phase_candidates = candidates
-        response.seed_phase_count = seed_count
     return response
 
 
@@ -609,7 +602,7 @@ def start_optimizer_run(
     non-fresh output directory); build-time failures surface on the job
     record instead (409 spec/baseline resolution issue, 500 unexpected).
     """
-    _check_run_limits(request.max_runs, request.parallel, settings)
+    _check_max_runs(request.max_runs, settings)
     spec = _parse_spec(request.spec, None)
     runs_root = settings.optimizer_runs_root
     try:

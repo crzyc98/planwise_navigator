@@ -53,9 +53,8 @@ the same memory-aware worker-pool behavior as batch and ensemble runs.
 
 Version 1 accepts zero to eight mixed levers. Continuous levers require
 inclusive `[min, max]` bounds; discrete levers require non-empty choices, at
-most 100 per lever, and together at most 100,000,000 combinations (for
-example, eight levers with ten choices each). Declare a lever with a wider
-range as continuous.
+most 100 per lever. Declare a lever with a wider range as continuous. A spec
+may list at most 50 constraints, and spec YAML may not use anchors or aliases.
 Supported areas are match tiers/caps, auto-enrollment rate/scope, escalation,
 eligibility, and vesting-schedule choice. Every undeclared configuration field
 is structurally pinned to the baseline.
@@ -135,10 +134,12 @@ time is `max_runs / workers × per-run time`; choose the budget before launching
 a client-scale run.
 
 Through the API and Studio, one search may ask for at most 200 runs; a server
-can change this with `PLANALIGN_API_OPTIMIZER_MAX_RUNS`. `parallel` may not
-exceed the server's simulation slots (`PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS`),
-and the Studio validation preview lists at most 200 seed candidates. Requests
-over a limit get a 422 that names it. The CLI has no run limit.
+can change this with `PLANALIGN_API_OPTIMIZER_MAX_RUNS` (up to 10,000). A
+request over it gets a 422 that states the limit. The Studio validation
+preview lists the first 200 seed-phase candidates. API runs evaluate one
+candidate at a time, so `parallel` is accepted (up to 64) but has no effect
+there. Spec YAML sent to the API may be at most 256,000 characters. The CLI
+has no run limit.
 
 Validate changes only with isolated paths:
 

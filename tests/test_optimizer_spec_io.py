@@ -116,22 +116,72 @@ def test_discrete_lever_over_choice_limit_is_named(tmp_path: Path) -> None:
         load_spec(path)
 
 
-def test_discrete_grid_over_limit_is_rejected_without_building_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import itertools
+def test_large_discrete_grid_is_allowed(tmp_path: Path) -> None:
+    # 100**8 = 1e16 combinations: only the per-lever limit applies.
+    spec = load_spec(_write_discrete_spec(tmp_path, [100] * 8))
+    assert len(spec.design_space.levers) == 8
 
-    def _no_product(*args: object) -> object:
-        raise AssertionError("the discrete grid must not be enumerated")
 
-    monkeypatch.setattr(itertools, "product", _no_product)
-    # 100**5 = 1e10 combinations: each lever is within its own limit.
-    path = _write_discrete_spec(tmp_path, [100] * 5)
-    with pytest.raises(OptimizerSpecError, match="span 10,000,000,000 combinations"):
+def _spec_payload(levers: list[dict], constraints: list[dict] | None = None) -> dict:
+    return {
+        "design_space": {"levers": levers},
+        "objective": {
+            "objectives": [{"metric": "participation_rate", "direction": "maximize"}],
+            "constraints": constraints or [],
+        },
+        "baseline": {"config_path": "config/simulation_config.yaml"},
+    }
+
+
+def test_huge_lever_list_is_rejected_by_the_model_quickly() -> None:
+    import time
+
+    from planalign_optimizer.spec_io import parse_spec
+
+    lever = {"name": "auto_escalation.enabled", "kind": "discrete", "choices": [True]}
+    started = time.perf_counter()
+    with pytest.raises(OptimizerSpecError, match="at most 8 items"):
+        parse_spec(_spec_payload([lever] * 15_000))
+    assert time.perf_counter() - started < 1.0
+
+
+def test_duplicate_lever_names_are_still_named() -> None:
+    from planalign_optimizer.spec_io import parse_spec
+
+    lever = {"name": "auto_escalation.enabled", "kind": "discrete", "choices": [True]}
+    with pytest.raises(OptimizerSpecError, match="duplicate lever name"):
+        parse_spec(_spec_payload([lever, lever]))
+
+
+def test_constraint_count_is_bounded() -> None:
+    from planalign_optimizer.models import MAX_CONSTRAINTS
+    from planalign_optimizer.spec_io import parse_spec
+
+    lever = {"name": "auto_escalation.enabled", "kind": "discrete", "choices": [True]}
+    constraint = {"metric": "participation_rate", "operator": ">=", "threshold": 0.5}
+    parse_spec(_spec_payload([lever], [constraint] * MAX_CONSTRAINTS))
+    with pytest.raises(OptimizerSpecError, match=f"at most {MAX_CONSTRAINTS} items"):
+        parse_spec(_spec_payload([lever], [constraint] * (MAX_CONSTRAINTS + 1)))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Alias expansion ("billion laughs" shape).
+        "a: &a [x, x, x]\nb: &b [*a, *a, *a]\nc: [*b, *b, *b]\n",
+        # An anchor alone is refused too.
+        "design_space: &ds {levers: []}\n",
+    ],
+)
+def test_yaml_anchors_and_aliases_are_rejected(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "anchors.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(OptimizerSpecError, match="anchors or aliases"):
         load_spec(path)
 
 
-def test_largest_allowed_discrete_grid_loads(tmp_path: Path) -> None:
-    # Eight levers with ten choices each is exactly MAX_DISCRETE_GRID_SIZE.
-    spec = load_spec(_write_discrete_spec(tmp_path, [10] * 8))
-    assert len(spec.design_space.levers) == 8
+def test_invalid_yaml_message_names_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "broken.yaml"
+    path.write_text("design_space: [\n", encoding="utf-8")
+    with pytest.raises(OptimizerSpecError, match="invalid YAML in optimizer spec"):
+        load_spec(path)

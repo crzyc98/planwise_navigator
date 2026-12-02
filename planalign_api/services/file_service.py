@@ -44,9 +44,66 @@ from .census_schema import (
 from .client_paths import redact_server_paths
 from .mapping_engine import MAX_EXAMPLE_ROWS, row_numbers
 from .path_guard import resolve_child_path, resolve_workspace_file_path
-from .upload_shape import SNIFFED_CSV_DELIMITERS, check_csv_header_width
+from .upload_shape import (
+    MAX_IMPORT_COLUMNS,
+    UploadShapeError,
+    too_many_columns_error,
+)
 
 logger = logging.getLogger(__name__)
+
+
+# DuckDB memory for sniffing an uploaded CSV. A 500-column file sniffs in a
+# small fraction of this; a file with thousands of columns runs out instead of
+# using gigabytes (about 34 KB per column).
+CSV_SNIFF_MEMORY_LIMIT = "256MB"
+_CSV_READ_OPTIONS = "header=true, auto_detect=true, all_varchar=true"
+
+
+def _load_census_table(
+    conn: duckdb.DuckDBPyConnection, suffix: str, safe_path: str
+) -> set[str]:
+    """Read the upload into table ``census`` and return its column names.
+
+    Rejects files over ``MAX_IMPORT_COLUMNS`` columns before anything is
+    written: a CSV when DuckDB's own sniffer reports them, and any file once
+    the table exists.
+    """
+    if suffix == ".parquet":
+        conn.execute(
+            f"CREATE TABLE census AS SELECT * FROM read_parquet('{safe_path}')"
+        )
+    elif suffix == ".csv":
+        _reject_wide_csv(conn, safe_path)
+        conn.execute(
+            f"CREATE TABLE census AS SELECT * FROM read_csv('{safe_path}', {_CSV_READ_OPTIONS})"
+        )
+    else:
+        raise ValueError(f"Unsupported file type: {suffix}")
+    rows = conn.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'census'"
+    ).fetchall()
+    if len(rows) > MAX_IMPORT_COLUMNS:
+        raise too_many_columns_error()
+    return {row[0] for row in rows}
+
+
+def _reject_wide_csv(conn: duckdb.DuckDBPyConnection, safe_path: str) -> None:
+    """Ask DuckDB's sniffer, with the real read options, how wide the CSV is."""
+    conn.execute(f"SET memory_limit = '{CSV_SNIFF_MEMORY_LIMIT}'")
+    try:
+        row = conn.execute(
+            f"SELECT len(Columns) FROM sniff_csv('{safe_path}', {_CSV_READ_OPTIONS})"
+        ).fetchone()
+    except duckdb.OutOfMemoryException as exc:
+        raise UploadShapeError(
+            "The file is too wide to read; at most "
+            f"{MAX_IMPORT_COLUMNS} columns are supported."
+        ) from exc
+    finally:
+        conn.execute("RESET memory_limit")
+    if row is not None and row[0] > MAX_IMPORT_COLUMNS:
+        raise too_many_columns_error()
 
 
 def _failing_rows(
@@ -254,8 +311,6 @@ class FileService:
             raise ValueError(
                 f"File exceeds maximum size of {self.MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB"
             )
-        if suffix == ".csv":
-            check_csv_header_width(file_content, delimiters=SNIFFED_CSV_DELIMITERS)
 
         # Normalize columns and save as canonical parquet
         data_dir = self._get_data_directory(workspace_id)
@@ -336,23 +391,7 @@ class FileService:
                 except SQLSecurityError as e:
                     raise ValueError(str(e))
 
-                # Read into DuckDB
-                if suffix == ".parquet":
-                    conn.execute(
-                        f"CREATE TABLE census AS SELECT * FROM read_parquet('{safe_temp_path}')"
-                    )
-                elif suffix == ".csv":
-                    conn.execute(
-                        f"CREATE TABLE census AS SELECT * FROM read_csv('{safe_temp_path}', header=true, auto_detect=true, all_varchar=true)"
-                    )
-                else:
-                    raise ValueError(f"Unsupported file type: {suffix}")
-
-                # Get current columns
-                columns_result = conn.execute(
-                    "SELECT column_name FROM information_schema.columns WHERE table_name = 'census'"
-                ).fetchall()
-                columns = {row[0] for row in columns_result}
+                columns = _load_census_table(conn, suffix, str(safe_temp_path))
 
                 # Detect and rename alias columns
                 renames: List[Dict[str, str]] = []

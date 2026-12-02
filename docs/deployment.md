@@ -63,6 +63,7 @@ because those are compiled into the public frontend bundle.
 | `PLANALIGN_API_WORKSPACES_ROOT` | TODO, if not the default `workspaces/`. |
 | `PLANALIGN_API_STORAGE_LIMIT_GB` | TODO. The default is `10`. Health warns above 90%. |
 | `PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS` | `1` unless the server has the memory for more. |
+| `PLANALIGN_API_OPTIMIZER_MAX_RUNS` | The most runs one optimizer search may ask for. The default is `200`; the highest allowed is `10000`. Each run is a full simulation. |
 | `PLANALIGN_API_ALLOW_PROJECT_DB_FALLBACK` | Leave unset. |
 
 Follow the hardening checklist in [SECURITY.md](../SECURITY.md#hardening-checklist-for-non-local-deployments).

@@ -143,4 +143,5 @@ def test_dry_run_rejects_a_lever_over_the_choice_limit(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code != 0
-    assert "declares 101 choices" in result.output
+    # Rich wraps long lines; compare with whitespace collapsed.
+    assert "declares 101 choices" in " ".join(result.output.split())

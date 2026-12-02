@@ -468,134 +468,282 @@ def test_mapped_preview_with_bad_expression_is_422(
 
 
 # ---------------------------------------------------------------------------
-# Header-width pre-check: a wide CSV is rejected before it is parsed (#1353)
+# Wide CSVs are rejected before a full parse, on both upload paths (#1353)
 # ---------------------------------------------------------------------------
 
+BOM = b"\xef\xbb\xbf"
 
-def _wide_csv(columns: int) -> bytes:
-    header = ",".join(f"c{i}" for i in range(columns))
-    return (header + "\n" + ",".join("1" for _ in range(columns)) + "\n").encode()
+
+def _wide_csv(columns: int, *, preamble: bytes = b"", first: str = "c0") -> bytes:
+    header = ",".join([first] + [f"c{i}" for i in range(1, columns)])
+    row = ",".join("1" for _ in range(columns))
+    return preamble + (header + "\n" + row + "\n").encode()
+
+
+def _quoted_comma_csv(columns: int) -> bytes:
+    header = ",".join(f'"h,{i}"' for i in range(columns))
+    return BOM + (header + "\n" + ",".join("1" for _ in range(columns)) + "\n").encode()
+
+
+def _long_unicode_csv(rows: int, first: str | None = None) -> bytes:
+    """A valid file over 1 MiB with 500 columns, most with long non-ASCII headers."""
+    names = [f'"{"ü" * 250}{i:03d}"' for i in range(500)]
+    values = ["12345"] * 500
+    if first is not None:
+        names[0], values[0] = first, "E1"
+    header, row = ",".join(names), ",".join(values)
+    return (header + "\n" + "\n".join([row] * rows) + "\n").encode()
+
+
+OVERSIZED_FIRST_FIELD = _wide_csv(5_000, first="x" * 200_000)
+BOM_MULTILINE_BYPASS = BOM + _wide_csv(5_000, first='"a\nb"')
+PREAMBLE_THEN_WIDE = _wide_csv(2_000, preamble=b"Census export\n")
+WIDE_FIRST_DATA_ROW = b"A,B\n1,2,3,4\n5,6,7,8\n"
 
 
 @pytest.mark.parametrize(
     "content",
     [
         b"A,B\n1,2\n",
-        b"\xef\xbb\xbfA,B\n1,2\n",
+        BOM + b"A,B\n1,2\n",
         b'"last, first","id"\n"Lee, Ann",1\n',
         b'"two\nline header",B\r\n1,2\r\n',
         b"\n\n   \nA,B\n1,2\n",
         "Café,Naïve,…\n1,2,3\n".encode(),
         "Café,B\n1,2\n".encode("latin-1"),
+        "a,b\n1,2\n".encode("utf-16"),
+        b"A,B\n1,2,\n3,4,\n",
         _wide_csv(500),
-        # Larger than the probe, with a normal header: decided from the probe.
+        _quoted_comma_csv(500),
+        _long_unicode_csv(400),
         b"A,B\n" + b"1,2\n" * 400_000,
         b"",
     ],
 )
-def test_header_check_accepts_normal_files(content: bytes) -> None:
-    from planalign_api.services.upload_shape import (
-        SNIFFED_CSV_DELIMITERS,
-        check_csv_header_width,
-    )
+def test_width_check_accepts_normal_files(content: bytes) -> None:
+    from planalign_api.services.upload_shape import check_csv_width
 
-    check_csv_header_width(content)
-    check_csv_header_width(content, delimiters=SNIFFED_CSV_DELIMITERS)
-
-
-def test_header_check_counts_quoted_commas_as_one_column() -> None:
-    from planalign_api.services.upload_shape import check_csv_header_width
-
-    quoted = ",".join(f'"h,{i}"' for i in range(400))
-    check_csv_header_width((quoted + "\n").encode())
+    check_csv_width(content)
 
 
 @pytest.mark.parametrize(
-    ("content", "delimiters", "message"),
+    ("content", "message"),
     [
-        (_wide_csv(501), ",", "500 columns"),
-        (_wide_csv(501).replace(b",", b";"), ",;\t|", "500 columns"),
-        # One enormous header line, larger than the probe.
-        (b"," * (4 * 1024 * 1024) + b"\n1\n", ",", "500 columns"),
-        (b"x" * (2 * 1024 * 1024) + b"\n1\n", ",", "header row is too long"),
-        (b'"' + b"x" * (2 * 1024 * 1024) + b'"\n1\n', ",", "header row is too long"),
+        (_wide_csv(501), "500 columns"),
+        (b"A,B\n" + b",".join(b"1" for _ in range(5_000)) + b"\n", "500 columns"),
+        (BOM_MULTILINE_BYPASS, "500 columns"),
+        (PREAMBLE_THEN_WIDE, "500 columns"),
+        (OVERSIZED_FIRST_FIELD, "could not be read as CSV"),
+        (b"x" * 200_000 + b"\n1\n", "could not be read as CSV"),
+        (WIDE_FIRST_DATA_ROW, "more values than the header"),
+        (b"," * (4 * 1024 * 1024) + b"\n1\n", "500 columns"),
+        (b"a" * 100_000 + b"," + b"b" * 2_000_000 + b"\n", "could not be read"),
+        (b"\n" * (2 * 1024 * 1024) + b"A,B\n", "header row is too long"),
     ],
 )
-def test_header_check_rejects_wide_or_huge_headers(
-    content: bytes, delimiters: str, message: str
-) -> None:
-    from planalign_api.services.upload_shape import (
-        UploadShapeError,
-        check_csv_header_width,
-    )
+def test_width_check_rejects(content: bytes, message: str) -> None:
+    from planalign_api.services.upload_shape import UploadShapeError, check_csv_width
 
     with pytest.raises(UploadShapeError, match=message):
-        check_csv_header_width(content, delimiters=delimiters)
+        check_csv_width(content)
 
 
-def test_header_check_reads_only_the_probe_from_a_path(tmp_path: Path) -> None:
-    from planalign_api.services.upload_shape import (
-        UploadShapeError,
-        check_csv_header_width,
-    )
+def test_bom_is_kept_when_pandas_falls_back_to_latin_1() -> None:
+    """With bytes that are not UTF-8, pandas keeps the BOM, so the first quoted
+    header is read literally and its comma splits it: 500 headers become 501."""
+    from planalign_api.services.upload_shape import UploadShapeError, check_csv_width
+
+    check_csv_width(_quoted_comma_csv(500))
+    with pytest.raises(UploadShapeError, match="500 columns"):
+        check_csv_width(_quoted_comma_csv(500) + b"\xff\n")
+
+
+def test_width_check_reads_a_path_in_bounded_chunks(tmp_path: Path) -> None:
+    from planalign_api.services.upload_shape import UploadShapeError, check_csv_width
 
     path = tmp_path / "wide.csv"
     path.write_bytes(b"," * (8 * 1024 * 1024))
     with pytest.raises(UploadShapeError, match="500 columns"):
-        check_csv_header_width(path)
+        check_csv_width(path)
 
 
-def test_import_rejects_wide_csv_before_pandas_parses_it(
-    client: TestClient, workspace_id: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _no_pandas(monkeypatch: pytest.MonkeyPatch) -> None:
     import planalign_api.routers.imports as imports_router
 
     def _no_parse(*args: object, **kwargs: object) -> object:
-        raise AssertionError("pandas must not parse a too-wide CSV")
+        raise AssertionError("pandas must not parse this file")
 
     monkeypatch.setattr(imports_router.pd, "read_csv", _no_parse)
-    result = _upload(client, workspace_id, "wide.csv", _wide_csv(5_000))
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (_wide_csv(5_000), "500 columns"),
+        (OVERSIZED_FIRST_FIELD, "could not be read as CSV"),
+        (BOM_MULTILINE_BYPASS, "500 columns"),
+        (PREAMBLE_THEN_WIDE, "500 columns"),
+        (WIDE_FIRST_DATA_ROW, "more values than the header"),
+    ],
+)
+def test_import_rejects_wide_csv_before_pandas_parses_it(
+    client: TestClient,
+    workspace_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+    content: bytes,
+    message: str,
+) -> None:
+    _no_pandas(monkeypatch)
+    result = _upload(client, workspace_id, "wide.csv", content)
     assert result["status"] == 422
-    assert "500 columns" in str(result["body"])
+    assert message in str(result["body"])
+
+
+def test_import_rejects_a_later_row_wider_than_the_header(
+    client: TestClient, workspace_id: str
+) -> None:
+    content = b"A,B\n1,2\n3,4\n5,6,7\n"
+    result = _upload(client, workspace_id, "late.csv", content)
+    assert result["status"] == 422
+    assert "Could not parse file" in str(result["body"])
+
+
+def _detected_names(result: dict[str, object]) -> list[str]:
+    body = result["body"]
+    assert isinstance(body, dict)
+    return [column["name"] for column in body["detected_columns"]]
 
 
 def test_import_keeps_quoted_and_bom_headers(
     client: TestClient, workspace_id: str
 ) -> None:
-    content = b'\xef\xbb\xbf"last, first","two\nline",ID\n"Lee, Ann",x,1\n'
+    content = BOM + b'"last, first","two\nline",ID\n"Lee, Ann",x,1\n'
     result = _upload(client, workspace_id, "quoted.csv", content)
     assert result["status"] == 201
-    body = result["body"]
-    assert isinstance(body, dict)
-    names = [column["name"] for column in body["detected_columns"]]
-    assert names == ["last, first", "two\nline", "ID"]
+    assert _detected_names(result) == ["last, first", "two\nline", "ID"]
 
 
-def test_direct_upload_rejects_wide_csv_before_parsing_it(
-    client: TestClient, workspace_id: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from planalign_api.services.file_service import FileService
-
-    def _no_parse(*args: object, **kwargs: object) -> object:
-        raise AssertionError("a too-wide CSV must not be parsed")
-
-    monkeypatch.setattr(FileService, "_normalize_and_save_census", _no_parse)
-    wide = _wide_csv(5_000).replace(b",", b";")
-    resp = client.post(
-        f"/api/workspaces/{workspace_id}/upload",
-        files={"file": ("wide.csv", wide, "text/csv")},
-    )
-    assert resp.status_code == 422
-    assert "500 columns" in resp.json()["detail"]
-
-
-def test_direct_upload_accepts_normal_csv(
+def test_import_accepts_bom_quoted_comma_500_columns(
     client: TestClient, workspace_id: str
 ) -> None:
-    content = b'\xef\xbb\xbfemployee_id,"name, full"\nE1,"Lee, Ann"\nE2,Bob\n'
-    resp = client.post(
+    result = _upload(client, workspace_id, "wide-ok.csv", _quoted_comma_csv(500))
+    assert result["status"] == 201
+    names = _detected_names(result)
+    assert len(names) == 500
+    assert names[0] == "h,0"
+
+
+def test_import_accepts_large_file_with_long_unicode_headers(
+    client: TestClient, workspace_id: str
+) -> None:
+    result = _upload(client, workspace_id, "big.csv", _long_unicode_csv(400))
+    assert result["status"] == 201
+    assert len(_detected_names(result)) == 500
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "a,b\n1,2\n".encode("utf-16"),
+        "Café,B\n1,2\n".encode("latin-1"),
+        b"A,B\n1,2,\n3,4,\n",
+    ],
+)
+def test_import_other_encodings_parse_as_before(
+    client: TestClient, workspace_id: str, content: bytes
+) -> None:
+    """Same columns as the pre-#1353 parse (UTF-8, then latin-1, no index_col)."""
+    try:
+        before = pd.read_csv(io.BytesIO(content), dtype=object)
+    except UnicodeDecodeError:
+        before = pd.read_csv(io.BytesIO(content), dtype=object, encoding="latin-1")
+    result = _upload(client, workspace_id, "enc.csv", content)
+    assert result["status"] == 201
+    assert _detected_names(result) == [str(column) for column in before.columns]
+
+
+def _census_written(tmp_path: Path) -> bool:
+    return any((tmp_path / "workspaces").rglob("census.parquet"))
+
+
+def _direct_upload(client: TestClient, workspace_id: str, name: str, content: bytes):
+    return client.post(
         f"/api/workspaces/{workspace_id}/upload",
-        files={"file": ("census.csv", content, "text/csv")},
+        files={"file": (name, content, "application/octet-stream")},
     )
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (_wide_csv(501, first="employee_id"), "more than 500 columns"),
+        (_wide_csv(50_000, first="employee_id"), "too wide to read"),
+        (_wide_csv(200_000, first="employee_id"), "too wide to read"),
+        (PREAMBLE_THEN_WIDE, "500 columns"),
+        (_wide_csv(50_000, preamble=b"Census export\n"), "too wide to read"),
+        (OVERSIZED_FIRST_FIELD, "500 columns"),
+        (BOM_MULTILINE_BYPASS, "500 columns"),
+    ],
+)
+def test_direct_upload_rejects_wide_csv_without_writing_census(
+    client: TestClient,
+    workspace_id: str,
+    tmp_path: Path,
+    content: bytes,
+    message: str,
+) -> None:
+    import time
+
+    started = time.perf_counter()
+    resp = _direct_upload(client, workspace_id, "wide.csv", content)
+    assert resp.status_code == 422
+    assert message in resp.json()["detail"]
+    assert not _census_written(tmp_path)
+    assert time.perf_counter() - started < 10.0
+
+
+def test_direct_upload_checks_columns_after_parsing(
+    client: TestClient,
+    workspace_id: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import planalign_api.services.file_service as file_service
+
+    monkeypatch.setattr(file_service, "_reject_wide_csv", lambda *args: None)
+    resp = _direct_upload(
+        client, workspace_id, "wide.csv", _wide_csv(600, first="employee_id")
+    )
+    assert resp.status_code == 422
+    assert "more than 500 columns" in resp.json()["detail"]
+    assert not _census_written(tmp_path)
+
+
+def test_direct_upload_rejects_wide_parquet(
+    client: TestClient, workspace_id: str, tmp_path: Path
+) -> None:
+    import duckdb
+
+    source = tmp_path / "wide-source.parquet"
+    columns = ", ".join(["'E1' AS employee_id"] + [f"1 AS c{i}" for i in range(500)])
+    with duckdb.connect() as conn:
+        conn.execute(f"COPY (SELECT {columns}) TO '{source}' (FORMAT parquet)")
+    resp = _direct_upload(client, workspace_id, "wide.parquet", source.read_bytes())
+    assert resp.status_code == 422
+    assert "more than 500 columns" in resp.json()["detail"]
+    assert not _census_written(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        BOM + b'employee_id,"name, full"\nE1,"Lee, Ann"\nE2,Bob\n',
+        b'employee_id,"a|b",c;d,e|f\nE1,x,y,z\nE2,x,y,z\n',
+        _long_unicode_csv(400, first="employee_id"),
+    ],
+)
+def test_direct_upload_accepts_normal_csv(
+    client: TestClient, workspace_id: str, content: bytes
+) -> None:
+    resp = _direct_upload(client, workspace_id, "census.csv", content)
     assert resp.status_code == 201, resp.text
-    assert resp.json()["row_count"] == 2

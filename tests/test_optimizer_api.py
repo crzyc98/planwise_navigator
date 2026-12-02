@@ -388,10 +388,10 @@ def test_workspace_baseline_rejects_census_outside_workspaces_root(tmp_path) -> 
 
 
 def _discrete_spec(choice_counts: list[int]) -> dict:
+    # Levers the baseline config resolves (it has two match tiers).
     names = [
         "employer_match.tier_1_rate",
         "employer_match.tier_2_rate",
-        "employer_match.tier_3_rate",
         "employer_match.tier_1_cap",
         "employer_match.tier_2_cap",
     ]
@@ -420,11 +420,17 @@ def test_max_runs_over_server_limit_is_422(tmp_path, endpoint) -> None:
         f"/api/optimizer/{endpoint}", json={"spec": _valid_spec(), "max_runs": 51}
     )
     assert resp.status_code == 422
-    assert "max_runs must be at most 50" in resp.json()["detail"]
+    detail = resp.json()["detail"]
+    assert detail == "max_runs must be at most 50, the server's run limit"
 
 
-def test_max_runs_default_limit_is_200() -> None:
+def test_max_runs_setting_defaults_to_200_with_a_ceiling() -> None:
+    from pydantic import ValidationError
+
     assert APISettings().optimizer_max_runs == 200
+    assert APISettings(optimizer_max_runs=10_000).optimizer_max_runs == 10_000
+    with pytest.raises(ValidationError):
+        APISettings(optimizer_max_runs=10_001)
 
 
 def test_max_runs_at_server_limit_is_accepted(tmp_path, monkeypatch) -> None:
@@ -449,53 +455,51 @@ def test_max_runs_at_server_limit_is_accepted(tmp_path, monkeypatch) -> None:
     assert _await_job(client, started.json()["run_id"])["status"] == "completed"
 
 
-def test_parallel_over_simulation_slots_is_422(tmp_path) -> None:
-    client = _limited_client(tmp_path, max_concurrent_simulations=2)
-    resp = client.post(
-        "/api/optimizer/run",
-        json={"spec": _valid_spec(), "max_runs": 3, "parallel": 3},
-    )
-    assert resp.status_code == 422
-    assert "parallel must be at most 2" in resp.json()["detail"]
+def test_parallel_is_accepted_and_ignored_up_to_its_bound(
+    client, monkeypatch, tmp_path
+) -> None:
+    seen: list[object] = []
 
+    def _fake(*args, **kwargs):
+        seen.append(kwargs.get("parallel"))
+        return _sample_run(), None
 
-def test_parallel_at_simulation_slots_is_accepted(tmp_path, monkeypatch) -> None:
-    client = _limited_client(tmp_path, max_concurrent_simulations=2)
-    monkeypatch.setattr(
-        optimizer_router, "run_optimizer", lambda *a, **kw: (_sample_run(), None)
-    )
-    resp = client.post(
+    monkeypatch.setattr(optimizer_router, "run_optimizer", _fake)
+    limit = optimizer_router.MAX_REQUEST_PARALLEL
+    started = client.post(
         "/api/optimizer/run",
         json={
             "spec": _valid_spec(),
             "max_runs": 3,
-            "parallel": 2,
+            "parallel": limit,
             "database_dir": str(tmp_path / "db"),
         },
     )
-    assert resp.status_code == 202
-    assert _await_job(client, resp.json()["run_id"])["status"] == "completed"
+    assert started.status_code == 202
+    assert _await_job(client, started.json()["run_id"])["status"] == "completed"
+    assert seen == [1]
+    too_many = client.post(
+        "/api/optimizer/run",
+        json={"spec": _valid_spec(), "max_runs": 3, "parallel": limit + 1},
+    )
+    assert too_many.status_code == 422
 
 
-def test_validate_preview_is_capped_whatever_max_runs_is(tmp_path, monkeypatch) -> None:
-    client = _limited_client(tmp_path, optimizer_max_runs=100_000)
-    requested: list[int] = []
-    real_sample = optimizer_router.sample_candidates
+def test_validate_preview_is_a_prefix_of_the_seed_phase(tmp_path, monkeypatch) -> None:
+    from planalign_optimizer.design_space import sample_candidates
+    from planalign_optimizer.models import OptimizerSpec
 
-    def _spy(design_space, candidate_count, *, seed):
-        requested.append(candidate_count)
-        return real_sample(design_space, candidate_count, seed=seed)
-
-    monkeypatch.setattr(optimizer_router, "sample_candidates", _spy)
+    client = _limited_client(tmp_path, optimizer_max_runs=1_000)
     resp = client.post(
-        "/api/optimizer/validate", json={"spec": _valid_spec(), "max_runs": 100_000}
+        "/api/optimizer/validate", json={"spec": _valid_spec(), "max_runs": 1_000}
     )
     assert resp.status_code == 200
     body = resp.json()
     cap = optimizer_router.OPTIMIZER_PREVIEW_MAX_CANDIDATES
-    assert body["seed_phase_count"] == 60_000
-    assert len(body["seed_phase_candidates"]) == cap
-    assert requested == [cap]
+    assert body["seed_phase_count"] == 600
+    space = OptimizerSpec.model_validate(_valid_spec()).design_space
+    expected = sample_candidates(space, 600, seed=0)[:cap]
+    assert body["seed_phase_candidates"] == expected
 
 
 def test_default_max_runs_preview_is_complete(client) -> None:
@@ -507,12 +511,33 @@ def test_default_max_runs_preview_is_complete(client) -> None:
     assert len(body["seed_phase_candidates"]) == 120
 
 
-@pytest.mark.parametrize(
-    ("choice_counts", "message"),
-    [([101], "declares 101 choices"), ([100] * 5, "combinations")],
-)
-def test_oversized_discrete_spec_is_rejected(
-    client, monkeypatch, choice_counts, message
+def test_preview_at_the_setting_ceiling_is_fast(tmp_path) -> None:
+    client = _limited_client(tmp_path, optimizer_max_runs=10_000)
+    started = time.perf_counter()
+    resp = client.post(
+        "/api/optimizer/validate", json={"spec": _valid_spec(), "max_runs": 10_000}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["seed_phase_count"] == 6_000
+    assert len(resp.json()["seed_phase_candidates"]) == 200
+    assert time.perf_counter() - started < 5.0
+
+
+def test_lever_over_choice_limit_is_rejected(client) -> None:
+    spec = _discrete_spec([101])
+    validated = client.post(
+        "/api/optimizer/validate", json={"spec": spec, "max_runs": 20}
+    )
+    assert validated.status_code == 200
+    assert validated.json()["valid"] is False
+    assert "declares 101 choices" in validated.json()["error"]
+    started = client.post("/api/optimizer/run", json={"spec": spec, "max_runs": 20})
+    assert started.status_code == 422
+    assert "declares 101 choices" in started.json()["detail"]
+
+
+def test_large_discrete_grid_previews_without_enumerating_it(
+    client, monkeypatch
 ) -> None:
     import itertools
 
@@ -520,13 +545,26 @@ def test_oversized_discrete_spec_is_rejected(
         raise AssertionError("the discrete grid must not be enumerated")
 
     monkeypatch.setattr(itertools, "product", _no_product)
-    spec = _discrete_spec(choice_counts)
-    validated = client.post(
-        "/api/optimizer/validate", json={"spec": spec, "max_runs": 20}
+    resp = client.post(
+        "/api/optimizer/validate",
+        json={"spec": _discrete_spec([100] * 4), "max_runs": 20},
     )
-    assert validated.status_code == 200
-    assert validated.json()["valid"] is False
-    assert message in validated.json()["error"]
-    started = client.post("/api/optimizer/run", json={"spec": spec, "max_runs": 20})
-    assert started.status_code == 422
-    assert message in started.json()["detail"]
+    body = resp.json()
+    assert body["valid"] is True, body["error"]
+    assert len(body["seed_phase_candidates"]) == 12
+
+
+def test_spec_yaml_length_is_bounded(client) -> None:
+    limit = optimizer_router.MAX_SPEC_YAML_CHARS
+    resp = client.post("/api/optimizer/validate", json={"spec_yaml": "#" * (limit + 1)})
+    assert resp.status_code == 422
+
+
+def test_spec_yaml_aliases_are_rejected(client) -> None:
+    resp = client.post(
+        "/api/optimizer/validate",
+        json={"spec_yaml": "a: &a [x, x]\nb: [*a, *a]\n"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["valid"] is False
+    assert "anchors or aliases" in resp.json()["error"]
