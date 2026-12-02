@@ -202,9 +202,9 @@ def test_previous_run_is_read_without_opening_its_database(
     opened: list[str] = []
     real_connect = run_trust_module.duckdb.connect
 
-    def counting_connect(path: str, read_only: bool = False) -> Any:
+    def counting_connect(path: str, read_only: bool = False, **kwargs: Any) -> Any:
         opened.append(path)
-        return real_connect(path, read_only=read_only)
+        return real_connect(path, read_only=read_only, **kwargs)
 
     monkeypatch.setattr(run_trust_module.duckdb, "connect", counting_connect)
     _evaluate(runs)

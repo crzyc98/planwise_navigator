@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
@@ -41,7 +42,8 @@ def _make_workspace_storage(
     census.write_bytes(b"pii-safe-test-census")
     run_id = str(uuid4())
     source_db = ws_dir / "source.duckdb"
-    source_db.write_bytes(b"source-db")
+    # Calibration opens the source (locked) before copying it.
+    duckdb.connect(str(source_db)).close()
     base_config = {
         "setup": {"census_parquet_path": "census.parquet"},
         "simulation": {
@@ -348,7 +350,8 @@ def test_workspace_config_flows_to_runner(
     census.write_bytes(b"pii-safe-test-census")
     run_id = str(uuid4())
     source_db = tmp_path / "source.duckdb"
-    source_db.write_bytes(b"source-db")
+    # Calibration opens the source (locked) before copying it.
+    duckdb.connect(str(source_db)).close()
 
     class _Workspace:
         base_config = {
@@ -909,3 +912,33 @@ def test_horizon_without_shared_pay_scale_returns_409_before_lookup(
         assert "existing staff too" in resp.json()["detail"]
     finally:
         client.app.dependency_overrides.clear()
+
+
+def test_source_with_a_seed_view_is_refused_on_the_copy(
+    client, tmp_path, monkeypatch
+) -> None:
+    """A relation the build reads as-is must be a table; the copy is checked."""
+    secret = tmp_path / "secret.txt"
+    secret.write_text("SECRET-CONTENT-1353")
+    source = tmp_path / "workspaces" / "ws1" / "source.duckdb"
+    with duckdb.connect(str(source)) as conn:
+        conn.execute(
+            "CREATE VIEW config_irs_limits AS SELECT content AS limit_year "
+            f"FROM read_text('{secret}')"
+        )
+    copies: list[Path] = []
+    real_copy = calibration_router._copy_calibration_database
+
+    def record_copy(source_path: Path, work_dir: Path) -> Path:
+        copies.append(real_copy(source_path, work_dir))
+        return copies[-1]
+
+    monkeypatch.setattr(calibration_router, "_copy_calibration_database", record_copy)
+    resp = client.post(
+        "/api/calibration/run",
+        json={"workspace_id": "ws1", "start_year": 2025, "end_year": 2026},
+    )
+    assert resp.status_code == 409
+    assert "cannot be used for calibration" in resp.json()["detail"]
+    assert "SECRET" not in resp.text and str(tmp_path) not in resp.text
+    assert len(copies) == 1 and not copies[0].parent.exists()

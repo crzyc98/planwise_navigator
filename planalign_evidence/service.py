@@ -9,6 +9,7 @@ from typing import Iterator, Sequence
 
 import duckdb
 
+from planalign_core.duckdb_access import open_result_database
 from planalign_ensemble.models import METRIC_REGISTRY
 
 from .decompose import build_executive_summary, decompose_row
@@ -78,7 +79,7 @@ class EvidenceTarget:
                 f"Result database not found: {self.result_store}"
             )
         try:
-            with duckdb.connect(str(self.database_path), read_only=True) as connection:
+            with open_result_database(self.database_path) as connection:
                 yield connection
         except EvidenceError:
             raise

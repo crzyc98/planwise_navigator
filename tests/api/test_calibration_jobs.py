@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Callable
 from uuid import uuid4
 
 import psutil
+import duckdb
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -197,7 +199,8 @@ def _make_workspace_storage(root: Path, workspace_id: str = "ws1") -> object:
     census.write_bytes(b"pii-safe-test-census")
     run_id = str(uuid4())
     source_db = ws_dir / "source.duckdb"
-    source_db.write_bytes(b"source-db")
+    # Calibration opens the source (locked) before copying it.
+    duckdb.connect(str(source_db)).close()
     base_config = {
         "setup": {"census_parquet_path": "census.parquet"},
         "simulation": {"start_year": 2025, "end_year": 2026, "random_seed": 42},
@@ -312,7 +315,9 @@ def test_cancel_sleeping_worker(
         monkeypatch,
         lambda _: [sys.executable, "-c", "import time; time.sleep(60)"],
     )
-    database, config = tmp_path / "temp.duckdb", tmp_path / "temp.yaml"
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    database = tmp_path / "planalign_calibration_t.duckdb"
+    config = tmp_path / "planalign_calibration_t.yaml"
     database.touch()
     Path(f"{database}.wal").touch()
     config.touch()
@@ -343,10 +348,11 @@ def test_cancel_queued_job(tmp_path: Path) -> None:
         lock.release()
 
 
-def test_recovery(tmp_path: Path) -> None:
+def test_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     store = JobStore(tmp_path)
     job = store.create("run")
-    database = tmp_path / "temp.duckdb"
+    database = tmp_path / "planalign_calibration_legacy.duckdb"
     database.touch()
     worker.atomic_write_json(
         store.job_dir(job.run_id) / "cleanup.json", {"database": str(database)}
@@ -567,7 +573,9 @@ def test_recovery_without_recorded_pid_finds_worker_by_command(
 def test_enqueue_failure_removes_temp_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config_file, database = tmp_path / "cfg.yaml", tmp_path / "temp.duckdb"
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    config_file = tmp_path / "planalign_calibration_cfg.yaml"
+    database = tmp_path / "planalign_calibration_temp.duckdb"
     config_file.touch()
     database.touch()
 

@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Imported workspaces no longer carry job runtime state, and stored job ids are validated. Importing keeps run results, finished fits and fit history but drops unfinished jobs, repairs missing or unreadable workspace and scenario fields, and gives imported scenarios the new workspace's id. Replacing a workspace on import removes the old one only after the new one is in place; if the old one cannot be fully removed, the import is kept and the leftover is renamed and named in a warning. Workspaces, scenarios and jobs are always read under their own folder's id, and one damaged `workspace.json` no longer stops the workspace list from loading.
+
 ### Fixed
 
+- Studio and the API now open scenario, run and ensemble result databases with DuckDB file and network access turned off, including for evidence packs, the optimizer and calibration. A result database that refers to files outside itself, or whose database files are symbolic links, is reported as unreadable.
 - The API refuses state-changing requests from web pages on other origins even when no token is set, and Studio pages can no longer be shown inside other sites' frames. `PLANALIGN_API_CORS_ORIGINS` may no longer contain `*`. The session cookie's `Secure` flag can be forced with `PLANALIGN_API_COOKIE_SECURE`, and `X-Forwarded-Proto` is only trusted from loopback or `PLANALIGN_API_TRUSTED_PROXIES`. Run-status headers are only added to successful scenario reads. `npm run dev` now serves Studio on port 5173, matching the API's default origins; the API's own `/api/docs` page can still make changes; `PLANALIGN_API_CORS_ORIGINS` accepts a comma-separated list; and `planalign studio` allows the hosts in `PLANALIGN_STUDIO_ALLOWED_HOSTS` as origins.
 - Hovering the Analyze overview's Workforce Headcount Over Time chart now labels the value "Headcount" instead of "Avg Comp ($K)".
 - The Scenario Diff headcount chart is now labelled "Headcount (employed during year)". It counts everyone employed at any point in the year, including people who left, so it runs higher than year-end active headcount.

@@ -64,12 +64,16 @@ class JobStore:
     def load(self, run_id: str) -> CalibrationJob | None:
         try:
             path = self.job_dir(run_id) / "job.json"
-            return CalibrationJob.model_validate_json(path.read_text(encoding="utf-8"))
+            job = CalibrationJob.model_validate_json(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
             logger.warning("Unreadable calibration record %s", run_id, exc_info=True)
             return None
+        if job.run_id != run_id:
+            logger.warning("Ignoring calibration record for another job: %s", run_id)
+            return None
+        return job
 
     def list_jobs(self) -> list[CalibrationJob]:
         return [
@@ -105,9 +109,14 @@ class JobStore:
 
     def recorded_process(self, run_id: str) -> int | None:
         path = self.job_dir(run_id) / "process.json"
-        if not path.exists():
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
             return None
-        pid = json.loads(path.read_text(encoding="utf-8"))["pid"]
+        except (OSError, ValueError):
+            logger.warning("Ignoring unreadable calibration process record %s", path)
+            return None
+        pid = record.get("pid") if isinstance(record, dict) else None
         return (
             pid
             if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
@@ -154,15 +163,23 @@ def _db_lock_for(database_path: str | None) -> threading.Lock | None:
 
 def _cleanup(directory: Path) -> None:
     path = directory / "cleanup.json"
-    if not path.exists():
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return
-    metadata = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.warning("Ignoring unreadable calibration cleanup record: %s", path)
+        return
+    if not isinstance(metadata, dict):
+        logger.warning("Ignoring malformed calibration cleanup record: %s", path)
+        return
+    # remove_calibration_scratch only removes this module's own temp scratch.
     _remove_temporary(metadata.get("config"), metadata.get("database"))
 
 
-def _remove_temporary(config: str | Path | None, database: str | Path | None) -> None:
+def _remove_temporary(config: object, database: object) -> None:
     for key, value in (("config", config), ("database", database)):
-        if value is None:
+        if not isinstance(value, (str, Path)):
             continue
         try:
             remove_calibration_scratch(value)

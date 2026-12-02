@@ -5,6 +5,8 @@ from pathlib import Path
 
 import duckdb
 
+from planalign_core.duckdb_access import connect_locked
+
 logger = logging.getLogger(__name__)
 
 # Tables known to contain simulation_year data
@@ -38,7 +40,9 @@ def cleanup_years_outside_range(
         Dict mapping table name to number of deleted rows (only tables with deletions).
     """
     try:
-        with duckdb.connect(str(db_path)) as conn:
+        # The database may come from an archive: no file access, and only base
+        # tables are touched, so no view is ever bound.
+        with connect_locked(db_path, read_only=False) as conn:
             deleted_counts = _delete_outside_range(conn, start_year, end_year)
 
         if deleted_counts:
@@ -64,7 +68,13 @@ def _delete_outside_range(
     deleted_counts: dict[str, int] = {}
     conn.execute("BEGIN TRANSACTION")
     try:
-        existing_tables = {row[0] for row in conn.execute("SHOW TABLES").fetchall()}
+        existing_tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'main' AND table_type = 'BASE TABLE'"
+            ).fetchall()
+        }
         for table in TABLES_WITH_YEAR:
             if table not in existing_tables:
                 continue

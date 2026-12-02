@@ -163,3 +163,6 @@ def terminate_orphan(pid: int, directory: Path) -> None:
         process.wait(timeout=CANCEL_GRACE_SECONDS)
     except (psutil.NoSuchProcess, ProcessLookupError):
         logger.debug("Calibration orphan %s already exited", pid)
+    except (psutil.AccessDenied, PermissionError) as exc:
+        # Not this account's process, so not a worker this API started.
+        logger.warning("Calibration orphan %s not stopped: %s", pid, exc)

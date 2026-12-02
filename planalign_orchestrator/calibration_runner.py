@@ -24,6 +24,7 @@ import duckdb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing_extensions import NotRequired, TypedDict
 
+from planalign_core.duckdb_access import open_result_database
 from planalign_orchestrator.config import load_simulation_config
 from planalign_orchestrator.config.dbt_var_validation import (
     new_hire_age_problem,
@@ -70,6 +71,55 @@ EMPLOYEE_YEAR_TABLES: List[str] = [
     "int_employee_compensation_by_year",
     "fct_workforce_snapshot",
 ]
+
+# Relations a calibration reads from its database as-is -- before rebuilding
+# them, or never -- with the engine's ordinary connections, which can read
+# files. Each must be a base table, not a view (#1353).
+#
+# The comp-only dbt build ref()s these without selecting them (calibration runs
+# no `dbt seed`). tests/unit/orchestrator/test_calibration_source_relations.py
+# derives this set from the dbt manifest and fails when the build reads more.
+CALIBRATION_DBT_INPUTS: tuple[str, ...] = (
+    "comp_levers",
+    "comp_targets",
+    "config_age_bands",
+    "config_cola_by_year",
+    "config_irs_limits",
+    "config_job_levels",
+    "config_new_hire_age_distribution",
+    "config_promotion_hazard_age_multipliers",
+    "config_promotion_hazard_base",
+    "config_promotion_hazard_tenure_multipliers",
+    "config_raise_timing_distribution",
+    "config_raises_hazard",
+    "config_tenure_bands",
+    "config_termination_hazard_age_multipliers",
+    "config_termination_hazard_base",
+    "config_termination_hazard_tenure_multipliers",
+    "config_timing_validation_rules",
+    "scenario_meta",
+    *DC_PREREQUISITE_TABLES,
+    "int_reenrollment_sweep_candidates",
+    "enrollment_decision_projection",
+    "workforce_state_projection",
+)
+# Read or emptied by calibration's own Python before its first rebuild: the
+# baseline cost read, the year reset, run provenance, and the prior-state
+# projections (EnrollmentDecisionProjection, WorkforceStateProjection).
+CALIBRATION_PYTHON_INPUTS: tuple[str, ...] = (
+    *EMPLOYEE_YEAR_TABLES,
+    "fct_yearly_events",
+    "int_baseline_workforce",
+    "int_enrollment_state_accumulator",
+    "int_workforce_state_accumulator",
+    "int_plan_design_assignment_accumulator",
+    "run_metadata",
+    "enrollment_decision_projection",
+    "workforce_state_projection",
+)
+CALIBRATION_SOURCE_RELATIONS: frozenset[str] = frozenset(
+    CALIBRATION_DBT_INPUTS + CALIBRATION_PYTHON_INPUTS
+)
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +305,7 @@ def verify_dc_prerequisites(database_path: Path) -> None:
             resolution_hints=[_build_baseline_hint(database_path)],
         )
 
+    require_base_tables(database_path)
     existing = _existing_table_names(database_path)
     missing = [t for t in DC_PREREQUISITE_TABLES if t not in existing]
     if missing:
@@ -265,14 +316,36 @@ def verify_dc_prerequisites(database_path: Path) -> None:
         )
 
 
+def require_base_tables(database_path: Path) -> None:
+    """Refuse a database where a relation calibration reads as-is is a view.
+
+    Run on the calibration copy itself (the file calibration will use).
+    """
+    with open_result_database(database_path) as conn:
+        kinds = dict(
+            conn.execute(
+                "SELECT table_name, table_type FROM information_schema.tables "
+                "WHERE table_schema = 'main'"
+            ).fetchall()
+        )
+    not_tables = sorted(
+        name
+        for name in CALIBRATION_SOURCE_RELATIONS
+        if name in kinds and kinds[name] != "BASE TABLE"
+    )
+    if not_tables:
+        raise ConfigurationError(
+            "Calibration source relations must be tables: " + ", ".join(not_tables)
+        )
+
+
 def _existing_table_names(database_path: Path) -> set[str]:
-    conn = duckdb.connect(str(database_path), read_only=True)
-    try:
+    """Base tables only: a view standing in for a prerequisite doesn't count."""
+    with open_result_database(database_path) as conn:
         rows = conn.execute(
-            "SELECT table_name FROM information_schema.tables"
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_type = 'BASE TABLE'"
         ).fetchall()
-    finally:
-        conn.close()
     return {row[0] for row in rows}
 
 
@@ -369,7 +442,7 @@ class CalibrationRunner:
         Calibration skips the plan calculations, so the completed run it starts
         from is the only source of employer cost.
         """
-        with duckdb.connect(str(self.database_path), read_only=True) as conn:
+        with open_result_database(self.database_path) as conn:
             columns = {
                 row[0]
                 for row in conn.execute(
@@ -588,8 +661,7 @@ class CalibrationRunner:
 
     def _read_year(self, year: int) -> PerYearCompensationResult:
         target = self._compensation_target()
-        conn = duckdb.connect(str(self.database_path), read_only=True)
-        try:
+        with open_result_database(self.database_path) as conn:
             active = self._read_growth(conn, year)
             per_head = self.run.growth_metric == "payroll_per_head"
             growth = self._read_payroll_per_head(conn, year) if per_head else active
@@ -598,8 +670,6 @@ class CalibrationRunner:
                 active["yoy_growth_pct"] = None
             gap = self._read_snapshot_gap(conn, year)
             total_pay = self._read_total_pay(conn, year)
-        finally:
-            conn.close()
         row = self._assemble_row(year, growth, gap, target)
         row.total_pay = total_pay
         if per_head:
