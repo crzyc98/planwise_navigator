@@ -20,7 +20,11 @@ from ..models.workspace import (
     WorkspaceSummary,
 )
 from ..models.scenario import Scenario, ScenarioCreate
-from ..services.path_guard import require_safe_path_component, resolve_child_path
+from ..services.path_guard import (
+    is_safe_path_component,
+    require_safe_path_component,
+    resolve_child_path,
+)
 from ..services.storage_usage import directory_bytes, iter_workspace_dirs
 
 if TYPE_CHECKING:
@@ -117,48 +121,69 @@ class WorkspaceStorage:
             self._rebuild_workspace_navigation_metadata(workspace_dir, data)
 
     def list_workspaces(self) -> List[WorkspaceSummary]:
-        """List all workspaces with summary info."""
+        """List all workspaces with summary info.
+
+        A workspace whose ``workspace.json`` cannot be read is logged and
+        skipped, so one damaged folder never hides every other workspace.
+        """
         summaries: List[WorkspaceSummary] = []
 
         for workspace_dir in sorted(self.workspaces_root.iterdir()):
             if not workspace_dir.is_dir() or workspace_dir.name.startswith("."):
                 continue
-
-            data = self._workspace_navigation_data(workspace_dir)
-            if data is None:
-                continue
-            navigation = data["navigation"]
-            last_run_at = (
-                datetime.fromisoformat(navigation["last_run_at"])
-                if navigation.get("last_run_at")
-                else None
-            )
-
-            # Storage size comes from the shared TTL cache and is never
-            # scanned here: listing workspaces is on the navigation path, and
-            # a workspace tree is large enough that walking it dominates the
-            # request. /api/system/status performs the scan.
-            cached_bytes = directory_bytes(workspace_dir, allow_scan=False)
-            storage_mb = (
-                cached_bytes / (1024 * 1024) if cached_bytes is not None else None
-            )
-
-            summaries.append(
-                WorkspaceSummary(
-                    id=data["id"],
-                    name=data["name"],
-                    description=data.get("description"),
-                    lifecycle=data.get("lifecycle", "active"),
-                    created_at=datetime.fromisoformat(data["created_at"]),
-                    updated_at=datetime.fromisoformat(data["updated_at"]),
-                    scenario_count=navigation["scenario_count"],
-                    last_run_at=last_run_at,
-                    storage_used_mb=storage_mb,
+            try:
+                summary = self._workspace_summary(workspace_dir)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                logger.warning(
+                    "Skipping unreadable workspace %s",
+                    workspace_dir.name,
+                    exc_info=True,
                 )
-            )
+                continue
+            if summary is not None:
+                summaries.append(summary)
 
         return sorted(
             summaries, key=lambda summary: (summary.name.casefold(), summary.id)
+        )
+
+    def _workspace_summary(self, workspace_dir: Path) -> Optional[WorkspaceSummary]:
+        if workspace_dir.is_symlink() or not is_safe_path_component(workspace_dir.name):
+            logger.warning("Skipping workspace folder %s", workspace_dir.name)
+            return None
+        data = self._workspace_navigation_data(workspace_dir)
+        if data is None:
+            return None
+        if data.get("id") != workspace_dir.name:
+            logger.warning(
+                "Skipping workspace %s: its record names another workspace",
+                workspace_dir.name,
+            )
+            return None
+        navigation = data["navigation"]
+        last_run_at = (
+            datetime.fromisoformat(navigation["last_run_at"])
+            if navigation.get("last_run_at")
+            else None
+        )
+
+        # Storage size comes from the shared TTL cache and is never scanned
+        # here: listing workspaces is on the navigation path, and a workspace
+        # tree is large enough that walking it dominates the request.
+        # /api/system/status performs the scan.
+        cached_bytes = directory_bytes(workspace_dir, allow_scan=False)
+        storage_mb = cached_bytes / (1024 * 1024) if cached_bytes is not None else None
+
+        return WorkspaceSummary(
+            id=workspace_dir.name,
+            name=data["name"],
+            description=data.get("description"),
+            lifecycle=data.get("lifecycle", "active"),
+            created_at=datetime.fromisoformat(data["created_at"]),
+            updated_at=datetime.fromisoformat(data["updated_at"]),
+            scenario_count=navigation["scenario_count"],
+            last_run_at=last_run_at,
+            storage_used_mb=storage_mb,
         )
 
     def search_workspaces(
@@ -184,10 +209,15 @@ class WorkspaceStorage:
             ]
 
         if sort == "updated":
-            summaries.sort(key=lambda item: (item.updated_at, item.id), reverse=True)
+            summaries.sort(
+                key=lambda item: (_as_utc(item.updated_at), item.id), reverse=True
+            )
         elif sort == "last_activity":
             summaries.sort(
-                key=lambda item: (item.last_run_at or item.updated_at, item.id),
+                key=lambda item: (
+                    _as_utc(item.last_run_at or item.updated_at),
+                    item.id,
+                ),
                 reverse=True,
             )
         else:
@@ -218,6 +248,12 @@ class WorkspaceStorage:
 
         with open(workspace_json) as f:
             data = json.load(f)
+        if data.get("id") != workspace_id:
+            logger.warning(
+                "Ignoring workspace %s: its record names another workspace",
+                workspace_id,
+            )
+            return None
 
         # Load base config
         base_config_path = self._base_config_path(workspace_id)
@@ -228,7 +264,7 @@ class WorkspaceStorage:
             base_config = data.get("base_config", {})
 
         return Workspace(
-            id=data["id"],
+            id=workspace_id,
             name=data["name"],
             description=data.get("description"),
             lifecycle=data.get("lifecycle", "active"),
@@ -361,36 +397,16 @@ class WorkspaceStorage:
             return scenarios
 
         for scenario_dir in sorted(scenarios_dir.iterdir()):
-            if not scenario_dir.is_dir():
+            if (
+                scenario_dir.is_symlink()
+                or not scenario_dir.is_dir()
+                or not is_safe_path_component(scenario_dir.name)
+                or not (scenario_dir / "scenario.json").exists()
+            ):
                 continue
-
-            scenario_json = scenario_dir / "scenario.json"
-            if not scenario_json.exists():
-                continue
-
-            with open(scenario_json) as f:
-                data = json.load(f)
-
-            scenarios.append(
-                Scenario(
-                    id=data["id"],
-                    workspace_id=data["workspace_id"],
-                    name=data["name"],
-                    description=data.get("description"),
-                    config_overrides=data.get("config_overrides", {}),
-                    provenance=data.get("provenance"),
-                    models_current_plan=bool(data.get("models_current_plan", False)),
-                    status=data.get("status", "not_run"),
-                    created_at=datetime.fromisoformat(data["created_at"]),
-                    last_run_at=(
-                        datetime.fromisoformat(data["last_run_at"])
-                        if data.get("last_run_at")
-                        else None
-                    ),
-                    last_run_id=data.get("last_run_id"),
-                    results_summary=data.get("results_summary"),
-                )
-            )
+            scenario = self._scenario_from_folder(workspace_id, scenario_dir)
+            if scenario is not None:
+                scenarios.append(scenario)
 
         return scenarios
 
@@ -399,13 +415,29 @@ class WorkspaceStorage:
         scenario_json = self._scenario_json_path(workspace_id, scenario_id)
         if not scenario_json.exists():
             return None
+        return self._scenario_from_folder(workspace_id, scenario_json.parent)
 
-        with open(scenario_json) as f:
+    def _scenario_from_folder(
+        self, workspace_id: str, scenario_dir: Path
+    ) -> Optional[Scenario]:
+        """Read a scenario whose ids are its folders, never its stored record.
+
+        A record naming another scenario is ignored. One naming another
+        workspace (scenarios imported by earlier releases kept the source
+        workspace's id) is read as belonging to this workspace; the next save
+        writes the corrected id.
+        """
+        with open(scenario_dir / "scenario.json") as f:
             data = json.load(f)
-
+        if data.get("id") != scenario_dir.name:
+            logger.warning(
+                "Ignoring scenario %s: its record names another scenario",
+                scenario_dir.name,
+            )
+            return None
         return Scenario(
-            id=data["id"],
-            workspace_id=data["workspace_id"],
+            id=scenario_dir.name,
+            workspace_id=workspace_id,
             name=data["name"],
             description=data.get("description"),
             config_overrides=data.get("config_overrides", {}),
@@ -511,6 +543,7 @@ class WorkspaceStorage:
             data["models_current_plan"] = models_current_plan
             if models_current_plan:
                 self._unmark_current_plan(workspace_id, except_id=scenario_id)
+        data["workspace_id"] = workspace_id  # the folder is the truth
 
         with open(scenario_json_path, "w") as f:
             json.dump(data, f, indent=2)
@@ -552,6 +585,7 @@ class WorkspaceStorage:
             )
         if results_summary:
             data["results_summary"] = results_summary
+        data["workspace_id"] = workspace_id  # the folder is the truth
 
         with open(scenario_json_path, "w") as f:
             json.dump(data, f, indent=2)
@@ -578,9 +612,12 @@ class WorkspaceStorage:
         workspace_path = self._resolve_workspace_for_deletion(str(canonical_workspace))
         scenarios_root = workspace_path / "scenarios"
         scenario_path = resolve_direct_child(scenarios_root, canonical_scenario)
+        # The workspace marker was verified above and the scenario is its
+        # direct child, so the folder fixes the workspace. A stored
+        # workspace_id may be stale (scenarios imported by earlier releases).
         verify_marker_identity(
             scenario_path / "scenario.json",
-            {"id": str(canonical_scenario), "workspace_id": str(canonical_workspace)},
+            {"id": str(canonical_scenario)},
             label="scenario",
         )
         return scenario_path
@@ -1321,7 +1358,7 @@ class WorkspaceStorage:
         updated_at = dates[-1] if dates else now
 
         return {
-            "id": salvaged.get("id", context["workspace_id"]),
+            "id": context["workspace_id"],
             "name": salvaged.get(
                 "name", f"Recovered Workspace ({context['workspace_id'][:8]})"
             ),
@@ -1344,8 +1381,8 @@ class WorkspaceStorage:
         created_at = dates[0] if dates else now
 
         return {
-            "id": salvaged.get("id", context["scenario_id"]),
-            "workspace_id": salvaged.get("workspace_id", context["workspace_id"]),
+            "id": context["scenario_id"],
+            "workspace_id": context["workspace_id"],
             "name": salvaged.get(
                 "name", f"Recovered Scenario ({context['scenario_id'][:8]})"
             ),
@@ -1429,3 +1466,8 @@ def _run_started_at(run_dir: Path) -> datetime:
         return started_at if started_at.tzinfo else started_at.astimezone()
     except (OSError, ValueError, KeyError, TypeError):
         return datetime.fromtimestamp(run_dir.stat().st_mtime, tz=timezone.utc)
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Compare naive (legacy) and aware timestamps; naive ones are read as UTC."""
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)

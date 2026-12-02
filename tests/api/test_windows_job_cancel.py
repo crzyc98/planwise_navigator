@@ -159,10 +159,13 @@ def test_simulation_cancel_on_windows_reports_survivors(
     assert not asyncio.run(run_execution.stop_process_tree(_Leader(), "run-1"))
 
 
-def _orphan(command: list[str]) -> Any:
+def _orphan(command: list[str], env: dict[str, str] | None = None) -> Any:
     class Orphan:
         def cmdline(self) -> list[str]:
             return command
+
+        def environ(self) -> dict[str, str]:
+            return env or {}
 
         def wait(self, timeout: float) -> None:
             raise AssertionError("stop_tree already waited")
@@ -188,10 +191,11 @@ def test_param_fit_orphan_on_windows_stops_the_tree(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stopped = _windows(monkeypatch, fit_runner)
-    command = ["planalign", "fit", "--job", "job-9"]
-    monkeypatch.setattr(fit_runner.psutil, "Process", lambda pid: _orphan(command))
+    command = ["planalign", "fit"]
+    env = {fit_runner.JOB_ENV_MARKER: "job-9"}
+    monkeypatch.setattr(fit_runner.psutil, "Process", lambda pid: _orphan(command, env))
 
-    fit_runner.terminate_orphan(88, "job-9")
+    fit_runner.terminate_orphan(88, "job-9", Path("/w/job-9"))
 
     assert stopped.pids == [88]
 
@@ -217,9 +221,11 @@ def test_orphans_left_running_on_windows_are_reported(
     with pytest.raises(psutil.TimeoutExpired):
         calibration_process.terminate_orphan(77, tmp_path)
 
-    fit = ["planalign", "fit", "--job", "job-9"]
-    monkeypatch.setattr(fit_runner.psutil, "Process", lambda pid: _orphan(fit))
-    fit_runner.terminate_orphan(88, "job-9")
+    fit_env = {fit_runner.JOB_ENV_MARKER: "job-9"}
+    monkeypatch.setattr(
+        fit_runner.psutil, "Process", lambda pid: _orphan(["planalign"], fit_env)
+    )
+    fit_runner.terminate_orphan(88, "job-9", Path("/w/job-9"))
 
     assert graces[1] == fit_runner.ORPHAN_GRACE_SECONDS
     assert "did not exit" in caplog.text

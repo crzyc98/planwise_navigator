@@ -95,9 +95,10 @@ def test_simulation_and_ensemble_env(secret_env: None, tmp_path: Path) -> None:
 
 
 def test_param_fit_env(secret_env: None, tmp_path: Path) -> None:
-    env = fit_runner.build_env(tmp_path)
+    env = fit_runner.build_env(tmp_path, "fit_abc")
     _assert_clean(env)
     assert env["NAV_FOO"] == "keep"
+    assert env[fit_runner.JOB_ENV_MARKER] == "fit_abc"
 
 
 def test_dbt_runner_env(secret_env: None, tmp_path: Path) -> None:

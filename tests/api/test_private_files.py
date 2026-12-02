@@ -504,9 +504,10 @@ def test_calibration_job_dir_contains_db_and_is_removed_with_wage_evidence_sibli
 
 
 def test_calibration_recovery_removes_work_dir_from_cleanup_json(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Restart recovery removes the job directory holding the paths in cleanup.json."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     store = JobStore(tmp_path / "jobs")
     job = store.create("run")
     work_dir = Path(
@@ -532,8 +533,11 @@ def test_calibration_recovery_removes_work_dir_from_cleanup_json(
     assert not work_dir.exists()
 
 
-def test_calibration_cancel_removes_entire_work_dir(tmp_path: Path) -> None:
+def test_calibration_cancel_removes_entire_work_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Cancelling a running calibration job removes its private work_dir and siblings."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     store = JobStore(tmp_path / "jobs")
     runner = JobRunner(
         store,

@@ -48,6 +48,11 @@ def require_canonical_uuid(value: str, *, label: str) -> uuid.UUID:
     return parsed
 
 
+def is_safe_path_component(value: object) -> bool:
+    """Whether ``value`` is one safe path component (see below)."""
+    return isinstance(value, str) and _SAFE_COMPONENT.fullmatch(value) is not None
+
+
 def require_safe_path_component(value: str, *, label: str) -> str:
     """Require ``value`` to be one safe path component and return it.
 
@@ -56,7 +61,7 @@ def require_safe_path_component(value: str, *, label: str) -> str:
     readable ids older workspaces and tests use, and rules out separators of
     either kind, ``.``/``..``, null bytes and hidden names.
     """
-    if not isinstance(value, str) or not _SAFE_COMPONENT.fullmatch(value):
+    if not is_safe_path_component(value):
         raise PathGuardError(f"{label} is not a valid identifier")
     return value
 

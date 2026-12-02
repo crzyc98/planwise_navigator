@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import shutil
+from functools import partial
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Coroutine, Optional
@@ -171,12 +172,13 @@ class EnsembleJobService:
             self._require_scenario(workspace_id, scenario_id)
         jobs = self.store.list_jobs(workspace_id)
         resolver = create_api_database_path_resolver(self.storage)
+        roots = [self.store.jobs_root(workspace_id)]
         ensembles = {
             scenario_id: choose_ensemble(
                 jobs,
                 scenario_id,
                 _results_identity(resolver, workspace_id, scenario_id),
-                load_seed_costs,
+                partial(load_seed_costs, allowed_roots=roots),
             )
             for scenario_id in scenario_ids
         }
