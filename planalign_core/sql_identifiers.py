@@ -6,8 +6,9 @@ Lives in ``planalign_core`` so the orchestrator and the API share one check;
 
 import re
 
-# Valid SQL identifier pattern: alphanumeric and underscores, must start with letter/underscore
-VALID_IDENTIFIER_PATTERN = re.compile(r"^[a-zA-Z_]\w*$")
+# ASCII letters, digits and underscores, starting with a letter or underscore.
+# Use fullmatch: re.ASCII keeps \w to ASCII and fullmatch rejects a trailing newline.
+VALID_IDENTIFIER_PATTERN = re.compile(r"[a-zA-Z_]\w*", re.ASCII)
 
 # Maximum identifier length (DuckDB limit)
 MAX_IDENTIFIER_LENGTH = 255
@@ -41,7 +42,7 @@ def validate_column_name(column_name: str, context: str = "column") -> str:
             f"Invalid {context} name '{column_name[:50]}...': exceeds maximum length"
         )
 
-    if not VALID_IDENTIFIER_PATTERN.match(column_name):
+    if not VALID_IDENTIFIER_PATTERN.fullmatch(column_name):
         raise SQLSecurityError(
             f"Invalid {context} name '{column_name}': must contain only "
             "alphanumeric characters and underscores, starting with a letter or underscore"

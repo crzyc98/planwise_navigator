@@ -6,10 +6,12 @@ import math
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from typing import Any, Callable, Mapping, TypedDict, TypeGuard, get_args
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from .ensemble import FREEZABLE_SUBSYSTEMS
 from .participant_behavior import (
     BelowDefaultMultipliers,
     BelowDefaultSettings,
@@ -30,6 +32,9 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ACQUISITION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
 _DECIMAL_STRING_RE = re.compile(r"^\d+(?:\.\d+)?$")
 _NON_NEG_INT_KEY_RE = re.compile(r"^\d+$")
+_HEX_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+_EXECUTION_ID_RE = re.compile(r"[A-Za-z0-9_.:-]{1,256}")
+_VAR_SUFFIX_RE = re.compile(r"[a-z0-9_]+")
 
 
 class DbtVarProblem(TypedDict):
@@ -38,8 +43,9 @@ class DbtVarProblem(TypedDict):
     message: str
 
 
-# These are the exported vars used in SQL date casts, arithmetic, boolean
-# expressions, or fixed-string branches. Optional vars are checked if present.
+# Every var a dbt command may receive is registered below with a type check.
+# validate_dbt_vars rejects any name that has none, so a new var needs an entry
+# here before it can reach SQL. Optional vars are checked if present.
 IDENTIFIER_VARS = frozenset(
     {
         "scenario_id",
@@ -81,6 +87,11 @@ BOOLEAN_VARS = frozenset(
         "core_allow_terminated_new_hires",
         "core_allow_experienced_terminations",
         "core_require_active_eoy",
+        "shared_pay_scale",
+        "new_hire_eligibility_match_census",
+        "enforce_contracts",
+        # Added per model run by the parallel execution engine.
+        "deterministic_execution",
     }
 )
 RATE_VARS = frozenset(
@@ -117,6 +128,17 @@ RATE_VARS = frozenset(
         "deferral_match_response_downward_participation_rate",
         "deferral_match_response_upward_maximize_rate",
         "deferral_match_response_downward_reduce_to_max_rate",
+        "deferral_match_response_upward_partial_factor",
+        "deferral_match_response_downward_partial_factor",
+        "cola_rate",
+        "merit_budget",
+        "raise_budget",
+        "raise_coverage",
+        "total_termination_rate",
+        "new_hire_salary_growth_rate",
+        "promotion_base_increase_pct",
+        "promotion_distribution_range",
+        "promotion_normal_std_dev",
     }
 )
 RATE_PREFIXES = (
@@ -142,13 +164,42 @@ INTEGER_VARS = frozenset(
         "simulation_end_year",
         "start_year",
         "end_year",
-        "minimum_age",
         "random_seed",
+        *(f"random_seed_{subsystem}" for subsystem in FREEZABLE_SUBSYSTEMS),
+        "dbt_threads",
+        "event_shards",
+        "max_parallel_years",
+        "deferral_spread_max_lift",
+        # Added per dbt command by event sharding and the parallel engine.
+        "shard_id",
+        "total_shards",
+        "thread_local_seed",
+        "model_execution_order",
     }
 )
-ENUM_VARS = {
-    "census_pay_basis": {"annual_rate", "earnings"},
-    "reenrollment_sweep_method": {"enroll_at_default", "into_aip"},
+# Non-negative demographic multipliers; the suffix is a config segment name.
+MULTIPLIER_PREFIXES = (
+    "voluntary_enrollment_income_multipliers_",
+    "voluntary_enrollment_job_level_multipliers_",
+    "year_over_year_conversion_income_multipliers_",
+    "year_over_year_conversion_tenure_multipliers_",
+)
+# Inclusive (low, high) bounds; None leaves a side open.
+NUMBER_BOUNDS: dict[str, tuple[float | None, float | None]] = {
+    "target_growth_rate": (-1, 1),
+    "promotion_rate_multiplier": (0, 5),
+    "promotion_max_cap_amount": (0, None),
+    "hire_pay_ratio": (0.5, 1.5),
+    "market_scenario_adjustment": (-100, 100),
+    "employer_core_points_pre_service_rate": (0, 100),
+}
+NULLABLE_NUMBER_BOUNDS: dict[str, tuple[float | None, float | None]] = {
+    "raise_flat_share": (0, 1),
+    "employer_core_integration_level_value": (0, None),
+}
+ENUM_VARS: dict[str, frozenset[str]] = {
+    "census_pay_basis": frozenset({"annual_rate", "earnings"}),
+    "reenrollment_sweep_method": frozenset({"enroll_at_default", "into_aip"}),
     "match_template": frozenset({"simple", "tiered", "stretch", "safe_harbor", "qaca"}),
     "deferral_escalation_mode": frozenset({"automatic", "participant_elected"}),
     "auto_enrollment_scope": frozenset({"all_eligible_employees", "new_hires_only"}),
@@ -169,6 +220,7 @@ ENUM_VARS = {
     "employer_core_integration_level_mode": frozenset(
         {"ss_wage_base", "explicit", "percent_of_ss_wage_base", "fixed_dollar"}
     ),
+    "event_generation_mode": frozenset({"sql"}),
 }
 
 
@@ -866,39 +918,154 @@ _STRUCTURED_VALIDATORS: dict[str, Callable[[Any], str | None]] = {
 }
 
 
-def _validate_scalar(field: str, value: Any) -> str | None:
-    if field in IDENTIFIER_VARS:
-        return _identifier_problem(value)
-    if field == "census_parquet_path":
-        return _census_path_problem(value)
-    if field == "new_hire_age_distribution":
-        return new_hire_age_problem(value)
-    if field in {"minimum_age", "plan_eligibility_minimum_age"} and (
-        _is_strict_int(value) and value > MIN_NEW_HIRE_AGE
+_FieldCheck = Callable[[Any], str | None]
+_UNKNOWN_VAR = "is not a recognized engine variable"
+
+
+def _boolean_problem(value: Any) -> str | None:
+    return None if isinstance(value, bool) else "must be a boolean"
+
+
+def _rate_problem(value: Any) -> str | None:
+    if _is_finite_number(value) and 0 <= value <= 1:
+        return None
+    return "must be a finite decimal rate between 0 and 1"
+
+
+def _non_negative_int_problem(value: Any) -> str | None:
+    if _is_strict_int(value) and value >= 0:
+        return None
+    return "must be a non-negative integer"
+
+
+def _enum_problem(choices: frozenset[str], value: Any) -> str | None:
+    if isinstance(value, str) and value in choices:
+        return None
+    return f"must be one of: {', '.join(sorted(choices))}"
+
+
+def _number_problem(
+    bounds: tuple[float | None, float | None], value: Any, *, nullable: bool = False
+) -> str | None:
+    if nullable and value is None:
+        return None
+    low, high = bounds
+    if (
+        _is_finite_number(value)
+        and (low is None or value >= low)
+        and (high is None or value <= high)
     ):
-        return f"a plan's minimum age can't exceed {MIN_NEW_HIRE_AGE}"
-    if field in {"reenrollment_sweep_interval_years", "reenrollment_sweep_first_year"}:
-        if field == "reenrollment_sweep_first_year" and value is None:
-            return None
-        if not _is_strict_int(value):
-            return "must be an integer"
-        if field == "reenrollment_sweep_interval_years" and value < 1:
-            return "must be at least 1"
-    if field in DATE_VARS:
-        return _date_problem(value)
-    if field == "deferral_escalation_effective_mmdd":
-        return _month_day_problem(value)
-    if field in BOOLEAN_VARS and not isinstance(value, bool):
-        return "must be a boolean"
-    if field in RATE_VARS or field.startswith(RATE_PREFIXES):
-        if not _is_finite_number(value) or not 0 <= value <= 1:
-            return "must be a finite decimal rate between 0 and 1"
-    if field in INTEGER_VARS and (not _is_strict_int(value) or value < 0):
+        return None
+    if high is None:
+        return f"must be a finite number of at least {low}"
+    return f"must be a finite number from {low} to {high}"
+
+
+def _pattern_problem(pattern: re.Pattern[str], message: str, value: Any) -> str | None:
+    if isinstance(value, str) and pattern.fullmatch(value):
+        return None
+    return message
+
+
+def _minimum_age_problem(value: Any) -> str | None:
+    if not _is_strict_int(value) or value < 0:
         return "must be a non-negative integer"
-    if field in ENUM_VARS and (
-        not isinstance(value, str) or value not in ENUM_VARS[field]
+    if value > MIN_NEW_HIRE_AGE:
+        return f"a plan's minimum age can't exceed {MIN_NEW_HIRE_AGE}"
+    return None
+
+
+def _sweep_interval_problem(value: Any) -> str | None:
+    if not _is_strict_int(value):
+        return "must be an integer"
+    return "must be at least 1" if value < 1 else None
+
+
+def _sweep_first_year_problem(value: Any) -> str | None:
+    if value is None or _is_strict_int(value):
+        return None
+    return "must be an integer"
+
+
+def _min_service_years_problem(value: Any) -> str | None:
+    if _is_strict_int(value) and value >= 1:
+        return None
+    return "must be an integer of 1 or more"
+
+
+def _file_path_problem(value: Any) -> str | None:
+    # An empty path turns the wage evidence read off.
+    if isinstance(value, str) and value.isprintable():
+        return None
+    return "must be a file path without control characters"
+
+
+_SPECIAL_VALIDATORS: dict[str, _FieldCheck] = {
+    "census_parquet_path": _census_path_problem,
+    "contribution_wage_evidence_path": _file_path_problem,
+    "new_hire_age_distribution": new_hire_age_problem,
+    "minimum_age": _minimum_age_problem,
+    "plan_eligibility_minimum_age": _minimum_age_problem,
+    "reenrollment_sweep_interval_years": _sweep_interval_problem,
+    "reenrollment_sweep_first_year": _sweep_first_year_problem,
+    "deferral_escalation_effective_mmdd": _month_day_problem,
+    "employer_core_points_min_service_years": _min_service_years_problem,
+    # Added by the hazard cache rebuild and the parallel execution engine.
+    "hazard_params_hash": partial(
+        _pattern_problem, _HEX_DIGEST_RE, "must be a SHA-256 hex digest"
+    ),
+    "model_execution_id": partial(
+        _pattern_problem,
+        _EXECUTION_ID_RE,
+        "must contain only letters, digits, '_', '.', ':' and '-'",
+    ),
+}
+
+
+def _build_field_validators() -> dict[str, _FieldCheck]:
+    """Map every registered var name to its check; special cases win."""
+    checks: dict[str, _FieldCheck] = {}
+    for names, check in (
+        (IDENTIFIER_VARS, _identifier_problem),
+        (DATE_VARS, _date_problem),
+        (BOOLEAN_VARS, _boolean_problem),
+        (RATE_VARS, _rate_problem),
+        (INTEGER_VARS, _non_negative_int_problem),
     ):
-        return f"must be one of: {', '.join(sorted(ENUM_VARS[field]))}"
+        checks.update(dict.fromkeys(names, check))
+    for field, choices in ENUM_VARS.items():
+        checks[field] = partial(_enum_problem, choices)
+    for field, bounds in NUMBER_BOUNDS.items():
+        checks[field] = partial(_number_problem, bounds)
+    for field, bounds in NULLABLE_NUMBER_BOUNDS.items():
+        checks[field] = partial(_number_problem, bounds, nullable=True)
+    for field in _LIST_MODELS:
+        checks[field] = partial(_validate_list, field)
+    for field, schema in _NUMERIC_ROW_SCHEMAS.items():
+        checks[field] = partial(_validate_numeric_rows, schema=schema)
+    checks.update(_STRUCTURED_VALIDATORS)
+    checks.update(_SPECIAL_VALIDATORS)
+    return checks
+
+
+_FIELD_VALIDATORS = _build_field_validators()
+_PREFIX_VALIDATORS: tuple[tuple[tuple[str, ...], _FieldCheck], ...] = (
+    (RATE_PREFIXES, _rate_problem),
+    (MULTIPLIER_PREFIXES, partial(_number_problem, (0, None))),
+)
+
+
+def _validator_for(field: Any) -> _FieldCheck | None:
+    """Return the registered check for a var name, or None when it has none."""
+    if not isinstance(field, str):
+        return None
+    check = _FIELD_VALIDATORS.get(field)
+    if check is not None:
+        return check
+    for prefixes, prefix_check in _PREFIX_VALIDATORS:
+        prefix = next((p for p in prefixes if field.startswith(p)), None)
+        if prefix is not None and _VAR_SUFFIX_RE.fullmatch(field[len(prefix) :]):
+            return prefix_check
     return None
 
 
@@ -1085,25 +1252,27 @@ def _validate_employer_core_dict(value: Any, problems: list[DbtVarProblem]) -> N
                 problems.append(_problem(f"{prefix}.{sched_key}", sched_err))
 
 
+_NESTED_VALIDATORS: dict[str, Callable[[Any, list[DbtVarProblem]], None]] = {
+    "employer_match": _validate_employer_match_dict,
+    "employer_core_contribution": _validate_employer_core_dict,
+}
+
+
 def validate_dbt_vars(variables: Mapping[str, Any]) -> list[DbtVarProblem]:
-    """Return field-level problems before exported vars reach a dbt command."""
+    """Return field-level problems before vars reach a dbt command.
+
+    A var with no registered check is rejected, so every value that reaches
+    SQL has been type-checked.
+    """
     problems: list[DbtVarProblem] = []
     for field, value in variables.items():
-        if field == "employer_match":
-            _validate_employer_match_dict(value, problems)
+        nested = _NESTED_VALIDATORS.get(field)
+        if nested is not None:
+            nested(value, problems)
             continue
-        if field == "employer_core_contribution":
-            _validate_employer_core_dict(value, problems)
-            continue
-        if field in _LIST_MODELS:
-            message = _validate_list(field, value)
-        elif field in _NUMERIC_ROW_SCHEMAS:
-            message = _validate_numeric_rows(value, _NUMERIC_ROW_SCHEMAS[field])
-        elif field in _STRUCTURED_VALIDATORS:
-            message = _STRUCTURED_VALIDATORS[field](value)
-        else:
-            message = _validate_scalar(field, value)
+        check = _validator_for(field)
+        message = _UNKNOWN_VAR if check is None else check(value)
         if message:
-            problems.append(_problem(field, message))
+            problems.append(_problem(str(field), message))
     _check_jinja_delimiters(variables, "", problems)
     return problems
