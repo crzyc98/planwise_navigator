@@ -1,5 +1,7 @@
 """API configuration settings."""
 
+import ipaddress
+import json
 import logging
 
 from pathlib import Path
@@ -8,6 +10,7 @@ from typing import Annotated, List
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from .origins import normalize_origin
 from .trusted_hosts import normalize_host
 
 logger = logging.getLogger(__name__)
@@ -29,6 +32,29 @@ def validate_api_token_value(value: str | None) -> str | None:
     return value
 
 
+_IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+_IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+_IPV4_MAPPED_PREFIX = 96
+
+
+def _unmapped_address(address: _IPAddress) -> _IPAddress:
+    """Return the IPv4 address inside an IPv4-mapped IPv6 address."""
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        return address.ipv4_mapped
+    return address
+
+
+def _proxy_network(entry: str) -> _IPNetwork:
+    """Parse a trusted-proxy IP or CIDR, unwrapping IPv4-mapped IPv6 forms."""
+    network = ipaddress.ip_network(entry.strip(), strict=False)
+    mapped = _unmapped_address(network.network_address)
+    if mapped == network.network_address or network.prefixlen < _IPV4_MAPPED_PREFIX:
+        return network
+    return ipaddress.IPv4Network(
+        f"{mapped}/{network.prefixlen - _IPV4_MAPPED_PREFIX}", strict=False
+    )
+
+
 class APISettings(BaseSettings):
     """Configuration for the PlanAlign API server."""
 
@@ -48,6 +74,13 @@ class APISettings(BaseSettings):
         default=None, validation_alias="PLANALIGN_API_TOKEN", repr=False
     )
     session_ttl_hours: float = Field(default=12.0, gt=0)
+    # Session cookie Secure flag (PLANALIGN_API_COOKIE_SECURE): unset detects
+    # HTTPS per request, true always sets it, false never does.
+    cookie_secure: bool | None = None
+    # Peers whose X-Forwarded-Proto is honoured when detecting HTTPS
+    # (PLANALIGN_API_TRUSTED_PROXIES, comma-separated or a JSON list of IPs or
+    # CIDRs). Loopback peers are always trusted.
+    trusted_proxies: Annotated[List[str], NoDecode] = []
 
     # Storage
     workspaces_root: Path = Field(
@@ -58,8 +91,9 @@ class APISettings(BaseSettings):
     # requests must resolve to scenario or workspace storage.
     allow_project_db_fallback: bool = False
 
-    # CORS (for the local Studio dev server)
-    cors_origins: List[str] = [
+    # CORS (for the local Studio dev server). PLANALIGN_API_CORS_ORIGINS takes
+    # a comma-separated list or a JSON list.
+    cors_origins: Annotated[List[str], NoDecode] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
@@ -128,6 +162,8 @@ class APISettings(BaseSettings):
 
     @field_validator(
         "allowed_hosts",
+        "cors_origins",
+        "trusted_proxies",
         "git_remote_allowed_schemes",
         "git_remote_allowed_hosts",
         mode="before",
@@ -135,8 +171,23 @@ class APISettings(BaseSettings):
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:
         """Accept comma-separated env values in addition to JSON lists."""
-        if isinstance(value, str):
-            return [item.strip() for item in value.split(",") if item.strip()]
+        if not isinstance(value, str):
+            return value
+        if value.lstrip().startswith("["):
+            try:
+                parsed = json.loads(value)
+            except json.JSONDecodeError:
+                parsed = None  # e.g. "[::1]" is a host, not a JSON list
+            if isinstance(parsed, list):
+                return parsed
+        return [item.strip() for item in value.split(",") if item.strip()]
+
+    @field_validator("cookie_secure", mode="before")
+    @classmethod
+    def _blank_cookie_secure_is_unset(cls, value: object) -> object:
+        """Treat PLANALIGN_API_COOKIE_SECURE= (blank) as unset."""
+        if isinstance(value, str) and not value.strip():
+            return None
         return value
 
     @field_validator("allowed_hosts")
@@ -156,6 +207,46 @@ class APISettings(BaseSettings):
             )
         return value
 
+    @field_validator("cors_origins")
+    @classmethod
+    def validate_cors_origins(cls, value: List[str]) -> List[str]:
+        """Normalise origins to browser form; reject wildcards, null and paths.
+
+        Wildcards are refused because the API always allows credentials.
+        """
+        try:
+            normalized = [normalize_origin(entry) for entry in value]
+        except ValueError as exc:
+            raise ValueError(
+                f"PLANALIGN_API_CORS_ORIGINS: {exc}. List each Studio origin as "
+                "scheme://host[:port], for example http://localhost:5173"
+            ) from exc
+        return list(dict.fromkeys(normalized))
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def validate_trusted_proxies(cls, value: List[str]) -> List[str]:
+        """Require each trusted proxy to be an IP address or CIDR network."""
+        for entry in value:
+            try:
+                _proxy_network(entry)
+            except ValueError as exc:
+                raise ValueError(
+                    "PLANALIGN_API_TRUSTED_PROXIES contains an invalid IP or CIDR "
+                    f"entry: {entry!r}"
+                ) from exc
+        return value
+
+    def is_trusted_proxy(self, peer: str | None) -> bool:
+        """Return whether a direct peer may set X-Forwarded-Proto."""
+        try:
+            address = _unmapped_address(ipaddress.ip_address(peer or ""))
+        except ValueError:
+            return False
+        return address.is_loopback or any(
+            address in _proxy_network(entry) for entry in self.trusted_proxies
+        )
+
     @property
     def trusted_hosts(self) -> List[str]:
         """Allowed Host values, plus the bind host when it is a specific address."""
@@ -171,13 +262,7 @@ class APISettings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_network_security(self) -> "APISettings":
-        """Reject unsafe CORS exposure and flag unauthenticated remote bindings."""
-        if self.host not in _LOOPBACK_HOSTS and self.cors_origins == ["*"]:
-            raise ValueError(
-                "PLANALIGN_API_HOST must not use wildcard CORS when bound to a "
-                "non-loopback address. Configure explicit PLANALIGN_API_CORS_ORIGINS."
-            )
-
+        """Flag unauthenticated remote bindings."""
         if self.host not in _LOOPBACK_HOSTS and not self.api_token:
             logger.warning(
                 "SECURITY WARNING: PlanAlign API is bound to non-loopback host %s "

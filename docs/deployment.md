@@ -57,8 +57,10 @@ because those are compiled into the public frontend bundle.
 |----------|------------------|
 | `PLANALIGN_API_HOST` | TODO: the address to bind. The default is `127.0.0.1`. |
 | `PLANALIGN_API_TOKEN` | Required beyond loopback. At least 16 characters. TODO: where the secret is stored. |
-| `PLANALIGN_API_CORS_ORIGINS` | TODO: the exact URL users open Studio at. Never `*`. |
+| `PLANALIGN_API_CORS_ORIGINS` | TODO: the exact URL users open Studio at, comma-separated if more than one. Never `*`. |
 | `PLANALIGN_API_ALLOWED_HOSTS` | TODO: the DNS names the API is reached by. |
+| `PLANALIGN_API_COOKIE_SECURE` | `true` when users reach Studio over HTTPS (required with more than one proxy in front). |
+| `PLANALIGN_API_TRUSTED_PROXIES` | The reverse proxy's IP or CIDR, if it is not on loopback. |
 | `PLANALIGN_STUDIO_ALLOWED_HOSTS` | TODO: the DNS names the frontend is reached by. |
 | `PLANALIGN_API_WORKSPACES_ROOT` | TODO, if not the default `workspaces/`. |
 | `PLANALIGN_API_STORAGE_LIMIT_GB` | TODO. The default is `10`. Health warns above 90%. |
@@ -87,6 +89,12 @@ corporate load balancer) in front to terminate TLS. The proxy must:
   upgrade enabled
 - pass the original `Host` header, which must appear in
   `PLANALIGN_API_ALLOWED_HOSTS`
+- keep the browser's `Origin` header; the address users open Studio at must
+  appear in `PLANALIGN_API_CORS_ORIGINS`
+
+The API starts uvicorn with proxy headers off, so `X-Forwarded-For` and
+`X-Forwarded-Proto` are not applied by uvicorn. Set
+`PLANALIGN_API_COOKIE_SECURE=true` behind HTTPS.
 
 TODO: proxy config, certificate source and renewal.
 

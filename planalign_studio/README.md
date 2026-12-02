@@ -16,4 +16,4 @@ View your app in AI Studio: https://ai.studio/apps/drive/1nLy8UDy34dDL7DZAMbLUkW
 1. Install dependencies:
    `npm install`
 2. Run the app:
-   `npm run dev`
+   `npm run dev` (serves Studio at http://localhost:5173, the address the API allows by default; `planalign studio` starts the API and Studio together)

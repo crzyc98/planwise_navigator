@@ -8,9 +8,16 @@ import secrets
 from fastapi import HTTPException, Request, WebSocket, status
 
 from .config import get_settings
+from .origins import request_origin
 from .sessions import SESSION_COOKIE_NAME, get_session_store, token_digest
 
-_SAFE_COOKIE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# Sec-Fetch-Site values that show the request did not come from another site.
+_ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
+DISALLOWED_ORIGIN_DETAIL = (
+    "This address is not an allowed origin. Add the Studio address to "
+    "PLANALIGN_API_CORS_ORIGINS."
+)
 
 
 def _tokens_match(supplied_token: str | None, expected_token: str) -> bool:
@@ -31,21 +38,36 @@ def _extract_bearer_token(authorization: str | None) -> str | None:
 
 
 def _is_origin_allowed(origin: str | None, allowed_origins: Sequence[str]) -> bool:
-    """Return whether origin is present and allowed by the CORS configuration."""
-    return bool(origin and ("*" in allowed_origins or origin in allowed_origins))
+    """Return whether origin is present and allowed by the CORS configuration.
+
+    ``Origin: null`` (sandboxed frames, file: pages, some redirects) is never
+    allowed. Wildcard origins are rejected at settings validation.
+    """
+    return bool(origin and origin != "null" and origin in allowed_origins)
+
+
+def _is_trusted_origin(request: Request, origins: Sequence[str]) -> bool:
+    """Return whether exactly one Origin was sent and it is trusted.
+
+    Trusted means listed in PLANALIGN_API_CORS_ORIGINS, or the API's own origin
+    (its own pages, such as /api/docs). The Host header behind the own-origin
+    comparison was already checked against PLANALIGN_API_ALLOWED_HOSTS.
+    """
+    if len(origins) != 1:
+        return False
+    origin = origins[0]
+    if _is_origin_allowed(origin, get_settings().cors_origins):
+        return True
+    own_origin = request_origin(request.url.scheme, request.headers.get("host"))
+    return own_origin is not None and origin == own_origin
 
 
 def require_allowed_origin(request: Request) -> None:
-    """Require an HTTP Origin header allowed by the CORS configuration."""
-    origin = request.headers.get("origin")
-    allowed_origins = get_settings().cors_origins
-    if not _is_origin_allowed(origin, allowed_origins):
+    """Require one HTTP Origin header that is allowed or the API's own."""
+    if not _is_trusted_origin(request, request.headers.getlist("origin")):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "This address is not an allowed origin. Add the Studio address to "
-                "PLANALIGN_API_CORS_ORIGINS."
-            ),
+            detail=DISALLOWED_ORIGIN_DETAIL,
         )
 
 
@@ -63,6 +85,41 @@ def _has_valid_session_cookie(cookies: Mapping[str, str], expected_token: str) -
         session_id,
         token_digest=token_digest(expected_token),
     )
+
+
+def _is_cross_site(request: Request) -> bool:
+    """Return whether the browser says the request came from another site.
+
+    An Origin header is decisive (more than one is never trusted). Without
+    one, every Sec-Fetch-Site value must be same-origin or none, so a browser
+    request that omits Origin is still caught; clients that send neither (CLI,
+    scripts, curl) are not browser cross-site requests.
+    """
+    origins = request.headers.getlist("origin")
+    if origins:
+        return not _is_trusted_origin(request, origins)
+    sites = {
+        item.strip().lower()
+        for value in request.headers.getlist("sec-fetch-site")
+        for item in value.split(",")
+        if item.strip()
+    }
+    return not sites <= _ALLOWED_FETCH_SITES
+
+
+def is_cross_origin_write(request: Request) -> bool:
+    """Return whether an unsafe-method request comes from a disallowed origin.
+
+    Applies whether or not PLANALIGN_API_TOKEN is set, so a web page on another
+    origin cannot change state through the user's browser. A valid header
+    token proves the caller is not such a page, so it is exempt.
+    """
+    if request.method.upper() in SAFE_METHODS:
+        return False
+    expected_token = get_settings().api_token
+    if expected_token is not None and _has_valid_header_token(request, expected_token):
+        return False
+    return _is_cross_site(request)
 
 
 def is_request_authenticated(request: Request) -> bool:
@@ -85,7 +142,7 @@ async def require_api_token(request: Request) -> None:
         return
 
     if _has_valid_session_cookie(request.cookies, expected_token):
-        if request.method.upper() not in _SAFE_COOKIE_METHODS:
+        if request.method.upper() not in SAFE_METHODS:
             require_allowed_origin(request)
         return
 
@@ -114,10 +171,10 @@ async def require_websocket_api_token(websocket: WebSocket) -> bool:
 
 
 async def require_websocket_origin(websocket: WebSocket) -> bool:
-    """Require a WebSocket handshake Origin allowed by the CORS configuration."""
-    origin = websocket.headers.get("origin")
+    """Require one WebSocket handshake Origin allowed by the CORS configuration."""
+    origins = websocket.headers.getlist("origin")
     allowed_origins = get_settings().cors_origins
-    if _is_origin_allowed(origin, allowed_origins):
+    if len(origins) == 1 and _is_origin_allowed(origins[0], allowed_origins):
         return True
 
     await websocket.close(code=status.WS_1008_POLICY_VIOLATION)

@@ -117,7 +117,8 @@ def test_sign_in_marks_cookie_secure_over_https(tmp_path, monkeypatch) -> None:
 
 
 def test_sign_in_marks_cookie_secure_behind_https_proxy(client_factory) -> None:
-    client = client_factory(_TEST_TOKEN)
+    # X-Forwarded-Proto counts only from a loopback or listed proxy peer.
+    client = TestClient(client_factory(_TEST_TOKEN).app, client=("127.0.0.1", 50000))
 
     sign_in = client.post(
         "/api/auth/session",
