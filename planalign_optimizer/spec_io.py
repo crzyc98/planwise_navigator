@@ -83,6 +83,10 @@ def _load_yaml(text: str, source: str) -> object:
         _check_yaml_events(text)
         return yaml.load(text, Loader=_YAML_LOADER) or {}
     except yaml.YAMLError as exc:
+        # Newer libyaml builds stop at their own nesting limit while scanning
+        # ahead, before the event scan below can count the levels.
+        if "nesting depth" in str(exc):
+            raise OptimizerSpecError(_too_deep_message()) from exc
         raise OptimizerSpecError(f"invalid YAML in {source}: {exc}") from exc
     except RecursionError as exc:
         raise OptimizerSpecError(_too_deep_message()) from exc
