@@ -357,14 +357,94 @@ def _export_opt_out_rates(auto: Any, dbt_vars: Dict[str, Any]) -> None:
         ]
 
 
+_AGE_SEGMENTS = ("young", "mid_career", "mature", "senior")
+_DEFERRAL_INCOME_SEGMENTS = ("low", "moderate", "high", "executive")
+
+# Segment-keyed config mappings and the segments dbt reads for each. The config
+# accepts any key; only these become vars (see _export_segments).
+_SEGMENT_RATE_FIELDS: Dict[str, tuple[str, frozenset[str]]] = {
+    "voluntary_enrollment_base_rates_by_age": (
+        "enrollment.voluntary_enrollment.base_rates_by_age",
+        frozenset(_AGE_SEGMENTS),
+    ),
+    "voluntary_enrollment_deferral_rates_demographic_base_rates": (
+        "enrollment.voluntary_enrollment.deferral_rates.demographic_base_rates",
+        frozenset(
+            f"{age}_{income}"
+            for age in _AGE_SEGMENTS
+            for income in _DEFERRAL_INCOME_SEGMENTS
+        ),
+    ),
+    "year_over_year_conversion_base_rates_by_age": (
+        "enrollment.year_over_year_conversion.base_rates_by_age",
+        frozenset(_AGE_SEGMENTS),
+    ),
+}
+_SEGMENT_MULTIPLIER_FIELDS: Dict[str, tuple[str, frozenset[str]]] = {
+    "voluntary_enrollment_income_multipliers": (
+        "enrollment.voluntary_enrollment.income_multipliers",
+        frozenset(_DEFERRAL_INCOME_SEGMENTS),
+    ),
+    "voluntary_enrollment_job_level_multipliers": (
+        "enrollment.voluntary_enrollment.job_level_multipliers",
+        frozenset({"individual", "manager", "senior", "executive"}),
+    ),
+    "year_over_year_conversion_income_multipliers": (
+        "enrollment.year_over_year_conversion.income_multipliers",
+        frozenset({"low_income", "moderate", "high", "executive"}),
+    ),
+    "year_over_year_conversion_tenure_multipliers": (
+        "enrollment.year_over_year_conversion.tenure_multipliers",
+        frozenset({"new_employee", "established", "veteran"}),
+    ),
+}
+
+
+def _segment_var_names(fields: Dict[str, tuple[str, frozenset[str]]]) -> frozenset[str]:
+    return frozenset(
+        f"{prefix}_{segment}"
+        for prefix, (_path, segments) in fields.items()
+        for segment in segments
+    )
+
+
+# Every segment-keyed var to_dbt_vars can export, by the check its value needs.
+SEGMENT_RATE_VARS = _segment_var_names(_SEGMENT_RATE_FIELDS) | frozenset(
+    f"year_over_year_conversion_deferral_rates_{age}" for age in _AGE_SEGMENTS
+)
+SEGMENT_MULTIPLIER_VARS = _segment_var_names(_SEGMENT_MULTIPLIER_FIELDS)
+
+
+def _export_segments(
+    prefix: str,
+    mapping: Optional[Dict[str, Any]],
+    dbt_vars: Dict[str, Any],
+) -> None:
+    """Export the segments dbt reads; warn about and skip any other key.
+
+    Only segments the config actually names are exported; the SQL keeps its own
+    default for anything omitted, so configs that predate these keys are
+    unaffected.
+    """
+    path, segments = {**_SEGMENT_RATE_FIELDS, **_SEGMENT_MULTIPLIER_FIELDS}[prefix]
+    for segment, value in (mapping or {}).items():
+        if segment not in segments:
+            logger.warning(
+                "Ignoring %s.%s: the engine only reads %s",
+                path,
+                segment,
+                ", ".join(sorted(segments)),
+            )
+            continue
+        dbt_vars[f"{prefix}_{segment}"] = float(value)
+
+
 def _export_voluntary_enrollment(
     cfg: "SimulationConfig", dbt_vars: Dict[str, Any]
 ) -> None:
     """Export the voluntary enrollment decision's demographic drivers.
 
-    Only segments the config actually names are exported; the SQL keeps its own
-    default for anything omitted, so configs that predate these keys are
-    unaffected. A fitted parameter pack (issue #458) writes them.
+    A fitted parameter pack (issue #458) writes them.
     """
     voluntary = cfg.enrollment.voluntary_enrollment
     for prefix, mapping in (
@@ -376,18 +456,13 @@ def _export_voluntary_enrollment(
             voluntary.deferral_rates.demographic_base_rates,
         ),
     ):
-        for segment, value in (mapping or {}).items():
-            dbt_vars[f"{prefix}_{segment}"] = float(value)
+        _export_segments(prefix, mapping, dbt_vars)
 
 
 def _export_year_over_year_conversion(
     cfg: "SimulationConfig", dbt_vars: Dict[str, Any]
 ) -> None:
-    """Export year-over-year voluntary conversion settings (Epic E053).
-
-    Only segments the config actually names are exported; the SQL keeps its own
-    default for anything omitted, matching `_export_voluntary_enrollment`.
-    """
+    """Export year-over-year voluntary conversion settings (Epic E053)."""
     yoy = cfg.enrollment.year_over_year_conversion
     _set_if_not_none(dbt_vars, "year_over_year_conversion_enabled", yoy.enabled, bool)
     for prefix, mapping in (
@@ -395,11 +470,10 @@ def _export_year_over_year_conversion(
         ("year_over_year_conversion_income_multipliers", yoy.income_multipliers),
         ("year_over_year_conversion_tenure_multipliers", yoy.tenure_multipliers),
     ):
-        for segment, value in (mapping or {}).items():
-            dbt_vars[f"{prefix}_{segment}"] = float(value)
+        _export_segments(prefix, mapping, dbt_vars)
 
     deferral_rates = yoy.deferral_rates
-    for segment in ("young", "mid_career", "mature", "senior"):
+    for segment in _AGE_SEGMENTS:
         value = getattr(deferral_rates, segment)
         if value is not None:
             dbt_vars[f"year_over_year_conversion_deferral_rates_{segment}"] = float(
@@ -502,20 +576,11 @@ def _apply_escalation_overrides(
     )
 
 
-_VOLUNTARY_DEFERRAL_AGE_SEGMENTS = ("young", "mid_career", "mature", "senior")
-_VOLUNTARY_DEFERRAL_INCOME_SEGMENTS = ("low", "moderate", "high", "executive")
-
-# The 16 age x income segments `int_voluntary_enrollment_decision.sql` reads. Used as
-# an allowlist so a malformed payload cannot inject arbitrary dbt variables.
-_VOLUNTARY_DEFERRAL_SEGMENTS = frozenset(
-    f"{age}_{income}"
-    for age in _VOLUNTARY_DEFERRAL_AGE_SEGMENTS
-    for income in _VOLUNTARY_DEFERRAL_INCOME_SEGMENTS
-)
-
 _VOLUNTARY_DEFERRAL_VAR_PREFIX = (
     "voluntary_enrollment_deferral_rates_demographic_base_rates"
 )
+# The 16 age x income segments `int_voluntary_enrollment_decision.sql` reads.
+_VOLUNTARY_DEFERRAL_SEGMENTS = _SEGMENT_RATE_FIELDS[_VOLUNTARY_DEFERRAL_VAR_PREFIX][1]
 
 
 def _apply_voluntary_deferral_base_rate_overrides(

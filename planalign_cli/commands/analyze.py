@@ -317,10 +317,13 @@ def _get_event_data(
         with wrapper.db.get_connection() as conn:
             # Build where clause
             conditions = []
+            params: List[Any] = []
             if year:
-                conditions.append(f"simulation_year = {year}")
+                conditions.append("simulation_year = ?")
+                params.append(year)
             if event_type:
-                conditions.append(f"event_type = '{event_type}'")
+                conditions.append("event_type = ?")
+                params.append(event_type)
 
             where_clause = "WHERE " + " AND ".join(conditions) if conditions else ""
 
@@ -336,7 +339,7 @@ def _get_event_data(
             ORDER BY simulation_year, event_type
             """
 
-            result = conn.execute(query).fetchall()
+            result = conn.execute(query, params).fetchall()
 
             columns = [
                 "simulation_year",

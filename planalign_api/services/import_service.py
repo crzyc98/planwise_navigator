@@ -464,7 +464,7 @@ class ImportService:
         transformed = _normalize_dtypes_for_duckdb(transformed)
         conn = duckdb.connect(":memory:")
         conn.register("_transformed", transformed)
-        conn.execute(f"COPY _transformed TO '{output_path}' (FORMAT PARQUET)")
+        conn.execute("COPY _transformed TO ? (FORMAT PARQUET)", [str(output_path)])
         hourly_rates = summarize_hourly_rates(
             conn, "_transformed", list(transformed.columns)
         )
@@ -783,7 +783,7 @@ class ImportService:
         source_path = self._source_parquet_path(workspace_id, import_id)
         conn = duckdb.connect(":memory:")
         df = conn.execute(
-            f"SELECT * FROM read_parquet('{source_path}') LIMIT {limit}"
+            f"SELECT * FROM read_parquet(?) LIMIT {int(limit)}", [str(source_path)]
         ).df()
         conn.close()
         return df

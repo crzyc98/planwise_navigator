@@ -399,7 +399,7 @@ async def upload_file(
 
         conn = duckdb.connect(":memory:")
         conn.register("_src", df)
-        conn.execute(f"COPY _src TO '{source_path}' (FORMAT PARQUET)")
+        conn.execute("COPY _src TO ? (FORMAT PARQUET)", [str(source_path)])
         conn.close()
 
         return session
@@ -450,7 +450,7 @@ def select_sheet(
 
     conn = duckdb.connect(":memory:")
     conn.register("_src", df)
-    conn.execute(f"COPY _src TO '{source_path}' (FORMAT PARQUET)")
+    conn.execute("COPY _src TO ? (FORMAT PARQUET)", [str(source_path)])
     conn.close()
 
     session.sheet_name = body.sheet_name

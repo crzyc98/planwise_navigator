@@ -162,8 +162,10 @@ class SabbaticalEventGenerator(EventGenerator):
             List of employee dictionaries with id, tenure, etc.
         """
 
+        # Bind runtime values as parameters; never format them into the SQL.
         def _query(conn):
-            return conn.execute(f"""
+            return conn.execute(
+                """
                 SELECT DISTINCT
                     w.employee_id,
                     w.tenure_years,
@@ -171,9 +173,9 @@ class SabbaticalEventGenerator(EventGenerator):
                     w.department,
                     w.annual_compensation
                 FROM fct_workforce_snapshot w
-                WHERE w.simulation_year = {context.simulation_year}
-                  AND w.scenario_id = '{context.scenario_id}'
-                  AND w.tenure_years >= {self.MIN_TENURE_YEARS}
+                WHERE w.simulation_year = ?
+                  AND w.scenario_id = ?
+                  AND w.tenure_years >= ?
                   AND w.is_active = true
                   AND NOT EXISTS (
                     SELECT 1 FROM fct_yearly_events e
@@ -182,7 +184,13 @@ class SabbaticalEventGenerator(EventGenerator):
                       AND e.simulation_year = w.simulation_year
                       AND e.event_type = 'sabbatical'
                   )
-                """).fetchall()
+                """,
+                [
+                    context.simulation_year,
+                    context.scenario_id,
+                    self.MIN_TENURE_YEARS,
+                ],
+            ).fetchall()
 
         result = context.db_manager.execute_with_retry(_query)
         return [
