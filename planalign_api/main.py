@@ -82,6 +82,7 @@ from .token_throttle import forwarded_entries, parse_forwarded_ip
 from .websocket.handlers import simulation_websocket, batch_websocket
 from .services.bulk_export_store import BULK_EXPORT_PRUNE_INTERVAL_SECONDS
 from .services.current_result import CurrentResultIntegrityError
+from .services.sql_security import has_glob_character
 from .services.path_guard import (
     PathGuardError,
     ProtectedPathError,
@@ -391,6 +392,21 @@ async def _prune_bulk_exports_periodically(
             logging.getLogger(__name__).exception("Bulk export pruning failed")
 
 
+def warn_if_root_reads_as_pattern(workspaces_root: Path) -> None:
+    """Warn once when DuckDB would read the workspaces folder as a pattern.
+
+    DuckDB treats ``*``, ``?`` and ``[`` anywhere in a file path as a glob, so
+    under such a folder it can read a different, matching file.
+    """
+    resolved = str(workspaces_root.resolve())
+    if has_glob_character(resolved):
+        logging.getLogger(__name__).warning(
+            "The workspaces folder %s contains *, ? or [, which DuckDB reads as "
+            "a file pattern. Move it to a folder without these characters.",
+            resolved,
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler for startup/shutdown."""
@@ -404,6 +420,7 @@ async def lifespan(app: FastAPI):
 
     # Startup: ensure workspaces directory exists
     settings.workspaces_root.mkdir(parents=True, exist_ok=True)
+    warn_if_root_reads_as_pattern(settings.workspaces_root)
     get_job_runner().recover()
     storage = WorkspaceStorage(settings.workspaces_root)
     fail_interrupted_simulations(storage)

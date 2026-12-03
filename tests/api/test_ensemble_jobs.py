@@ -124,13 +124,14 @@ def short_kill_grace(monkeypatch) -> None:
 @pytest.fixture
 def harness(tmp_path) -> Harness:
     storage = WorkspaceStorage(tmp_path / "workspaces")
-    census = storage.workspaces_root / "census.parquet"
-    census.parent.mkdir(parents=True, exist_ok=True)
-    census.write_bytes(b"stub census")
     base = yaml.safe_load(Path("config/simulation_config.yaml").read_text())
-    base["setup"]["census_parquet_path"] = str(census)
+    # A census is only read from its own workspace (#1349).
+    base["setup"]["census_parquet_path"] = "census.parquet"
     base["simulation"].update(start_year=2026, end_year=2027, random_seed=7)
     workspace = storage.create_workspace(WorkspaceCreate(name="W"), base)
+    (storage._workspace_path(workspace.id) / "census.parquet").write_bytes(
+        b"stub census"
+    )
     scenario = storage.create_scenario(workspace.id, ScenarioCreate(name="Baseline"))
     assert scenario is not None
     return Harness(
@@ -313,7 +314,8 @@ def test_a_cli_error_fails_without_leaking_server_paths(client, harness) -> None
 
 
 def test_missing_census_is_refused_before_queueing(client, harness, tmp_path) -> None:
-    (harness.storage.workspaces_root / "census.parquet").unlink()
+    workspace_dir = harness.storage._workspace_path(harness.workspace_id)
+    (workspace_dir / "census.parquet").unlink()
 
     response = client.post(harness.scenario_url(), json={"seed_count": 5})
 

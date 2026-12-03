@@ -742,7 +742,7 @@ class CensusAnalysisService:
             allowed = tuple(
                 col
                 for col in (name, *definition.aliases)
-                if VALID_IDENTIFIER_PATTERN.match(col)
+                if VALID_IDENTIFIER_PATTERN.fullmatch(col)
             )
             column = next((col for col in allowed if col in existing), None)
             if column is not None:

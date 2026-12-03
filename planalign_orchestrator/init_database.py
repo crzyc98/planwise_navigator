@@ -436,10 +436,11 @@ class DatabaseInitializer:
 
             try:
                 # Use DuckDB's efficient CSV reading
-                conn.execute(f"""
-                    INSERT INTO {table_name}
-                    SELECT * FROM read_csv_auto('{csv_path}')
-                """)
+                # table_name comes from the fixed seed mapping above.
+                conn.execute(
+                    f"INSERT INTO {table_name} SELECT * FROM read_csv_auto(?)",
+                    [str(csv_path)],
+                )
 
                 # Get row count for logging
                 count_row = conn.execute(

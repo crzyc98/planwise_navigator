@@ -31,6 +31,7 @@ from planalign_api.models.provenance import (
     StageCompletion,
     utc_now,
 )
+from planalign_api.services.client_paths import redact_server_paths
 
 logger = logging.getLogger(__name__)
 
@@ -329,12 +330,16 @@ def initialize_manifest(
                 logical_name=f"census{suffix}" if suffix else "census",
             )
     except (OSError, CaptureError) as exc:
-        findings.append(_finding("census_input", "unavailable", str(exc)))
+        findings.append(
+            _finding("census_input", "unavailable", redact_server_paths(str(exc)))
+        )
     try:
         seeds = fingerprint_seed_directory(seed_root)
     except (OSError, CaptureError) as exc:
         seeds = []
-        findings.append(_finding("seed_files", "unavailable", str(exc)))
+        findings.append(
+            _finding("seed_files", "unavailable", redact_server_paths(str(exc)))
+        )
     random_seed = simulation.get("random_seed")
     if not isinstance(random_seed, int) or isinstance(random_seed, bool):
         random_seed = None

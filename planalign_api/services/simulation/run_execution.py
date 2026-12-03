@@ -20,6 +20,8 @@ from planalign_core.constants import DATABASE_FILENAME
 from ...models.studio_config import validate_studio_config_values
 from ...storage.workspace_storage import WorkspaceStorage
 from ..child_env import build_child_env
+from ..client_paths import workspace_paths
+from ..path_guard import CensusOutsideWorkspaceError
 from ..process_groups import (
     IS_POSIX,
     stop_group_async,
@@ -214,27 +216,54 @@ def get_memory_mb() -> float:
         return 0.0
 
 
-def _allowed_census_roots(storage: WorkspaceStorage, workspace_id: str) -> List[Path]:
-    root = getattr(storage, "workspaces_root", None)
-    if root is not None:
-        return [Path(root)]
-    return [storage._workspace_path(workspace_id)]
-
-
 def resolve_census_path(
     storage: WorkspaceStorage, census_path: str, workspace_id: str
 ) -> Optional[Path]:
+    """The census a run reads; only files in its own workspace are read (#1349).
+
+    Returns None when the census is missing, so callers can fall back to the
+    workspace census. A missing file elsewhere in the workspaces root counts
+    as missing too, as it did before #1349.
+
+    Raises:
+        CensusOutsideWorkspaceError: An existing file outside the workspace,
+            or any path outside the workspaces root.
+        SQLSecurityError: The path is not SQL-safe.
+    """
+    workspace_dir = storage._workspace_path(workspace_id)
+    resolved = _resolved_census(census_path, workspace_dir)
+    if not resolved.is_relative_to(workspace_dir.resolve()):
+        _refuse_unless_missing(resolved, Path(storage.workspaces_root))
+        return None
+    safe_path = Path(
+        validate_file_path_for_sql(resolved, [workspace_dir], context="census")
+    )
+    return safe_path if safe_path.exists() else None
+
+
+def _resolved_census(census_path: str, workspace_dir: Path) -> Path:
+    if "\x00" in census_path:
+        raise SQLSecurityError("Invalid census path: contains a null byte")
     candidate = Path(census_path)
     if not candidate.is_absolute():
-        candidate = storage._workspace_path(workspace_id) / census_path
-    safe_path = Path(
-        validate_file_path_for_sql(
-            candidate, _allowed_census_roots(storage, workspace_id), context="census"
+        candidate = workspace_dir / candidate
+    try:
+        return candidate.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise SQLSecurityError("Invalid census path") from exc
+
+
+def _refuse_unless_missing(resolved: Path, workspaces_root: Path) -> None:
+    """Refuse a census outside the workspace, unless it is a missing file in
+    another workspace, which callers treat as stale (as before #1349)."""
+    try:
+        missing = resolved.is_relative_to(workspaces_root.resolve()) and not (
+            resolved.exists()
         )
-    )
-    if not safe_path.exists():
-        return None
-    return safe_path
+    except OSError:
+        missing = False
+    if not missing:
+        raise CensusOutsideWorkspaceError()
 
 
 def workspace_census_fallback(
@@ -309,21 +338,7 @@ def validate_census(
                 "workspace_id": workspace_id,
             },
         )
-    metadata = {"expected_path": str(configured), "workspace_id": workspace_id}
-    try:
-        resolved = resolve_census_with_fallback(storage, str(configured), workspace_id)
-    except SQLSecurityError as exc:
-        raise _census_error(
-            f"{exc}. Upload the census to this workspace and retry.",
-            scenario_id,
-            metadata,
-        ) from exc
-    if resolved is None or not resolved.exists():
-        raise _census_error(
-            f"Census file not found at '{configured}'. Upload a valid census parquet file and retry.",
-            scenario_id,
-            metadata,
-        )
+    resolved = _census_for_run(storage, str(configured), scenario_id, workspace_id)
     setup = config.setdefault("setup", {})
     setup["census_parquet_path"] = str(resolved)
     # The run's own census decides the date, not the workspace default.
@@ -334,6 +349,31 @@ def validate_census(
         setup.pop("census_as_of_date", None)
     else:
         setup["census_as_of_date"] = as_of.isoformat()
+
+
+def _census_for_run(
+    storage: WorkspaceStorage, configured: str, scenario_id: str, workspace_id: str
+) -> Path:
+    """The census file a run reads; errors name no server path (#1349)."""
+    metadata = {"expected_path": configured, "workspace_id": workspace_id}
+    try:
+        resolved = resolve_census_with_fallback(storage, configured, workspace_id)
+    except CensusOutsideWorkspaceError as exc:
+        raise _census_error(str(exc), scenario_id, metadata) from exc
+    except SQLSecurityError as exc:
+        raise _census_error(
+            f"{exc}. Upload the census to this workspace and retry.",
+            scenario_id,
+            metadata,
+        ) from exc
+    if resolved is None or not resolved.exists():
+        shown = workspace_paths(storage, workspace_id).census_for_client(configured)
+        raise _census_error(
+            f"Census file not found at '{shown}'. Upload a valid census parquet file and retry.",
+            scenario_id,
+            metadata,
+        )
+    return resolved
 
 
 def write_config(config: Dict[str, Any], config_path: Path) -> None:

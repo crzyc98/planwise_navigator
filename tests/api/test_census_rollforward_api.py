@@ -33,14 +33,15 @@ def _census(path: Path, hire_year: int) -> Path:
 
 def _workspace(tmp_path: Path, census_year: int, start_year: int = 2026) -> str:
     storage = WorkspaceStorage(tmp_path / "workspaces")
-    census = _census(tmp_path / "workspaces" / "census.parquet", census_year)
     workspace = storage.create_workspace(
         WorkspaceCreate(name="W"),
         {
             "simulation": {"start_year": start_year, "end_year": start_year + 2},
-            "setup": {"census_parquet_path": str(census)},
+            # A census is only read from its own workspace (#1349).
+            "setup": {"census_parquet_path": "census.parquet"},
         },
     )
+    _census(storage._workspace_path(workspace.id) / "census.parquet", census_year)
     return workspace.id
 
 

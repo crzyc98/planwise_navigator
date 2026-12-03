@@ -49,7 +49,7 @@ pip install -e ".[dev]"
 
 ```bash
 (cd dbt && dbt deps)
-(cd planalign_studio && npm install)
+(cd planalign_studio && npm ci)
 ```
 
 Studio uses npm because its lockfile is `planalign_studio/package-lock.json`.

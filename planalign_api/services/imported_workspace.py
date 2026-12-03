@@ -14,7 +14,7 @@ import logging
 import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Optional, TypeVar
 
 import yaml  # type: ignore[import]  # types-PyYAML not in CI deps
@@ -28,6 +28,9 @@ from ..models.scenario import Scenario
 from ..models.workspace import Workspace
 from .ensemble_jobs import store as ensemble_store
 from .param_fit import jobs as fit_store
+from .client_paths import map_census_paths
+from .file_service import FileService
+from .import_service import path_after_last_data_dir
 from .path_guard import is_safe_path_component
 
 logger = logging.getLogger(__name__)
@@ -77,6 +80,7 @@ def prepare_imported_workspace(
     for folder in ("scenarios", fit_store.JOBS_DIRNAME, ensemble_store.JOBS_DIRNAME):
         _require_kind(extracted / folder, Path.is_dir, f"{folder} folder")
     _check_base_config(extracted / "base_config.yaml")
+    source_id = _source_workspace_id(extracted / "workspace.json")
     _repair_workspace_json(extracted / "workspace.json", workspace_id, name, warnings)
     scenarios = extracted / "scenarios"
     if scenarios.is_dir():
@@ -87,6 +91,7 @@ def prepare_imported_workspace(
                 warnings.append(f"Skipped folder scenarios/{scenario_dir.name}")
             elif scenario_dir.is_dir():
                 _repair_scenario_json(scenario_dir, workspace_id, warnings)
+    _point_census_at_own_copy(extracted, destination, source_id)
     dropped = sum(
         _keep_finished_jobs(extracted / kind.dirname, kind)
         for kind in _job_kinds(workspace_id, destination)
@@ -95,6 +100,111 @@ def prepare_imported_workspace(
         warnings.append(
             f"Skipped {dropped} unfinished or unreadable job(s) from the archive"
         )
+
+
+# -- census paths ------------------------------------------------------------
+
+
+def _source_workspace_id(path: Path) -> Optional[str]:
+    """The id the archive's workspace had where it was exported, if readable."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    found = data.get("id") if isinstance(data, dict) else None
+    return found if isinstance(found, str) and found else None
+
+
+def _point_census_at_own_copy(
+    extracted: Path, destination: Path, source_id: Optional[str]
+) -> None:
+    """Rewrite census paths to the copy of the census the archive carries (#1349).
+
+    A stored census path names the exporting workspace, on its machine and
+    under its workspaces root. It is rewritten to the same file in
+    ``destination``: the part after its last ``data`` folder, as imported
+    file records are re-rooted. Only a relative ``data/...`` path, or one
+    whose folder before ``data`` is the exporting workspace's id, is
+    rewritten, and only when the archive holds that file with a census file
+    type; anything else is left as it was, and runs refuse it.
+    """
+    own = destination.parent.resolve() / destination.name
+
+    def rewrite(stored: str) -> str:
+        return _own_copy(stored, extracted, own, source_id) or stored
+
+    _rewrite_yaml(extracted / "base_config.yaml", rewrite)
+    scenarios = extracted / "scenarios"
+    if not scenarios.is_dir():
+        return
+    for scenario_dir in sorted(scenarios.iterdir()):
+        if scenario_dir.is_dir() and not scenario_dir.is_symlink():
+            _rewrite_scenario_overrides(scenario_dir / "scenario.json", rewrite)
+            _rewrite_yaml(scenario_dir / "overrides.yaml", rewrite)
+
+
+def _own_copy(
+    stored: str, extracted: Path, own: Path, source_id: Optional[str]
+) -> Optional[str]:
+    """The stored form of ``stored``'s copy in the new workspace, if it has one."""
+    if "\x00" in stored:
+        return None
+    tail = path_after_last_data_dir(stored)
+    suffix = PurePosixPath(tail[-1]).suffix.lower() if tail else ""
+    if suffix not in FileService.SUPPORTED_EXTENSIONS:
+        return None
+    pure = PureWindowsPath(stored) if "\\" in stored else PurePosixPath(stored)
+    before = pure.parts[: len(pure.parts) - len(tail) - 1]
+    if ".." in pure.parts or not _names_exporting_workspace(pure, before, source_id):
+        return None  # a census in some other workspace: not in this archive
+    data = extracted / "data"
+    copy = data.joinpath(*tail)
+    try:
+        inside = copy.resolve().is_relative_to(data.resolve())
+        found = inside and not copy.is_symlink() and copy.is_file()
+    except OSError:
+        found = False
+    return str(own.joinpath("data", *tail)) if found else None
+
+
+def _names_exporting_workspace(
+    pure: PurePosixPath | PureWindowsPath,
+    before: tuple[str, ...],
+    source_id: Optional[str],
+) -> bool:
+    """Whether the folders before ``data`` name the workspace that was exported.
+
+    A relative ``data/...`` path names it. Without the exporting workspace's
+    id nothing else can be told apart from a path into another workspace.
+    """
+    if not before:
+        return not pure.is_absolute()
+    return source_id is not None and before[-1] == source_id
+
+
+def _rewrite_yaml(path: Path, rewrite: Callable[[str], str]) -> None:
+    if path.is_symlink() or not path.is_file():
+        return
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return  # base_config.yaml was checked; overrides.yaml is only a copy
+    if not isinstance(config, dict):
+        return
+    mapped = map_census_paths(config, rewrite)
+    if mapped != config:
+        path.write_text(yaml.dump(mapped, default_flow_style=False), encoding="utf-8")
+
+
+def _rewrite_scenario_overrides(path: Path, rewrite: Callable[[str], str]) -> None:
+    if path.is_symlink() or not path.is_file():
+        return
+    data = _read_record(path, f"scenarios/{path.parent.name}/scenario.json")
+    overrides = data.get("config_overrides")
+    if isinstance(overrides, dict):
+        mapped = map_census_paths(overrides, rewrite)
+        if mapped != overrides:
+            _write_record(path, {**data, "config_overrides": mapped})
 
 
 # -- records -----------------------------------------------------------------

@@ -124,7 +124,7 @@ Temporary `npm audit` exceptions for `planalign_studio`, listed in `planalign_st
 
 | Advisory | Package | Fix version | Review by | Exposure assessment |
 |---|---|---|---|---|
-| GHSA-fc5q-39xc-vjpf | picomatch <=4.0.7 | none yet | 2026-12-15 | ReDoS on crafted extglob patterns. picomatch runs only in Node build and test tooling (`vite`, `tinyglobby`, `fdir`, `vitest`) on first-party glob patterns from our own config. It isn't in the browser bundle and never sees user input. Remove the exception once a patched picomatch ships. |
+| none | | | | |
 
 ## Scope
 

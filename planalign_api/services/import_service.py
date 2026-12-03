@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 MAX_DISTINCT_SOURCE_VALUES = 10_000
 
 
-def _after_last_data_dir(stored: str) -> tuple[str, ...]:
+def path_after_last_data_dir(stored: str) -> tuple[str, ...]:
     """Path parts after the last ``data`` directory of a stored path, if any."""
     pure = PureWindowsPath(stored) if "\\" in stored else PurePosixPath(stored)
     parts = pure.parts
@@ -108,7 +108,7 @@ def resolve_workspace_parquet_path(
             return direct_contained
 
     if reroot:
-        tail = _after_last_data_dir(stored)
+        tail = path_after_last_data_dir(stored)
         if tail and ".." not in tail:
             rerooted = _contained_parquet(
                 data_dir.joinpath(*tail), data_dir, must_exist=True
@@ -464,7 +464,7 @@ class ImportService:
         transformed = _normalize_dtypes_for_duckdb(transformed)
         conn = duckdb.connect(":memory:")
         conn.register("_transformed", transformed)
-        conn.execute(f"COPY _transformed TO '{output_path}' (FORMAT PARQUET)")
+        conn.execute("COPY _transformed TO ? (FORMAT PARQUET)", [str(output_path)])
         hourly_rates = summarize_hourly_rates(
             conn, "_transformed", list(transformed.columns)
         )
@@ -783,7 +783,7 @@ class ImportService:
         source_path = self._source_parquet_path(workspace_id, import_id)
         conn = duckdb.connect(":memory:")
         df = conn.execute(
-            f"SELECT * FROM read_parquet('{source_path}') LIMIT {limit}"
+            f"SELECT * FROM read_parquet(?) LIMIT {int(limit)}", [str(source_path)]
         ).df()
         conn.close()
         return df

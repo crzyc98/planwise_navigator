@@ -14,7 +14,13 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
+from planalign_api.models.scenario import ScenarioCreate
 from planalign_api.services.client_paths import WorkspacePaths
+from planalign_api.services.path_guard import (
+    CensusOutsideWorkspaceError,
+    PathGuardError,
+)
+from planalign_api.storage.workspace_storage import WorkspaceStorage
 
 pytestmark = [pytest.mark.fast]
 
@@ -80,20 +86,27 @@ def test_census_from_client_new_and_refused_paths(tmp_path: Path) -> None:
     paths = _paths(tmp_path)
     root = paths.workspaces_root.resolve()
 
-    # A new relative path is stored as the file's location on disk.
+    # A new relative or absolute path in the workspace is stored as the file's
+    # location on disk.
     assert paths.census_from_client("data/new.parquet", []) == str(
         root / "ws-1" / "data" / "new.parquet"
     )
-    assert paths.census_from_client("../ws-2/data/c.parquet", []) == str(
-        root / "ws-2" / "data" / "c.parquet"
+    assert paths.census_from_client(str(root / "ws-1" / "data" / "a.parquet"), []) == (
+        str(root / "ws-1" / "data" / "a.parquet")
     )
-    # Leaving the workspaces root is not resolved: the run-time check refuses it.
-    assert paths.census_from_client("../../escape.parquet", []) == (
-        "../../escape.parquet"
-    )
-    # An absolute path from an older client is kept as sent.
-    absolute = str(tmp_path / "elsewhere" / "c.parquet")
-    assert paths.census_from_client(absolute, []) == absolute
+    # Anything outside the workspace is refused on save (#1349).
+    for sent in (
+        "../ws-2/data/c.parquet",
+        "../../escape.parquet",
+        str(tmp_path / "elsewhere" / "c.parquet"),
+    ):
+        with pytest.raises(CensusOutsideWorkspaceError):
+            paths.census_from_client(sent, [])
+    with pytest.raises(PathGuardError):
+        paths.census_from_client("data/\x00.parquet", [])
+    # A value saved before #1349 still round-trips unchanged.
+    legacy = str(root / "ws-2" / "data" / "c.parquet")
+    assert paths.census_from_client("../ws-2/data/c.parquet", [legacy]) == legacy
 
 
 def test_config_round_trip_keeps_other_keys(tmp_path: Path) -> None:
@@ -141,6 +154,24 @@ def _workspace(client: TestClient, tmp_path: Path) -> tuple[str, Path]:
     return workspace_id, census
 
 
+def _legacy_scenario(
+    client: TestClient,
+    tmp_path: Path,
+    workspace_id: str,
+    census: str,
+    name: str = "S",
+) -> dict[str, Any]:
+    """A scenario saved before #1349 with a census outside its workspace."""
+    storage = WorkspaceStorage(tmp_path / "workspaces")
+    created = storage.create_scenario(
+        workspace_id,
+        ScenarioCreate(name=name, config_overrides=_census_config(census)),
+    )
+    assert created is not None
+    shown = client.get(f"/api/workspaces/{workspace_id}/scenarios/{created.id}")
+    return shown.json()
+
+
 def test_workspace_config_round_trip(client: TestClient, tmp_path: Path) -> None:
     workspace_id, census = _workspace(client, tmp_path)
     url = f"/api/workspaces/{workspace_id}"
@@ -167,12 +198,13 @@ def test_workspace_config_round_trip(client: TestClient, tmp_path: Path) -> None
 def test_scenario_config_round_trip(client: TestClient, tmp_path: Path) -> None:
     workspace_id, census = _workspace(client, tmp_path)
     outside = str(tmp_path / "elsewhere" / "census.parquet")
-    created = client.post(
+    refused = client.post(
         f"/api/workspaces/{workspace_id}/scenarios",
         json={"name": "S", "config_overrides": _census_config(outside)},
     )
-    assert created.status_code == 201
-    scenario = created.json()
+    assert refused.status_code == 400
+    assert str(tmp_path) not in refused.text
+    scenario = _legacy_scenario(client, tmp_path, workspace_id, outside)
     assert scenario["config_overrides"]["setup"]["census_parquet_path"] == (
         "census.parquet"
     )
@@ -213,9 +245,7 @@ def test_copying_overrides_between_scenarios_keeps_the_census(
     workspace_id, _ = _workspace(client, tmp_path)
     outside = str(tmp_path / "elsewhere" / "census.parquet")
     scenarios = f"/api/workspaces/{workspace_id}/scenarios"
-    source = client.post(
-        scenarios, json={"name": "Source", "config_overrides": _census_config(outside)}
-    ).json()
+    source = _legacy_scenario(client, tmp_path, workspace_id, outside, "Source")
     target = client.post(scenarios, json={"name": "Target"}).json()
     shown = source["config_overrides"]
     assert shown["setup"]["census_parquet_path"] == "census.parquet"

@@ -162,7 +162,7 @@ def test_outside_override_cannot_be_masked_by_workspace_fallback(
     config["setup"]["census_parquet_path"] = str(outside)
     simulation_config = deepcopy(config)
 
-    with pytest.raises(ConfigurationError, match="outside allowed directories"):
+    with pytest.raises(ConfigurationError, match="points outside this workspace"):
         validate_census(storage, simulation_config, sid, wid)
     with pytest.raises(HTTPException, match="not an uploaded artifact"):
         calibration._canonical_census(config, wid, storage)

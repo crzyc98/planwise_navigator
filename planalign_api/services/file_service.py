@@ -283,7 +283,7 @@ class FileService:
         )
 
     def _resolve_workspace_file_path(self, workspace_id: str, file_path: str) -> Path:
-        """Validate workspace_id, resolve file_path, and enforce workspaces_root containment."""
+        """Validate workspace_id and resolve file_path inside that workspace's folder."""
         return resolve_workspace_file_path(
             self.workspaces_root, workspace_id, file_path
         )

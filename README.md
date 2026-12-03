@@ -132,7 +132,7 @@ Windows, plus configuration, are in [docs/installation.md](docs/installation.md)
 uv venv .venv --python 3.12 && source .venv/bin/activate
 uv pip install -e ".[dev]"
 (cd dbt && dbt deps)
-(cd planalign_studio && npm install)
+(cd planalign_studio && npm ci)
 planalign health
 planalign studio
 ```

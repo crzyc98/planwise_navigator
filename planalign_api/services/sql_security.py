@@ -10,6 +10,7 @@ Security patterns implemented:
 - Numeric value validation for safe interpolation
 """
 
+import logging
 from pathlib import Path
 from typing import Optional, Set
 
@@ -19,6 +20,8 @@ from planalign_core.sql_identifiers import (  # noqa: F401  (re-exported)
     SQLSecurityError,
     validate_column_name,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def validate_column_name_from_set(
@@ -59,7 +62,8 @@ def validate_file_path(
     Validate a file path is safe and within allowed directory.
 
     Prevents path traversal attacks by ensuring the resolved path
-    is within the allowed root directory.
+    is within the allowed root directory. Error messages never name the
+    path, since callers may return them to clients; it is logged instead.
 
     Args:
         file_path: The file path to validate
@@ -72,24 +76,34 @@ def validate_file_path(
     Raises:
         SQLSecurityError: If the path is invalid or outside allowed root
     """
+    resolved = _resolve(file_path, context)
     try:
-        # Resolve to absolute path (handles .. and symlinks)
-        resolved = file_path.resolve()
         allowed_resolved = allowed_root.resolve()
-
-        # Check path is within allowed root
-        try:
-            resolved.relative_to(allowed_resolved)
-        except ValueError:
-            raise SQLSecurityError(
-                f"Invalid {context} path: path traversal detected - "
-                f"'{file_path}' is outside allowed directory"
-            )
-
-        return resolved
-
     except OSError as e:
-        raise SQLSecurityError(f"Invalid {context} path '{file_path}': {e}")
+        raise SQLSecurityError(f"Invalid {context} path") from e
+    if not resolved.is_relative_to(allowed_resolved):
+        logger.warning(
+            "Refused %s path outside %s: %s", context, allowed_root, file_path
+        )
+        raise SQLSecurityError(
+            f"Invalid {context} path: path traversal detected - "
+            "outside allowed directory"
+        )
+    return resolved
+
+
+# DuckDB reads a file path holding any of these as a pattern (glob).
+GLOB_CHARACTERS = ("*", "?", "[")
+GLOB_CHARACTER_MESSAGE = (
+    "the characters *, ? and [ are not allowed in a file or folder name, "
+    "because DuckDB reads them as a pattern"
+)
+_DANGEROUS_PATTERNS = ("'", '"', ";", "--", "/*", "*/", "\\x00", "{", "}", "%")
+
+
+def has_glob_character(path: str) -> bool:
+    """Whether ``path`` holds a character DuckDB reads as a pattern."""
+    return any(char in path for char in GLOB_CHARACTERS)
 
 
 def validate_file_path_for_sql(
@@ -99,7 +113,10 @@ def validate_file_path_for_sql(
     Validate a file path and return a safe string for SQL interpolation.
 
     This is specifically for use in DuckDB's read_csv/read_parquet functions
-    where parameterized queries cannot be used.
+    where parameterized queries cannot be used. Glob characters are only
+    checked in the part below the allowed root, so an install or workspaces
+    folder with ``[`` in its name still works. Error messages never name the
+    path; it is logged instead.
 
     Args:
         file_path: The file path to validate
@@ -112,34 +129,42 @@ def validate_file_path_for_sql(
     Raises:
         SQLSecurityError: If the path is invalid or outside allowed roots
     """
-    resolved = file_path.resolve()
-
-    # Check against all allowed roots
-    path_is_valid = False
-    for allowed_root in allowed_roots:
-        try:
-            allowed_resolved = allowed_root.resolve()
-            resolved.relative_to(allowed_resolved)
-            path_is_valid = True
-            break
-        except (ValueError, OSError):
-            continue
-
-    if not path_is_valid:
-        raise SQLSecurityError(
-            f"Invalid {context} path: '{file_path}' is outside allowed directories"
+    resolved = _resolve(file_path, context)
+    below_root = _relative_to_any(resolved, allowed_roots)
+    if below_root is None:
+        logger.warning(
+            "Refused %s path outside allowed directories: %s", context, file_path
         )
-
-    # Check for disallowed characters in the path string
+        raise SQLSecurityError(f"Invalid {context} path: outside allowed directories")
     path_str = str(resolved)
-    dangerous_patterns = ["'", '"', ";", "--", "/*", "*/", "\\x00", "{", "}", "%"]
-    for pattern in dangerous_patterns:
+    for pattern in _DANGEROUS_PATTERNS:
         if pattern in path_str:
             raise SQLSecurityError(
                 f"Invalid {context} path: contains potentially dangerous character '{pattern}'"
             )
-
+    if has_glob_character(str(below_root)):
+        raise SQLSecurityError(f"Invalid {context} path: {GLOB_CHARACTER_MESSAGE}")
     return path_str
+
+
+def _resolve(file_path: Path, context: str) -> Path:
+    """``file_path`` resolved; a null byte or OS error is an invalid path."""
+    if "\x00" in str(file_path):
+        raise SQLSecurityError(f"Invalid {context} path: contains a null byte")
+    try:
+        return file_path.resolve()
+    except (OSError, RuntimeError) as e:
+        raise SQLSecurityError(f"Invalid {context} path") from e
+
+
+def _relative_to_any(resolved: Path, allowed_roots: list[Path]) -> Path | None:
+    """``resolved`` relative to the first allowed root holding it, if any."""
+    for allowed_root in allowed_roots:
+        try:
+            return resolved.relative_to(allowed_root.resolve())
+        except (ValueError, OSError):
+            continue
+    return None
 
 
 def validate_integer(

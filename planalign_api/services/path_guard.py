@@ -32,6 +32,21 @@ class PathGuardError(ValueError):
     """A client-supplied identifier or path is malformed or not permitted."""
 
 
+class CensusOutsideWorkspaceError(SQLSecurityError, PathGuardError):
+    """A census path resolves outside the workspace that would read it.
+
+    The message is fixed and names no server path. It is a ``PathGuardError``
+    so the app answers 400 with it, and a ``SQLSecurityError`` so callers that
+    already handle census path errors keep handling it.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The census path points outside this workspace. "
+            "Select or upload the census in this workspace and retry."
+        )
+
+
 class ProtectedPathError(LookupError):
     """A target is missing, escapes its expected root, is a symlink,
     or fails its metadata marker identity check."""
@@ -201,11 +216,12 @@ def _within_any_root(candidate: Path, allowed_roots: Sequence[Path]) -> Path | N
 def resolve_workspace_file_path(
     workspaces_root: Path, workspace_id: str, file_path: str
 ) -> Path:
-    """Validate workspace_id, resolve file_path, and enforce workspaces_root containment.
+    """Validate workspace_id, resolve file_path, and require it in that workspace.
 
-    Checks workspace identifier syntax and root containment before any
-    filesystem existence or metadata check, raising a uniform error so callers
-    never reveal whether a path outside ``workspaces_root`` exists.
+    A relative path is resolved under the workspace folder. The resolved path
+    must lie inside that folder (#1349). Containment is checked before any
+    existence check, and every refusal raises the same error, so callers never
+    reveal whether a path outside the workspace exists.
     """
     workspace_dir = resolve_child_path(
         workspaces_root, workspace_id, label="workspace_id"
@@ -216,7 +232,7 @@ def resolve_workspace_file_path(
     candidate = raw_path if raw_path.is_absolute() else workspace_dir / raw_path
     try:
         resolved = candidate.resolve()
-        allowed_root = workspaces_root.resolve()
+        allowed_root = workspace_dir.resolve()
     except (OSError, ValueError, RuntimeError) as exc:
         raise SQLSecurityError("Invalid census file path") from exc
     if not resolved.is_relative_to(allowed_root):

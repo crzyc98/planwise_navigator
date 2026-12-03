@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-_FREEZABLE_SUBSYSTEMS = frozenset({"termination", "hiring", "promotion"})
+FREEZABLE_SUBSYSTEMS = frozenset({"termination", "hiring", "promotion"})
 
 
 class EnsembleThresholdSettings(BaseModel):
@@ -41,11 +41,11 @@ class EnsembleSettings(BaseModel):
     @classmethod
     def validate_frozen_subsystem_seeds(cls, values: dict[str, int]) -> dict[str, int]:
         """Restrict internal freeze overrides to independently seeded draws."""
-        unsupported = sorted(set(values) - _FREEZABLE_SUBSYSTEMS)
+        unsupported = sorted(set(values) - FREEZABLE_SUBSYSTEMS)
         if unsupported:
             rendered = ", ".join(unsupported)
             raise ValueError(f"unsupported frozen subsystem(s): {rendered}")
         return values
 
 
-__all__ = ["EnsembleSettings", "EnsembleThresholdSettings"]
+__all__ = ["EnsembleSettings", "EnsembleThresholdSettings", "FREEZABLE_SUBSYSTEMS"]

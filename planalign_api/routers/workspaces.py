@@ -212,7 +212,32 @@ def create_workspace(
     If no base_config is provided, uses the system default configuration.
     """
     _validate_base_config_seeds(data.base_config)
-    return _for_client(storage, storage.create_workspace(data, default_config))
+    workspace = storage.create_workspace(data, default_config)
+    if data.base_config is not None:
+        workspace = _store_census_as_checked(storage, workspace, default_config)
+    return _for_client(storage, workspace)
+
+
+def _store_census_as_checked(
+    storage: WorkspaceStorage, workspace: Workspace, default_config: Dict[str, Any]
+) -> Workspace:
+    """Apply the save-time census check to a new workspace's base config.
+
+    The check resolves paths against the workspace folder, so it runs once the
+    workspace exists; a refused path removes the new workspace again. A census
+    path left as the defaults give it is kept as it is.
+    """
+    try:
+        base_config = workspace_paths(storage, workspace.id).config_from_client(
+            workspace.base_config, default_config
+        )
+    except PathGuardError:
+        storage.delete_workspace(workspace.id)
+        raise
+    if base_config == workspace.base_config:
+        return workspace
+    updated = storage.update_workspace(workspace.id, base_config=base_config)
+    return updated or workspace
 
 
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)
