@@ -379,7 +379,8 @@ def test_workspace_baseline_rejects_census_outside_workspaces_root(tmp_path) -> 
     with pytest.raises(HTTPException) as exc_info:
         optimizer_router._workspace_baseline_path(ws.id, storage)
     assert exc_info.value.status_code == 422
-    assert "outside allowed directories" in exc_info.value.detail
+    assert "points outside this workspace" in exc_info.value.detail
+    assert str(tmp_path) not in exc_info.value.detail
 
 
 # ---------------------------------------------------------------------------

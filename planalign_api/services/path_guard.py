@@ -32,6 +32,21 @@ class PathGuardError(ValueError):
     """A client-supplied identifier or path is malformed or not permitted."""
 
 
+class CensusOutsideWorkspaceError(SQLSecurityError, PathGuardError):
+    """A census path resolves outside the workspace that would read it.
+
+    The message is fixed and names no server path. It is a ``PathGuardError``
+    so the app answers 400 with it, and a ``SQLSecurityError`` so callers that
+    already handle census path errors keep handling it.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The census path points outside this workspace. "
+            "Select or upload the census in this workspace and retry."
+        )
+
+
 class ProtectedPathError(LookupError):
     """A target is missing, escapes its expected root, is a symlink,
     or fails its metadata marker identity check."""
@@ -203,11 +218,10 @@ def resolve_workspace_file_path(
 ) -> Path:
     """Validate workspace_id, resolve file_path, and require it in that workspace.
 
-    A relative path is resolved under the workspace folder. A path into another
-    workspace folder is read from the same place in this one when that file
-    exists (see :func:`rebase_into_workspace`). Containment is checked before
-    any existence check, and every refusal raises the same error, so callers
-    never reveal whether a path outside the workspace exists.
+    A relative path is resolved under the workspace folder. The resolved path
+    must lie inside that folder (#1349). Containment is checked before any
+    existence check, and every refusal raises the same error, so callers never
+    reveal whether a path outside the workspace exists.
     """
     workspace_dir = resolve_child_path(
         workspaces_root, workspace_id, label="workspace_id"
@@ -221,44 +235,6 @@ def resolve_workspace_file_path(
         allowed_root = workspace_dir.resolve()
     except (OSError, ValueError, RuntimeError) as exc:
         raise SQLSecurityError("Invalid census file path") from exc
-    rebased = rebase_into_workspace(resolved, workspaces_root, workspace_dir)
-    if rebased is None or not rebased.is_relative_to(allowed_root):
+    if not resolved.is_relative_to(allowed_root):
         raise SQLSecurityError("Invalid census file path")
-    return rebased
-
-
-def rebase_into_workspace(
-    path: Path, workspaces_root: Path, workspace_dir: Path
-) -> Path | None:
-    """Read a path into another workspace from the same place in this one.
-
-    An imported workspace keeps the census paths of the workspace it was
-    exported from, and the archive brings its own copy of each file. So
-    ``<root>/<other id>/data/census.parquet`` becomes the resolved
-    ``<workspace>/data/census.parquet`` when that file exists, and None when
-    it does not; whether the other workspace has the file makes no
-    difference. Any other ``path`` (inside this workspace, or outside the
-    workspaces root) is returned unchanged for the caller's own check.
-    """
-    try:
-        root, own = workspaces_root.resolve(), workspace_dir.resolve()
-        resolved = path.resolve()
-    except (OSError, ValueError, RuntimeError):
-        return path
-    if resolved.is_relative_to(own) or not resolved.is_relative_to(root):
-        return path
-    parts = resolved.relative_to(root).parts
-    if len(parts) < 2:  # a file directly in the root is in no workspace
-        return path
-    try:
-        rebased = own.joinpath(*parts[1:]).resolve()
-    except (OSError, ValueError, RuntimeError):
-        return None
-    return rebased if rebased.is_relative_to(own) and _is_file(rebased) else None
-
-
-def _is_file(path: Path) -> bool:
-    try:
-        return path.is_file()
-    except OSError:
-        return False
+    return resolved

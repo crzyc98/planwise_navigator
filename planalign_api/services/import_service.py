@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 MAX_DISTINCT_SOURCE_VALUES = 10_000
 
 
-def _after_last_data_dir(stored: str) -> tuple[str, ...]:
+def path_after_last_data_dir(stored: str) -> tuple[str, ...]:
     """Path parts after the last ``data`` directory of a stored path, if any."""
     pure = PureWindowsPath(stored) if "\\" in stored else PurePosixPath(stored)
     parts = pure.parts
@@ -108,7 +108,7 @@ def resolve_workspace_parquet_path(
             return direct_contained
 
     if reroot:
-        tail = _after_last_data_dir(stored)
+        tail = path_after_last_data_dir(stored)
         if tail and ".." not in tail:
             rerooted = _contained_parquet(
                 data_dir.joinpath(*tail), data_dir, must_exist=True

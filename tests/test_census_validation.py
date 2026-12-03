@@ -6,7 +6,7 @@ Covers:
 - US3: Non-existent file at configured path → ConfigurationError
 - US4: Relative paths resolve against the workspace directory
 - US5: Stale scenario path falls back to the workspace base-config census
-- US6: The census must sit inside the workspaces root with a SQL-safe path
+- US6: The census must sit inside its own workspace with a SQL-safe path
 """
 
 from pathlib import Path
@@ -133,7 +133,7 @@ def test_validate_census_error_context(tmp_path):
 @pytest.mark.fast
 def test_validate_census_file_not_found(tmp_path):
     """Non-existent file path inside the workspace root raises ConfigurationError."""
-    bad_path = str(tmp_path / "test_workspace" / "nonexistent" / "census.parquet")
+    bad_path = str(tmp_path / "nonexistent" / "census.parquet")
     config = {"setup": {"census_parquet_path": bad_path}}
 
     with pytest.raises(ConfigurationError, match="Census file not found at"):
@@ -144,20 +144,23 @@ def test_validate_census_file_not_found(tmp_path):
 
 @pytest.mark.fast
 def test_validate_census_file_not_found_includes_path(tmp_path):
-    """Error message includes the actual configured path for debugging."""
-    bad_path = str(tmp_path / "test_workspace" / "nonexistent" / "census.parquet")
+    """Error message names the configured path as clients see it (#1349)."""
+    bad_path = str(tmp_path / "nonexistent" / "census.parquet")
     config = {"setup": {"census_parquet_path": bad_path}}
 
-    with pytest.raises(ConfigurationError, match=bad_path):
+    with pytest.raises(
+        ConfigurationError, match="'../nonexistent/census.parquet'"
+    ) as exc:
         make_service(tmp_path)._validate_census(
             config, scenario_id="test_scenario", workspace_id="test_workspace"
         )
+    assert str(tmp_path) not in exc.value.message
 
 
 @pytest.mark.fast
 def test_validate_census_file_not_found_context(tmp_path):
     """ConfigurationError for missing file includes expected_path in context."""
-    bad_path = str(tmp_path / "test_workspace" / "nonexistent" / "census.parquet")
+    bad_path = str(tmp_path / "nonexistent" / "census.parquet")
     config = {"setup": {"census_parquet_path": bad_path}}
 
     with pytest.raises(ConfigurationError) as exc_info:
@@ -244,7 +247,7 @@ def test_validate_census_rejects_absolute_path_outside_root(tmp_path):
     root.mkdir()
 
     config = {"setup": {"census_parquet_path": str(outside)}}
-    with pytest.raises(ConfigurationError, match="outside allowed directories"):
+    with pytest.raises(ConfigurationError, match="points outside this workspace"):
         make_service(root)._validate_census(
             config, scenario_id="test_scenario", workspace_id="ws1"
         )
@@ -259,7 +262,7 @@ def test_validate_census_rejects_relative_path_escaping_root(tmp_path):
     (root / "ws1").mkdir(parents=True)
 
     config = {"setup": {"census_parquet_path": "../../outside.parquet"}}
-    with pytest.raises(ConfigurationError, match="outside allowed directories"):
+    with pytest.raises(ConfigurationError, match="points outside this workspace"):
         make_service(root)._validate_census(
             config, scenario_id="test_scenario", workspace_id="ws1"
         )
@@ -320,10 +323,10 @@ def test_resolve_census_path_rejects_outside_absolute_and_traversal(tmp_path):
     (root / "ws1").mkdir(parents=True)
     storage = WorkspaceStorage(root)
 
-    with pytest.raises(SQLSecurityError, match="outside allowed directories"):
+    with pytest.raises(SQLSecurityError, match="points outside this workspace"):
         resolve_census_path(storage, str(outside), "ws1")
 
-    with pytest.raises(SQLSecurityError, match="outside allowed directories"):
+    with pytest.raises(SQLSecurityError, match="points outside this workspace"):
         resolve_census_path(storage, "../../outside.parquet", "ws1")
 
 
@@ -338,7 +341,7 @@ def test_resolve_census_path_rejects_symlink_escaping_root(tmp_path):
     link.symlink_to(outside)
     storage = WorkspaceStorage(root)
 
-    with pytest.raises(SQLSecurityError, match="outside allowed directories"):
+    with pytest.raises(SQLSecurityError, match="points outside this workspace"):
         resolve_census_path(storage, "data/escape.parquet", "ws1")
 
 
@@ -359,5 +362,5 @@ def test_resolve_census_path_outside_root_identical_whether_missing_or_existing(
         "../../existing.parquet",
         "../../missing.parquet",
     ):
-        with pytest.raises(SQLSecurityError, match="outside allowed directories"):
+        with pytest.raises(SQLSecurityError, match="points outside this workspace"):
             resolve_census_path(storage, candidate, "ws1")

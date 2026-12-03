@@ -23,7 +23,11 @@ from typing import List, Optional, Tuple
 import duckdb
 
 from .census_schema import active_filter_sql
-from .path_guard import PathGuardError, resolve_workspace_file_path
+from .path_guard import (
+    PathGuardError,
+    ProtectedPathError,
+    resolve_workspace_file_path,
+)
 from .sql_security import SQLSecurityError, validate_file_path_for_sql
 
 logger = logging.getLogger(__name__)
@@ -596,7 +600,7 @@ class CompensationSolver:
             distributions, avg_comp, headcount = self.analyze_workforce_for_solver(
                 workspace_id, file_path
             )
-        except (SQLSecurityError, PathGuardError):
+        except (SQLSecurityError, PathGuardError, ProtectedPathError):
             raise
         except Exception as e:
             logger.warning(f"Could not analyze census: {e}. Using defaults.")

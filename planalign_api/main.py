@@ -79,6 +79,7 @@ from .routers.census_rollforward import router as census_rollforward_router
 from .routers.census_guide import router as census_guide_router
 from .websocket.handlers import simulation_websocket, batch_websocket
 from .services.current_result import CurrentResultIntegrityError
+from .services.sql_security import has_glob_character
 from .services.path_guard import (
     PathGuardError,
     ProtectedPathError,
@@ -353,6 +354,21 @@ def _register_docs_routes(app: FastAPI) -> None:
         )
 
 
+def warn_if_root_reads_as_pattern(workspaces_root: Path) -> None:
+    """Warn once when DuckDB would read the workspaces folder as a pattern.
+
+    DuckDB treats ``*``, ``?`` and ``[`` anywhere in a file path as a glob, so
+    under such a folder it can read a different, matching file.
+    """
+    resolved = str(workspaces_root.resolve())
+    if has_glob_character(resolved):
+        logging.getLogger(__name__).warning(
+            "The workspaces folder %s contains *, ? or [, which DuckDB reads as "
+            "a file pattern. Move it to a folder without these characters.",
+            resolved,
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler for startup/shutdown."""
@@ -366,6 +382,7 @@ async def lifespan(app: FastAPI):
 
     # Startup: ensure workspaces directory exists
     settings.workspaces_root.mkdir(parents=True, exist_ok=True)
+    warn_if_root_reads_as_pattern(settings.workspaces_root)
     get_job_runner().recover()
     storage = WorkspaceStorage(settings.workspaces_root)
     fail_interrupted_simulations(storage)

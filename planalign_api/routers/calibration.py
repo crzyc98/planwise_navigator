@@ -40,6 +40,7 @@ from planalign_api.services.calibration_temp import (
     remove_calibration_scratch,
 )
 from planalign_api.services.provenance.capture import config_fingerprint, sha256_file
+from planalign_api.services.path_guard import CensusOutsideWorkspaceError
 from planalign_api.services.simulation.run_execution import resolve_census_with_fallback
 
 from ..config import APISettings, get_settings
@@ -182,7 +183,8 @@ def _canonical_census(
     except SQLSecurityError as exc:
         detail = (
             "The configured census is not an uploaded artifact in the active workspace."
-            if "outside allowed" in str(exc)
+            if isinstance(exc, CensusOutsideWorkspaceError)
+            or "outside allowed" in str(exc)
             else str(exc)
         )
         raise HTTPException(status_code=409, detail=detail) from exc
