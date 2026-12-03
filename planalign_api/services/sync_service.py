@@ -165,7 +165,12 @@ def _load_sync_config(data: Dict[str, Any]) -> SyncConfig:
         branch_errors = [e for e in exc.errors() if e["loc"] == ("branch",)]
         if not branch_errors:
             raise
-        message = str(branch_errors[0]["ctx"]["error"])
+        error = branch_errors[0].get("ctx", {}).get("error")
+        message = (
+            str(error)
+            if isinstance(error, ValueError)
+            else "Invalid branch name: it must be text"
+        )
         raise SyncValidationError(
             f"{message}. Set up sync again with a valid branch name."
         ) from exc
@@ -1040,6 +1045,18 @@ class SyncService:
             logger.warning("Failed to inspect unmerged blobs: %s", exc)
         return conflicts
 
+    def _config_for_disconnect(self) -> SyncConfig:
+        """The stored config, or the defaults when its branch is invalid.
+
+        Disconnecting is one way out of an invalid stored branch, so it must
+        not need that branch.
+        """
+        try:
+            return self.get_sync_config()
+        except SyncValidationError as exc:
+            logger.warning("Resetting sync config on disconnect: %s", exc)
+            return SyncConfig()
+
     def disconnect(self) -> bool:
         """Disconnect sync (remove remote, keep local files).
 
@@ -1060,7 +1077,7 @@ class SyncService:
                 )
             self._protect_git_config(repo)
 
-            config = self.get_sync_config()
+            config = self._config_for_disconnect()
             config.enabled = False
             config.remote = None
             self.save_sync_config(config)

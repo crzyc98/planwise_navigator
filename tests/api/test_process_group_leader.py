@@ -34,17 +34,34 @@ def _start(code: str) -> subprocess.Popen[str]:
 
 
 def _leader_with_child(child_pid_file: Path, *, leader_exits: bool) -> str:
-    """A leader whose child ignores SIGTERM; the leader exits on SIGTERM or now."""
+    """A leader whose child ignores SIGTERM; the leader exits on SIGTERM or now.
+
+    The child writes its own pid only after it ignores SIGTERM, so a test that
+    waits for the pid file knows the child will survive SIGTERM.
+    """
     child = (
-        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "import signal, time; from pathlib import Path; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"Path({str(child_pid_file)!r}).write_text(str(__import__('os').getpid())); "
         "time.sleep(120)"
     )
     tail = "" if leader_exits else "time.sleep(120)"
     return (
-        "import subprocess, sys, time; from pathlib import Path; "
-        f"c = subprocess.Popen([sys.executable, '-c', {child!r}]); "
-        f"Path({str(child_pid_file)!r}).write_text(str(c.pid)); {tail}"
+        "import subprocess, sys, time; "
+        f"subprocess.Popen([sys.executable, '-c', {child!r}]); {tail}"
     )
+
+
+def _record_signals(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    sent: list[int] = []
+
+    def recording(pgid: int, sig: int) -> None:
+        if sig != 0:
+            sent.append(sig)
+        REAL_KILLPG(pgid, sig)
+
+    monkeypatch.setattr(process_groups.os, "killpg", recording)
+    return sent
 
 
 def _wait_until(condition: Callable[[], bool], timeout: float = 30.0) -> None:
@@ -80,14 +97,7 @@ def test_a_reaped_leader_with_an_empty_group_gets_no_signal(
 ) -> None:
     process = _start("pass")
     process.wait()
-    sent: list[int] = []
-
-    def recording(pgid: int, sig: int) -> None:
-        if sig != 0:
-            sent.append(sig)
-        REAL_KILLPG(pgid, sig)
-
-    monkeypatch.setattr(process_groups.os, "killpg", recording)
+    sent = _record_signals(monkeypatch)
 
     process_groups.terminate_group(process, grace=0.1)
 
@@ -113,27 +123,42 @@ def test_an_exited_unreaped_leader_is_reaped_without_an_error(
     assert process.returncode == 0
 
 
-def test_a_child_that_outlives_its_leader_is_killed(tmp_path: Path) -> None:
+GRACE = 0.3
+
+
+def test_a_child_that_outlives_its_leader_is_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pid_file = tmp_path / "child.pid"
     process = _start(_leader_with_child(pid_file, leader_exits=False))
     child = _child_pid(pid_file)
+    sent = _record_signals(monkeypatch)
     try:
-        process_groups.terminate_group(process, grace=0.3)
+        started = time.monotonic()
+        process_groups.terminate_group(process, grace=GRACE)
 
         assert process.returncode is not None
+        assert time.monotonic() - started >= GRACE
+        assert sent[0] == signal.SIGTERM and signal.SIGKILL in sent
         _wait_until(lambda: _gone(child), timeout=5)
     finally:
         _cleanup(process, child)
 
 
-def test_a_reaped_leaders_surviving_child_is_killed(tmp_path: Path) -> None:
+def test_a_reaped_leaders_surviving_child_is_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pid_file = tmp_path / "child.pid"
     process = _start(_leader_with_child(pid_file, leader_exits=True))
     child = _child_pid(pid_file)
     process.wait()
+    sent = _record_signals(monkeypatch)
     try:
-        process_groups.terminate_group(process, grace=0.3)
+        started = time.monotonic()
+        process_groups.terminate_group(process, grace=GRACE)
 
+        assert time.monotonic() - started >= GRACE
+        assert sent[0] == signal.SIGTERM and signal.SIGKILL in sent
         _wait_until(lambda: _gone(child), timeout=5)
     finally:
         _cleanup(process, child)

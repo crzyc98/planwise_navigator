@@ -134,3 +134,66 @@ def test_the_sync_config_route_reports_a_stored_bad_branch(
     assert response.status_code == 400
     assert "Invalid branch name" in response.json()["detail"]
     assert str(tmp_path) not in response.json()["detail"]
+
+
+@pytest.mark.parametrize("stored", ["null", "123", "[main]", "{a: b}"])
+def test_a_stored_branch_that_is_not_text_gives_the_same_message(
+    tmp_path: Path, stored: str
+) -> None:
+    from planalign_api.services import sync_service as module
+
+    (tmp_path / module.SYNC_CONFIG_FILE).write_text(
+        f"enabled: true\nbranch: {stored}\n", encoding="utf-8"
+    )
+    service = module.SyncService(workspaces_root=tmp_path)
+
+    with pytest.raises(module.SyncValidationError, match="Set up sync again"):
+        service.get_sync_config()
+
+
+def _repo_with_bad_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[object, Path]:
+    git = pytest.importorskip("git")
+    from planalign_api.services import sync_service as module
+
+    remote = tmp_path / "remote.git"
+    git.Repo.init(remote, bare=True)
+    root = tmp_path / "workspaces"
+    monkeypatch.setattr(module, "validate_remote_url", lambda url, _settings=None: url)
+    monkeypatch.setattr(
+        module.SyncService, "_allowed_git_protocols", lambda _s: ["file"]
+    )
+    service = module.SyncService(workspaces_root=root)
+    with git.Repo.init(root).config_writer() as writer:
+        writer.set_value("user", "name", "Test")
+        writer.set_value("user", "email", "test@example.com")
+    service.init(remote_url=str(remote), branch="main")
+    (root / module.SYNC_CONFIG_FILE).write_text(
+        f"enabled: true\nremote: {remote}\nbranch: a..b\n", encoding="utf-8"
+    )
+    return service, remote
+
+
+def test_disconnect_works_with_a_stored_bad_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _ = _repo_with_bad_branch(tmp_path, monkeypatch)
+
+    assert service.disconnect() is True  # type: ignore[attr-defined]
+
+    config = service.get_sync_config()  # type: ignore[attr-defined]
+    assert config.enabled is False and config.remote is None
+    assert config.branch == "main"
+    assert "origin" not in [r.name for r in service._get_repo().remotes]  # type: ignore[attr-defined]
+
+
+def test_init_works_with_a_stored_bad_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, remote = _repo_with_bad_branch(tmp_path, monkeypatch)
+
+    status = service.init(remote_url=str(remote), branch="dev")  # type: ignore[attr-defined]
+
+    assert status.branch == "dev"
+    assert service.get_sync_config().branch == "dev"  # type: ignore[attr-defined]

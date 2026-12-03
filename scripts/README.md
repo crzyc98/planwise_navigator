@@ -10,7 +10,7 @@ Small standalone utilities that support development. Run them from the repo root
 | `create_census.py` | Generate a synthetic employee census parquet for development and testing. |
 | `generate_fresh_census.py` | Generate a fresh `census_preprocessed.parquet` with different demographic characteristics. |
 | `data_quality_auditor.py` | Comprehensive data-quality audit of a simulation database (pairs with the data-quality-auditor agent). |
-| `install_sqlparse_fix.py` | Manual fallback installer for the sqlparse token-limit fix. Normally unnecessary — the fix auto-installs on first `import planalign_orchestrator`. |
+| `install_sqlparse_fix.py` | Installs the sqlparse token-limit fix into the running interpreter. In a virtualenv or conda env the fix installs itself on the first `import planalign_orchestrator`; elsewhere (e.g. `uv pip install --system`, as CI does) run this script. |
 
 ## Nested development worktrees
 

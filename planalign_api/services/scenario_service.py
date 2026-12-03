@@ -11,7 +11,11 @@ from ..models.scenario import (
     ScenarioUpdate,
     WorkforceParamsApplyResult,
 )
-from ..services.scenario_pack import PACK_DIRNAME, PACK_SOURCE
+from ..services.scenario_pack import (
+    PACK_DIRNAME,
+    PACK_SOURCE,
+    resolve_scenario_pack,
+)
 from ..services.seed_config_validator import validate_seed_configs
 from ..storage.workspace_storage import WorkspaceStorage
 
@@ -225,6 +229,10 @@ class ScenarioService:
 
         An applied parameter pack comes along: its apply record and its
         ``param_pack`` folder, so the copy runs exactly like the original.
+
+        Raises:
+            ScenarioPackError: The original's pack folder fails the checks a
+                run makes (changed, unreadable, or holding a link).
         """
         original = self.storage.get_scenario(workspace_id, scenario_id)
         if not original:
@@ -237,9 +245,10 @@ class ScenarioService:
             config_overrides=original.config_overrides,
             provenance=copy.deepcopy(provenance) if applied else None,
         )
-        pack_dir = self.storage._scenario_path(workspace_id, scenario_id) / PACK_DIRNAME
-        if not applied or not pack_dir.is_dir() or pack_dir.is_symlink():
+        scenario_path = self.storage._scenario_path(workspace_id, scenario_id)
+        if not applied or resolve_scenario_pack(scenario_path) is None:
             return self.storage.create_scenario(workspace_id, create)
+        pack_dir = scenario_path / PACK_DIRNAME
         from .param_fit.apply import create_pack_scenario
 
         return create_pack_scenario(self.storage, workspace_id, create, pack_dir)

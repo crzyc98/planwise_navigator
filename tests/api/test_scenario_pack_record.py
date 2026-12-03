@@ -118,6 +118,20 @@ def _bad_manifest(seeds: Path) -> None:
     (seeds.parent / "manifest.json").write_text("{not json", encoding="utf-8")
 
 
+def _linked_seed(seeds: Path) -> None:
+    """Same bytes, so only the link itself differs from the applied pack."""
+    outside = seeds.parents[2] / "outside.csv"
+    outside.write_text(PACK_TEXT, encoding="utf-8")
+    (seeds / SEED).unlink()
+    (seeds / SEED).symlink_to(outside)
+
+
+def _linked_folder(seeds: Path) -> None:
+    outside = seeds.parents[2] / "outside-backtest"
+    outside.mkdir()
+    (seeds.parent / "backtest").symlink_to(outside, target_is_directory=True)
+
+
 @pytest.mark.parametrize(
     "damage",
     [
@@ -127,8 +141,19 @@ def _bad_manifest(seeds: Path) -> None:
         _bad_yaml,
         _non_utf8_seed,
         _bad_manifest,
+        _linked_seed,
+        _linked_folder,
     ],
-    ids=["changed", "added", "other-record", "bad-yaml", "non-utf8", "bad-manifest"],
+    ids=[
+        "changed",
+        "added",
+        "other-record",
+        "bad-yaml",
+        "non-utf8",
+        "bad-manifest",
+        "linked-seed",
+        "linked-folder",
+    ],
 )
 def test_a_changed_or_unreadable_pack_stops_the_run(tmp_path: Path, damage) -> None:
     scenario = tmp_path / "scenario"
@@ -306,3 +331,40 @@ def test_a_duplicate_keeps_the_applied_pack(tmp_path: Path) -> None:
     config = storage.get_merged_config(ws, copy.id) or {}
     assert apply_scenario_pack(config, copy_dir) == copy_dir / "param_pack" / "seeds"
     assert config["param_pack"]["fingerprint"] == fingerprint
+
+
+@pytest.mark.parametrize(
+    "scorecard",
+    [b"\xff\xfe not utf-8", b"[1, 2]", b'"text"', b'{"split": "x"}'],
+    ids=["non-utf8", "list", "string", "bad-split"],
+)
+def test_an_unreadable_scorecard_is_left_out_by_the_check_and_the_run(
+    tmp_path: Path, scorecard: bytes
+) -> None:
+    from planalign_api.services.scenario_pack import resolve_scenario_pack
+
+    scenario = tmp_path / "scenario"
+    seeds = write_scenario_pack(scenario, {SEED: PACK_TEXT})
+    (seeds.parent / "backtest").mkdir()
+    (seeds.parent / "backtest" / "scorecard.json").write_bytes(scorecard)
+    config = _config()
+
+    checked = resolve_scenario_pack(scenario)
+    assert apply_scenario_pack(config, scenario) == seeds
+    assert checked is not None and checked.block == config["param_pack"]
+    assert "backtest" not in config["param_pack"]
+
+
+def test_a_duplicate_refuses_a_pack_holding_a_link(tmp_path: Path) -> None:
+    storage, ws, sc, scenario_dir = _workspace(tmp_path)
+    seeds = write_scenario_pack(scenario_dir, {SEED: PACK_TEXT}, recorded=False)
+    fingerprint = json.loads((seeds.parent / "manifest.json").read_text())[
+        "fingerprint"
+    ]
+    _record(scenario_dir, fingerprint)
+    _linked_seed(seeds)
+    before = {s.id for s in storage.list_scenarios(ws)}
+
+    with pytest.raises(ScenarioPackError):
+        ScenarioService(storage).duplicate_scenario(ws, sc, "Copy")
+    assert {s.id for s in storage.list_scenarios(ws)} == before

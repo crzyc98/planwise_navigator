@@ -4,6 +4,7 @@ import json
 import logging
 import shutil
 import uuid
+from collections.abc import Hashable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
@@ -930,7 +931,7 @@ class WorkspaceStorage:
 
         # Ensure employer_match and employer_core_contribution always have defaults
         # This handles workspaces created before these sections were added
-        if merged.get("employer_match") is None:
+        if "employer_match" not in merged:
             merged["employer_match"] = {
                 "active_formula": "simple_match",
                 "formulas": {
@@ -942,7 +943,7 @@ class WorkspaceStorage:
                     },
                 },
             }
-        if merged.get("employer_core_contribution") is None:
+        if "employer_core_contribution" not in merged:
             merged["employer_core_contribution"] = {
                 "enabled": True,
                 "status": "flat",
@@ -962,15 +963,18 @@ class WorkspaceStorage:
         (scenario overrides) but never touches employer_match.active_formula
         (workspace base config), leaving a stale "simple_match" label even when
         tiered or other formulas are active. A null or mistyped section is left
-        for config validation to report.
+        unchanged for config validation to report.
         """
         dc_plan = merged.get("dc_plan")
         template = dc_plan.get("match_template") if isinstance(dc_plan, dict) else None
         employer_match = merged.get("employer_match")
-        if isinstance(template, str) and isinstance(employer_match, dict):
-            employer_match["active_formula"] = _TEMPLATE_TO_FORMULA.get(
-                template, template
-            )
+        if (
+            template
+            and isinstance(template, Hashable)
+            and isinstance(employer_match, dict)
+        ):
+            key: Any = template  # any hashable value, as main looked it up
+            employer_match["active_formula"] = _TEMPLATE_TO_FORMULA.get(key, key)
 
     @staticmethod
     def _resolve_deferral_match_response(merged: Dict[str, Any]) -> None:
