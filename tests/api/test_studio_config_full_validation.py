@@ -15,7 +15,7 @@ import yaml
 
 from planalign_api.models.scenario import ScenarioCreate
 from planalign_api.models.studio_config import validate_studio_config
-from planalign_api.models.workspace import WorkspaceCreate
+from planalign_api.models.workspace import WorkspaceCreate, WorkspaceUpdate
 from planalign_api.routers.workspaces import new_workspace_defaults
 from planalign_api.services.imported_workspace import prepare_imported_workspace
 from planalign_api.services.simulation.run_execution import validate_run_config
@@ -138,3 +138,142 @@ def test_import_refuses_a_mistyped_base_config(tmp_path: Path) -> None:
         prepare_imported_workspace(extracted, tmp_path / "dest", "ws-new", "W", [])
     assert "simulation.end_year" in str(caught.value)
     assert str(tmp_path) not in str(caught.value)
+
+
+# -- round 2: saves, launch paths, merge guards, identifier messages ---------
+
+
+def test_workspace_saves_use_the_full_model() -> None:
+    from pydantic import ValidationError
+
+    WorkspaceCreate(name="w", base_config=_studio_default())
+    with pytest.raises(ValidationError, match="simulation.start_year"):
+        WorkspaceCreate(name="w", base_config={"simulation": {"start_year": "soon"}})
+    with pytest.raises(ValidationError, match="dc_plan"):
+        WorkspaceUpdate(base_config={"dc_plan": {"auto_escalation": "maybe"}})
+
+
+def test_coercible_values_are_still_accepted() -> None:
+    validate_studio_config(
+        {
+            "simulation": {"start_year": "2025"},
+            "workforce": {"total_termination_rate": "0.12"},
+        }
+    )
+
+
+def _bad_storage(tmp_path: Path) -> tuple[WorkspaceStorage, str, str]:
+    storage = WorkspaceStorage(tmp_path / "workspaces")
+    config = _studio_default()
+    workspace = storage.create_workspace(WorkspaceCreate(name="w"), config)
+    scenario = storage.create_scenario(workspace.id, ScenarioCreate(name="s"))
+    assert scenario is not None
+    config["simulation"]["start_year"] = "soon"
+    storage._base_config_path(workspace.id).write_text(yaml.safe_dump(config))
+    return storage, workspace.id, scenario.id
+
+
+def test_calibration_refuses_a_mistyped_config(tmp_path: Path) -> None:
+    from fastapi import HTTPException
+
+    from planalign_api.routers.calibration import _effective_workspace_config
+
+    storage, ws, sc = _bad_storage(tmp_path)
+    for scenario_id in (sc, None):
+        with pytest.raises(HTTPException) as caught:
+            _effective_workspace_config(ws, scenario_id, storage)
+        assert caught.value.status_code == 422
+        assert "simulation.start_year" in str(caught.value.detail)
+
+
+def test_optimizer_refuses_a_mistyped_baseline(tmp_path: Path) -> None:
+    from fastapi import HTTPException
+
+    from planalign_api.routers.optimizer import _workspace_baseline_path
+
+    storage, ws, _ = _bad_storage(tmp_path)
+    with pytest.raises(HTTPException) as caught:
+        _workspace_baseline_path(ws, storage)
+    assert caught.value.status_code == 422
+
+
+def test_fit_inputs_refuse_a_mistyped_config(tmp_path: Path) -> None:
+    from datetime import datetime, timezone
+
+    from planalign_api.models.param_fit import JobInputs, ParamFitJob, ParamFitRequest
+    from planalign_api.services.param_fit.service import ParamFitError, ParamFitService
+
+    storage, ws, sc = _bad_storage(tmp_path)
+    scenario = storage.get_scenario(ws, sc)
+    assert scenario is not None
+    job = ParamFitJob(
+        job_id="fit_bad",
+        workspace_id=ws,
+        mode="fit",
+        status="queued",
+        created_at=datetime.now(timezone.utc),
+        request=ParamFitRequest(history_id="h", base_scenario_id=sc),
+        inputs=JobInputs(
+            history_id="h",
+            source_digest="d",
+            snapshots=[],
+            base_scenario_id=sc,
+            base_scenario_name="s",
+            base_scenario_fingerprint="f",
+        ),
+    )
+    merged = storage.get_merged_config(ws, sc) or {}
+    with pytest.raises(ParamFitError) as caught:
+        ParamFitService(storage)._prepare_inputs(job, merged, scenario)
+    assert caught.value.status == 422
+
+
+@pytest.mark.parametrize(
+    "overrides, valid",
+    [
+        ({"dc_plan": None}, True),
+        ({"dc_plan": {"match_template": "tiered"}, "employer_match": None}, True),
+        ({"dc_plan": "tiered"}, False),
+        ({"dc_plan": {"match_template": ["tiered"]}}, False),
+    ],
+    ids=["null-dc-plan", "null-employer-match", "string-dc-plan", "list-template"],
+)
+def test_null_or_mistyped_sections_merge_and_reach_the_validator(
+    tmp_path: Path, overrides: dict[str, Any], valid: bool
+) -> None:
+    storage = WorkspaceStorage(tmp_path)
+    base = {
+        **_studio_default(),
+        **{k: v for k, v in overrides.items() if k != "dc_plan"},
+    }
+    workspace = storage.create_workspace(WorkspaceCreate(name="w"), base)
+    raw = {
+        "id": "x",
+        "workspace_id": workspace.id,
+        "name": "s",
+        "created_at": "2026-01-01T00:00:00+00:00",
+    }
+    from planalign_api.models.workspace import Workspace
+    from planalign_api.models.scenario import Scenario
+
+    scenario = Scenario.model_construct(
+        **raw, config_overrides={"dc_plan": overrides["dc_plan"]}
+    )
+    loaded = storage.get_workspace(workspace.id)
+    assert isinstance(loaded, Workspace)
+
+    merged = storage._merge_config(loaded, scenario)
+
+    if valid:
+        validate_studio_config(merged)
+    else:
+        with pytest.raises(ValueError, match="dc_plan"):
+            validate_studio_config(merged)
+
+
+def test_identifier_errors_name_the_field_without_the_value() -> None:
+    with pytest.raises(ValueError) as caught:
+        validate_studio_config({"scenario_id": "bad;value"})
+    message = str(caught.value)
+    assert "scenario_id: invalid identifier" in message
+    assert "bad;value" not in message

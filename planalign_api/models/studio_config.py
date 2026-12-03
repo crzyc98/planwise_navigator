@@ -288,12 +288,23 @@ def _check_allowed(field: str, value: Any, allowed: frozenset[str]) -> None:
         raise ValueError(f"{field} must be one of {sorted(allowed)}")
 
 
+def _check_named_identifier(field: str, value: str) -> None:
+    """``check_identifier`` that names the field and leaves the value out."""
+    try:
+        check_identifier(value)
+    except ValueError:
+        raise ValueError(
+            f"{field}: invalid identifier: use 1-128 letters, digits, spaces, "
+            "or the characters _ . : - with no leading or trailing spaces"
+        ) from None
+
+
 def _validate_optional_identifier(field: str, value: Any) -> None:
     if value is None or value == "":
         return
     if not isinstance(value, str):
         raise ValueError(f"{field} must be a string")
-    check_identifier(value)
+    _check_named_identifier(field, value)
 
 
 def _validate_plan_design_assignment(value: Any) -> None:
@@ -305,7 +316,9 @@ def _validate_plan_design_assignment(value: Any) -> None:
     if default_id is not None:
         if not isinstance(default_id, str):
             raise ValueError("default_plan_design_id must be a string")
-        check_identifier(default_id)
+        _check_named_identifier(
+            "plan_design_assignment.default_plan_design_id", default_id
+        )
     rules = value.get("rules")
     if rules is None:
         return
@@ -318,7 +331,9 @@ def _validate_plan_design_assignment(value: Any) -> None:
                 raise ValueError(
                     "plan_design_assignment rule plan_design_id must be a string"
                 )
-            check_identifier(rule_id)
+            _check_named_identifier(
+                "plan_design_assignment.rules.plan_design_id", rule_id
+            )
 
 
 def _validate_plan_design_parameters(value: Any) -> None:
@@ -329,7 +344,7 @@ def _validate_plan_design_parameters(value: Any) -> None:
     for design_id, params in value.items():
         if not isinstance(design_id, str):
             raise ValueError("plan_design_parameters keys must be strings")
-        check_identifier(design_id)
+        _check_named_identifier("plan_design_parameters key", design_id)
         if not isinstance(params, Mapping):
             continue
         match = params.get("match")
@@ -416,7 +431,8 @@ def validate_studio_config(config: Mapping[str, Any]) -> None:
     through the API. Unknown keys are kept, as everywhere in ``StudioConfig``.
 
     Raises:
-        ValueError: Naming each failing field, without echoing its value.
+        ValueError: Naming each failing field. Pydantic's copy of the input
+            value is left out, and identifier errors do not repeat the value.
     """
     try:
         StudioConfig.model_validate(config)

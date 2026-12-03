@@ -22,8 +22,9 @@ def validate_branch_name(name: str) -> str:
 def _branch_name_problem(name: str) -> Optional[str]:
     if not name:
         return "it must not be empty"
-    if name.startswith("-"):
-        return "it must not start with '-'"
+    if name.startswith(("-", "+")):
+        # git reads a leading '+' in a refspec as "force".
+        return "it must not start with '-' or '+'"
     if name in ("HEAD", "@"):
         return f"'{name}' is reserved"
     if any(_is_forbidden(char) for char in name):

@@ -33,6 +33,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+_TEMPLATE_TO_FORMULA = {
+    "simple": "simple_match",
+    "tiered": "tiered_match",
+    "stretch": "stretch_match",
+    "safe_harbor": "safe_harbor_basic",
+    "qaca": "qaca_safe_harbor",
+}
+
+
 class WorkspaceStorage:
     """Handles filesystem operations for workspaces and scenarios."""
 
@@ -916,28 +925,12 @@ class WorkspaceStorage:
         merged = self._deep_merge(workspace.base_config, scenario.config_overrides)
         logger.info(f"E091: Merged config simulation: {merged.get('simulation', {})}")
 
-        # Reconcile employer_match.active_formula with dc_plan.match_template.
-        # The DC Plan UI writes the selected formula to dc_plan.match_template (scenario
-        # overrides) but never touches employer_match.active_formula (workspace base config),
-        # leaving a stale "simple_match" label even when tiered or other formulas are active.
-        _TEMPLATE_TO_FORMULA = {
-            "simple": "simple_match",
-            "tiered": "tiered_match",
-            "stretch": "stretch_match",
-            "safe_harbor": "safe_harbor_basic",
-            "qaca": "qaca_safe_harbor",
-        }
-        _match_template = merged.get("dc_plan", {}).get("match_template")
-        if _match_template and "employer_match" in merged:
-            merged["employer_match"]["active_formula"] = _TEMPLATE_TO_FORMULA.get(
-                _match_template, _match_template
-            )
-
+        self._reconcile_match_formula(merged)
         self._resolve_deferral_match_response(merged)
 
         # Ensure employer_match and employer_core_contribution always have defaults
         # This handles workspaces created before these sections were added
-        if "employer_match" not in merged:
+        if merged.get("employer_match") is None:
             merged["employer_match"] = {
                 "active_formula": "simple_match",
                 "formulas": {
@@ -949,7 +942,7 @@ class WorkspaceStorage:
                     },
                 },
             }
-        if "employer_core_contribution" not in merged:
+        if merged.get("employer_core_contribution") is None:
             merged["employer_core_contribution"] = {
                 "enabled": True,
                 "status": "flat",
@@ -960,6 +953,24 @@ class WorkspaceStorage:
         self._inject_seed_config_defaults(merged)
 
         return merged
+
+    @staticmethod
+    def _reconcile_match_formula(merged: Dict[str, Any]) -> None:
+        """Point employer_match.active_formula at dc_plan.match_template.
+
+        The DC Plan UI writes the selected formula to dc_plan.match_template
+        (scenario overrides) but never touches employer_match.active_formula
+        (workspace base config), leaving a stale "simple_match" label even when
+        tiered or other formulas are active. A null or mistyped section is left
+        for config validation to report.
+        """
+        dc_plan = merged.get("dc_plan")
+        template = dc_plan.get("match_template") if isinstance(dc_plan, dict) else None
+        employer_match = merged.get("employer_match")
+        if isinstance(template, str) and isinstance(employer_match, dict):
+            employer_match["active_formula"] = _TEMPLATE_TO_FORMULA.get(
+                template, template
+            )
 
     @staticmethod
     def _resolve_deferral_match_response(merged: Dict[str, Any]) -> None:

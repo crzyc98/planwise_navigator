@@ -9,7 +9,10 @@ On Linux/macOS: Uses .pth file with an import statement
 Usage:
     python scripts/install_sqlparse_fix.py
 
-The script is idempotent - it can be run multiple times safely.
+The script is idempotent - it can be run multiple times safely. It installs
+into the running interpreter's site-packages in any environment, including a
+system interpreter; importing planalign_orchestrator installs the fix by itself
+only inside a virtualenv or conda environment.
 """
 
 import site

@@ -11,6 +11,7 @@ from ..models.scenario import (
     ScenarioUpdate,
     WorkforceParamsApplyResult,
 )
+from ..services.scenario_pack import PACK_DIRNAME, PACK_SOURCE
 from ..services.seed_config_validator import validate_seed_configs
 from ..storage.workspace_storage import WorkspaceStorage
 
@@ -220,16 +221,25 @@ class ScenarioService:
         scenario_id: str,
         new_name: str,
     ) -> Optional[Scenario]:
-        """Duplicate a scenario with a new name."""
+        """Duplicate a scenario with a new name.
+
+        An applied parameter pack comes along: its apply record and its
+        ``param_pack`` folder, so the copy runs exactly like the original.
+        """
         original = self.storage.get_scenario(workspace_id, scenario_id)
         if not original:
             return None
-
-        return self.storage.create_scenario(
-            workspace_id,
-            ScenarioCreate(
-                name=new_name,
-                description=f"Copy of {original.name}",
-                config_overrides=original.config_overrides,
-            ),
+        provenance = original.provenance or {}
+        applied = provenance.get("source") == PACK_SOURCE
+        create = ScenarioCreate(
+            name=new_name,
+            description=f"Copy of {original.name}",
+            config_overrides=original.config_overrides,
+            provenance=copy.deepcopy(provenance) if applied else None,
         )
+        pack_dir = self.storage._scenario_path(workspace_id, scenario_id) / PACK_DIRNAME
+        if not applied or not pack_dir.is_dir() or pack_dir.is_symlink():
+            return self.storage.create_scenario(workspace_id, create)
+        from .param_fit.apply import create_pack_scenario
+
+        return create_pack_scenario(self.storage, workspace_id, create, pack_dir)

@@ -419,21 +419,17 @@ class TestPackSeedLayering:
         assert "0.77" not in promotion.read_text()
 
     def test_scenario_pack_seeds_are_found_only_when_present(self, tmp_path):
-        from planalign_api.services.simulation.run_execution import (
-            scenario_pack_seeds,
-        )
+        from planalign_api.services.scenario_pack import apply_scenario_pack
 
-        assert scenario_pack_seeds(tmp_path) is None
+        assert apply_scenario_pack({}, tmp_path) is None
         seeds = self._pack(tmp_path)
-        assert scenario_pack_seeds(tmp_path) == seeds
+        assert apply_scenario_pack({}, tmp_path) == seeds
 
     def test_pack_seeds_without_an_apply_record_are_ignored(self, tmp_path):
-        from planalign_api.services.simulation.run_execution import (
-            scenario_pack_seeds,
-        )
+        from planalign_api.services.scenario_pack import apply_scenario_pack
 
         self._pack(tmp_path, recorded=False)
-        assert scenario_pack_seeds(tmp_path) is None
+        assert apply_scenario_pack({}, tmp_path) is None
 
     def test_prepare_simulation_layers_the_scenario_pack(self, tmp_path):
         scenario = tmp_path / "scenario"

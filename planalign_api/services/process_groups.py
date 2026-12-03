@@ -61,32 +61,38 @@ def signal_group(pgid: int, sig: int) -> None:
 def wait_for_group_exit(pgid: int, grace: float = CANCEL_GRACE_SECONDS) -> None:
     """Block until every process in the group is gone (POSIX; no-op elsewhere).
 
-    Members still running after ``grace`` seconds are sent SIGKILL. A group
-    that still has members a further ``grace`` seconds after that (an exited
-    process nobody has reaped, which SIGKILL cannot remove) is logged and left,
-    so a caller is never blocked forever.
+    Members still running after ``grace`` seconds are sent SIGKILL, each time
+    right after the group was seen alive: a group id is not given to another
+    process while members remain, so only a group that empties in the moment
+    between that check and the signal leaves a window. A group that still has
+    members a further ``grace`` seconds later (an exited process nobody has
+    reaped, which SIGKILL cannot remove) is logged and left, so a caller is
+    never blocked forever.
     """
     if not IS_POSIX:
         return
     kill_at = time.monotonic() + grace
     give_up_at = kill_at + max(grace, 1.0)
+    while group_alive(pgid):
+        now = time.monotonic()
+        if now >= give_up_at:
+            logger.warning("Process group %s did not exit after SIGKILL", pgid)
+            return
+        if now >= kill_at:
+            _signal_exiting_group(pgid, signal.SIGKILL)
+        time.sleep(_POLL_SECONDS)
+
+
+def _signal_exiting_group(pgid: int, sig: int) -> None:
+    """Signal the group; ESRCH (gone) and EPERM (members exiting) are expected.
+
+    macOS answers EPERM when the only members left have exited but are not
+    yet reaped, so EPERM means "poll again", as in :func:`group_alive`.
+    """
     try:
-        while group_alive(pgid):
-            now = time.monotonic()
-            if now >= give_up_at:
-                logger.warning("Process group %s did not exit after SIGKILL", pgid)
-                return
-            if now >= kill_at:
-                _kill_exiting_group(pgid)
-            time.sleep(_POLL_SECONDS)
+        os.killpg(pgid, sig)
     except ProcessLookupError:
-        return
-
-
-def _kill_exiting_group(pgid: int) -> None:
-    """SIGKILL the group; EPERM while members exit means "poll again"."""
-    try:
-        os.killpg(pgid, signal.SIGKILL)
+        logger.debug("Process group %s already exited", pgid)
     except PermissionError:
         logger.debug("Process group %s is still exiting", pgid)
 
@@ -96,53 +102,36 @@ def terminate_group(
 ) -> None:
     """SIGTERM the process's group, SIGKILL it after ``grace``, and reap it.
 
-    The group is signalled only while the leader is unreaped. A leader that
-    was already reaped is left alone, since its pid may now belong to another
-    process.
+    The group is signalled only while its id still belongs to this job: while
+    the leader is unreaped (its pid is held), or while the group is seen alive
+    (a group id is not reused while members remain). A leader that is already
+    reaped and whose group is empty gets nothing. Members that outlive the
+    leader get ``grace`` more seconds, then SIGKILL (see
+    :func:`wait_for_group_exit`). Always returns with the leader reaped.
     """
-    try:
-        if not IS_POSIX:
-            _terminate_leader(process, grace)
-            return
-        if process.returncode is not None:
-            # Already reaped: its pid no longer names this job's group.
-            logger.debug("Job process %s already exited", process.pid)
-            return
-        os.killpg(process.pid, signal.SIGTERM)
-        if not _wait_for_leader(process.pid, grace):
-            os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-        # Members that outlive the leader are checked before each SIGKILL.
-        wait_for_group_exit(process.pid, grace)
-    except ProcessLookupError:
-        process.wait()
-    except PermissionError:
-        logger.exception("Could not terminate job process %s", process.pid)
-        raise
+    if not IS_POSIX:
+        _terminate_leader(process, grace)
+        return
+    _signal_job_group(process, signal.SIGTERM)
+    if not _wait_for_leader(process, grace):
+        _signal_job_group(process, signal.SIGKILL)
+    process.wait()
+    wait_for_group_exit(process.pid, grace)
 
 
-def _wait_for_leader(pid: int, grace: float) -> bool:
-    """Wait up to ``grace`` for the leader to exit, without reaping it.
+def _signal_job_group(process: subprocess.Popen[Any], sig: int) -> None:
+    if process.returncode is None or group_alive(process.pid):
+        _signal_exiting_group(process.pid, sig)
 
-    An unreaped leader keeps its pid, and so the group id, from being given to
-    another process, which keeps a following ``killpg`` aimed at this job.
-    """
+
+def _wait_for_leader(process: subprocess.Popen[Any], grace: float) -> bool:
+    """Reap the leader if it exits within ``grace`` seconds; True if it did."""
     deadline = time.monotonic() + grace
-    while time.monotonic() < deadline:
-        if _leader_exited(pid):
-            return True
+    while process.poll() is None:
+        if time.monotonic() >= deadline:
+            return False
         time.sleep(_POLL_SECONDS)
-    return False
-
-
-def _leader_exited(pid: int) -> bool:
-    """Whether the unreaped leader has exited; reading its status does not reap."""
-    try:
-        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
-    except psutil.NoSuchProcess:
-        return True
-    except psutil.AccessDenied:
-        return False
+    return True
 
 
 def _terminate_leader(process: subprocess.Popen[Any], grace: float) -> None:

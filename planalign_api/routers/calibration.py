@@ -52,6 +52,7 @@ from ..services.calibration_jobs import (
 )
 from ..services.simulation.run_slots import queue_capacity_exceeded
 from ..models.scenario import Scenario
+from ..models.studio_config import validate_studio_config
 from ..services.current_result import CurrentResultIntegrityError
 from ..services.sql_security import SQLSecurityError
 from ..storage.workspace_storage import WorkspaceStorage
@@ -165,8 +166,13 @@ def _effective_workspace_config(
                 status_code=404,
                 detail=f"Scenario {scenario_id} not found in workspace {workspace_id}",
             )
-        return dict(config)
-    return dict(workspace.base_config or {})
+    else:
+        config = workspace.base_config or {}
+    try:
+        validate_studio_config(config)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return dict(config)
 
 
 def _canonical_census(

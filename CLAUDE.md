@@ -75,7 +75,7 @@ Cover edge configs, not just defaults (e.g. `auto_enrollment_scope: all_eligible
 ## Gotchas
 
 - **"Conflicting lock is held":** an IDE or DBeaver has the DuckDB open. Close it (`planalign health` detects this).
-- **sqlparse token limit:** fixed automatically by a `.pth` installed on first `import planalign_orchestrator`. Don't hand-patch sqlparse.
+- **sqlparse token limit:** in a virtualenv or conda env, the first `import planalign_orchestrator` installs a `.pth` fix. Elsewhere (e.g. `uv pip install --system`) run `python scripts/install_sqlparse_fix.py`. Don't hand-patch sqlparse.
 - **Disk filling up (`var/`, `workspaces/`):** `planalign gc` (dry run), then `planalign gc --yes`.
 - **Frontend:** Tailwind is bundled via `@tailwindcss/vite`. Never add CDN scripts or external stylesheets to `planalign_studio/index.html`.
 - **Security:** the API binds to loopback by default, and `PLANALIGN_API_TOKEN` gates non-local deployments (see `SECURITY.md`). Don't weaken these defaults. Report vulnerabilities privately, never in public issues.

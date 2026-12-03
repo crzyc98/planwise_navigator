@@ -52,6 +52,8 @@ def get_sync_status():
     try:
         service = get_sync_service()
         return service.get_status()
+    except SyncValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(
             status_code=500,
@@ -65,6 +67,8 @@ def get_sync_config():
     try:
         service = get_sync_service()
         return service.get_sync_config()
+    except SyncValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(
             status_code=500,

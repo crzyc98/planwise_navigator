@@ -31,6 +31,8 @@ REJECTED = [
     "",
     "-x",
     "-",
+    "+main",
+    "+",
     "HEAD",
     "@",
     "a..b",
@@ -95,3 +97,40 @@ def test_service_init_refuses_a_bad_branch_before_touching_git(
 
     assert not (tmp_path / ".git").exists()
     assert not (tmp_path / module.SYNC_CONFIG_FILE).exists()
+
+
+def test_a_stored_branch_git_would_refuse_asks_for_a_new_init(
+    tmp_path: Path,
+) -> None:
+    from planalign_api.services import sync_service as module
+
+    (tmp_path / module.SYNC_CONFIG_FILE).write_text(
+        "enabled: true\nbranch: +main\n", encoding="utf-8"
+    )
+    service = module.SyncService(workspaces_root=tmp_path)
+
+    with pytest.raises(module.SyncValidationError, match="Invalid branch name"):
+        service.get_sync_config()
+
+
+def test_the_sync_config_route_reports_a_stored_bad_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from planalign_api.routers import sync as router
+    from planalign_api.services import sync_service as module
+
+    (tmp_path / module.SYNC_CONFIG_FILE).write_text("branch: a..b\n", encoding="utf-8")
+    monkeypatch.setattr(
+        router, "get_sync_service", lambda: module.SyncService(workspaces_root=tmp_path)
+    )
+    app = FastAPI()
+    app.include_router(router.router)
+
+    response = TestClient(app).get(router.router.prefix + "/config")
+
+    assert response.status_code == 400
+    assert "Invalid branch name" in response.json()["detail"]
+    assert str(tmp_path) not in response.json()["detail"]

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import shutil
@@ -11,7 +10,7 @@ import sys
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 import psutil
 import yaml
@@ -23,6 +22,7 @@ from ...storage.workspace_storage import WorkspaceStorage
 from ..child_env import build_child_env
 from ..client_paths import workspace_paths
 from ..path_guard import CensusOutsideWorkspaceError
+from ..scenario_pack import ScenarioPackError, apply_scenario_pack
 from ..process_groups import (
     IS_POSIX,
     stop_group_async,
@@ -37,12 +37,10 @@ from .output_parser import SimulationOutputParser
 from .subprocess_utils import create_subprocess, wait_subprocess
 
 if TYPE_CHECKING:
-    from planalign_fit.pack import ParameterPack
     from planalign_orchestrator.exceptions import ConfigurationError
 
 logger = logging.getLogger(__name__)
 CANCEL_GRACE_SECONDS = 5.0
-PACK_DIRNAME = "param_pack"
 
 
 class ActiveProcessRegistry:
@@ -406,77 +404,32 @@ def write_seeds(
     write_all_seed_csvs(config, seeds_dir)
 
 
-def scenario_pack_seeds(scenario_path: Path) -> Optional[Path]:
-    """The seeds of the parameter pack applied to a scenario, if any (#588)."""
-    if applied_pack(scenario_path) is None:
-        return None
-    seeds = scenario_path / PACK_DIRNAME / "seeds"
-    return seeds if seeds.is_dir() else None
-
-
-def stamp_pack_provenance(config: Dict[str, Any], scenario_path: Path) -> None:
-    """Record the applied pack in the run config whenever its seeds are used.
-
-    The ``param_pack`` block normally rides in the scenario's overrides, but a
-    Config Studio save rebuilds overrides from the form and drops it while the
-    pack's seeds keep layering in. Stamping from the pack on disk guarantees a
-    run that uses fitted seeds always records which pack they came from.
-    """
-    from planalign_fit.apply import provenance_block
-
-    pack = applied_pack(scenario_path)
-    if pack is None:
-        return
-    config["param_pack"] = provenance_block(
-        pack.manifest, pack=pack, pack_dir=scenario_path / PACK_DIRNAME
-    )
-
-
-def applied_pack(scenario_path: Path) -> Optional[ParameterPack]:
-    """The parameter pack Studio applied to this scenario, if any.
-
-    A ``param_pack`` folder is used only when the scenario's record says a
-    pack was applied (``provenance.source == "param_pack"``, written by the
-    apply endpoint) and the folder still holds that same, unmodified pack.
-    """
-    from planalign_fit.pack import PackError, load_pack, verify_pack
-
-    pack_dir = scenario_path / PACK_DIRNAME
-    if not (pack_dir / "manifest.json").is_file():
-        return None
-    recorded = _recorded_pack_fingerprint(scenario_path)
-    if recorded is None:
-        logger.warning(
-            "Ignoring parameter pack in scenario %s: no applied pack is recorded",
-            scenario_path.name,
-        )
-        return None
+def apply_run_pack(
+    config: Dict[str, Any],
+    scenario_path: Path,
+    scenario_id: str,
+    workspace_id: str,
+    warn: Optional[Callable[[str], None]] = None,
+) -> Optional[Path]:
+    """Resolve the scenario's applied pack for a run; see ``scenario_pack``."""
     try:
-        pack = load_pack(pack_dir)
-    except PackError as exc:
-        logger.warning("Could not read parameter pack for %s: %s", scenario_path, exc)
-        return None
-    if pack.manifest.fingerprint != recorded or not verify_pack(pack):
-        logger.warning(
-            "Ignoring parameter pack in scenario %s: it differs from the applied pack",
-            scenario_path.name,
-        )
-        return None
-    return pack
+        return apply_scenario_pack(config, scenario_path, warn)
+    except ScenarioPackError as exc:
+        raise _census_error(
+            str(exc), scenario_id, {"workspace_id": workspace_id}
+        ) from exc
 
 
-def _recorded_pack_fingerprint(scenario_path: Path) -> Optional[str]:
-    """``pack_fingerprint`` from the scenario record's pack-apply provenance."""
-    try:
-        record = json.loads((scenario_path / "scenario.json").read_text("utf-8"))
-    except (OSError, ValueError) as exc:
-        logger.warning("Could not read scenario record %s: %s", scenario_path.name, exc)
+def run_warning(run_id: Optional[str]) -> Optional[Callable[[str], None]]:
+    """Send a warning to the run's activity feed, and to the log."""
+    if run_id is None:
         return None
-    provenance = record.get("provenance") if isinstance(record, dict) else None
-    if not isinstance(provenance, dict) or provenance.get("source") != "param_pack":
-        return None
-    fingerprint = provenance.get("pack_fingerprint")
-    return fingerprint if isinstance(fingerprint, str) and fingerprint else None
+
+    def warn(message: str) -> None:
+        logger.warning("Run %s: %s", run_id, message)
+        get_telemetry_service().add_log_milestone(run_id, "warning", message)
+
+    return warn
 
 
 def prepare_dbt_project(run_dir: Path) -> Path:

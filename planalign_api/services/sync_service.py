@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
 
 import yaml
+from pydantic import ValidationError
 
 if TYPE_CHECKING:
     from git import GitCommandError, InvalidGitRepositoryError, Remote, Repo
@@ -149,6 +150,27 @@ class SyncValidationError(SyncError):
     pass
 
 
+def _check_branch(branch: str) -> None:
+    try:
+        validate_branch_name(branch)
+    except ValueError as exc:
+        raise SyncValidationError(str(exc)) from exc
+
+
+def _load_sync_config(data: Dict[str, Any]) -> SyncConfig:
+    """Read a stored sync config; a branch git would refuse asks for a new init."""
+    try:
+        return SyncConfig(**data)
+    except ValidationError as exc:
+        branch_errors = [e for e in exc.errors() if e["loc"] == ("branch",)]
+        if not branch_errors:
+            raise
+        message = str(branch_errors[0]["ctx"]["error"])
+        raise SyncValidationError(
+            f"{message}. Set up sync again with a valid branch name."
+        ) from exc
+
+
 class SyncService:
     """Service for Git-based workspace synchronization."""
 
@@ -211,7 +233,7 @@ class SyncService:
         if not data:
             return SyncConfig()
         raw_remote = data.get("remote") if isinstance(data, dict) else None
-        config = SyncConfig(**data)
+        config = _load_sync_config(data)
         if isinstance(raw_remote, str) and raw_remote != config.remote:
             self.save_sync_config(config)
         return config
@@ -470,10 +492,7 @@ class SyncService:
                 normalized_url = validate_remote_url(remote_url, get_settings())
             except RemotePolicyError as e:
                 raise SyncValidationError(f"Remote URL rejected: {e}") from e
-            try:
-                validate_branch_name(branch)
-            except ValueError as e:
-                raise SyncValidationError(str(e)) from e
+            _check_branch(branch)
 
             if not self.is_initialized():
                 self._repo = Repo.init(self.workspaces_root)

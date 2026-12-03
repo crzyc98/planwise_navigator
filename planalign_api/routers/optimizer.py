@@ -52,6 +52,7 @@ from ..config import APISettings, get_settings
 from ..errors import sanitize_job_error
 from ..models.base import APIModel
 from ..models.scenario import Scenario, ScenarioCreate
+from ..models.studio_config import validate_studio_config
 from ..services.client_paths import (
     redact_server_paths,
     relative_to_root,
@@ -388,6 +389,13 @@ class OptimizerPromoteRequest(APIModel):
 # ---------------------------------------------------------------------------
 
 
+def _check_studio_config(config: Dict[str, Any]) -> None:
+    try:
+        validate_studio_config(config)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _workspace_baseline_path(
     workspace_id: str, storage: WorkspaceStorage
 ) -> Optional[Path]:
@@ -401,6 +409,7 @@ def _workspace_baseline_path(
     config = dict(workspace.base_config or {})
     if not config:
         return None
+    _check_studio_config(config)
 
     setup = config.get("setup", {}) or {}
     census = setup.get("census_parquet_path")
@@ -796,6 +805,7 @@ def promote_optimizer_candidate(
     merged = storage.get_merged_config(request.workspace_id, request.source_scenario_id)
     if merged is None:
         raise HTTPException(status_code=404, detail="source scenario not found")
+    _check_studio_config(merged)
 
     try:
         source_config = SimulationConfig.model_validate(merged)
