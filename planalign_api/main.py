@@ -19,7 +19,7 @@ if platform.system() == "Windows":
         asyncio.WindowsProactorEventLoopPolicy()  # type: ignore[attr-defined]
     )
 
-from fastapi import Depends, FastAPI, Request, WebSocket
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
@@ -78,7 +78,9 @@ from .routers.param_fits import router as param_fits_router
 from .routers.census_rollforward import router as census_rollforward_router
 from .routers.census_guide import router as census_guide_router
 from .session_sockets import run_while_authenticated
+from .token_throttle import forwarded_entries, parse_forwarded_ip
 from .websocket.handlers import simulation_websocket, batch_websocket
+from .services.bulk_export_store import BULK_EXPORT_PRUNE_INTERVAL_SECONDS
 from .services.current_result import CurrentResultIntegrityError
 from .services.path_guard import (
     PathGuardError,
@@ -318,9 +320,29 @@ def _install_run_header_openapi(app: FastAPI) -> None:
     app.openapi = custom_openapi  # type: ignore[method-assign]
 
 
-def _register_docs_routes(app: FastAPI) -> None:
+def _is_local_client(request: Request) -> bool:
+    """Whether the peer and every forwarded hop are loopback addresses."""
+    hops = [request.client.host if request.client else ""]
+    hops += forwarded_entries(request)
+    addresses = [parse_forwarded_ip(hop) for hop in hops]
+    return all(address is not None and address.is_loopback for address in addresses)
+
+
+def require_local_docs_client(request: Request) -> None:
+    """Without PLANALIGN_API_DOCS_ENABLED, serve docs only to this machine.
+
+    PLANALIGN_API_HOST can differ from the address uvicorn really binds, so the
+    request itself must come from loopback, not through a proxy.
+    """
+    if not _is_local_client(request):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def _register_docs_routes(app: FastAPI, *, local_only: bool) -> None:
     """Register OpenAPI schema and docs UI behind the optional API token."""
     docs_dependencies = [Depends(require_api_token)]
+    if local_only:
+        docs_dependencies.append(Depends(require_local_docs_client))
 
     @app.get(
         "/api/openapi.json",
@@ -355,6 +377,20 @@ def _register_docs_routes(app: FastAPI) -> None:
         )
 
 
+async def _prune_bulk_exports_periodically(
+    interval_seconds: float = BULK_EXPORT_PRUNE_INTERVAL_SECONDS,
+) -> None:
+    """Remove expired bulk-export archives even when no export request arrives."""
+    from .routers.workspaces import prune_bulk_exports
+
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            await asyncio.to_thread(prune_bulk_exports)
+        except Exception:
+            logging.getLogger(__name__).exception("Bulk export pruning failed")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler for startup/shutdown."""
@@ -373,12 +409,18 @@ async def lifespan(app: FastAPI):
     fail_interrupted_simulations(storage)
     fail_interrupted_ensembles(storage)
 
+    bulk_export_pruner = asyncio.create_task(_prune_bulk_exports_periodically())
     try:
         yield
     finally:
+        from .routers.workspaces import clear_bulk_exports
         from .services.simulation.excel_export_worker import (
             shutdown_excel_export_executor,
         )
+
+        bulk_export_pruner.cancel()
+        await asyncio.wait({bulk_export_pruner})
+        clear_bulk_exports()
 
         from .services.simulation.run_execution import active_process_registry
 
@@ -444,8 +486,11 @@ def create_app() -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        serves_docs_page = (
+            request.url.path in docs_paths and response.status_code == 200
+        )
         response.headers["Content-Security-Policy"] = (
-            _DOCS_CSP if request.url.path in docs_paths else _API_CSP
+            _DOCS_CSP if serves_docs_page else _API_CSP
         )
         return response
 
@@ -656,7 +701,7 @@ def create_app() -> FastAPI:
 
     _install_run_header_openapi(app)
     if settings.serves_docs:
-        _register_docs_routes(app)
+        _register_docs_routes(app, local_only=not settings.docs_enabled)
 
     # WebSocket endpoints use an explicit check because HTTP dependencies do not
     # apply to WebSocket routes.

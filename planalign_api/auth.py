@@ -6,14 +6,20 @@ from collections.abc import Mapping, Sequence
 import secrets
 
 from fastapi import HTTPException, Request, WebSocket, status
+from starlette.requests import HTTPConnection
 
 from .config import get_settings
 from .origins import request_origin
 from .sessions import SESSION_COOKIE_NAME, get_session_store, token_digest
+from .token_throttle import TokenResult, client_key, get_token_throttle
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Sec-Fetch-Site values that show the request did not come from another site.
 _ALLOWED_FETCH_SITES = frozenset({"same-origin", "none"})
+TOO_MANY_ATTEMPTS_DETAIL = "Too many wrong tokens. Try again shortly."
+# One header-token check per request, shared by middleware and dependencies so
+# a wrong token is counted once.
+_HEADER_TOKEN_SCOPE_KEY = "planalign.header_token_result"
 DISALLOWED_ORIGIN_DETAIL = (
     "This address is not an allowed origin. Add the Studio address to "
     "PLANALIGN_API_CORS_ORIGINS."
@@ -71,10 +77,43 @@ def require_allowed_origin(request: Request) -> None:
         )
 
 
-def _has_valid_header_token(request: Request, expected_token: str) -> bool:
+def check_supplied_token(
+    conn: HTTPConnection, supplied_token: str | None, expected_token: str
+) -> TokenResult:
+    """Compare a supplied token, throttled per client (see token_throttle).
+
+    Requests that supply no token are not counted.
+    """
+    if not supplied_token or not expected_token:
+        return TokenResult(valid=False)
+    return get_token_throttle().check(
+        client_key(conn, get_settings()),
+        lambda: _tokens_match(supplied_token, expected_token),
+    )
+
+
+def too_many_attempts_error(retry_after: int) -> HTTPException:
+    """429 for a client locked out after repeated wrong tokens."""
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=TOO_MANY_ATTEMPTS_DETAIL,
+        headers={"Retry-After": str(retry_after), "Cache-Control": "no-store"},
+    )
+
+
+def _header_token_result(request: Request, expected_token: str) -> TokenResult:
+    cached = request.scope.get(_HEADER_TOKEN_SCOPE_KEY)
+    if isinstance(cached, TokenResult):
+        return cached
     bearer_token = _extract_bearer_token(request.headers.get("Authorization"))
     supplied_token = bearer_token or request.headers.get("X-API-Token")
-    return _tokens_match(supplied_token, expected_token)
+    result = check_supplied_token(request, supplied_token, expected_token)
+    request.scope[_HEADER_TOKEN_SCOPE_KEY] = result
+    return result
+
+
+def _has_valid_header_token(request: Request, expected_token: str) -> bool:
+    return _header_token_result(request, expected_token).valid
 
 
 def _has_valid_session_cookie(cookies: Mapping[str, str], expected_token: str) -> bool:
@@ -138,8 +177,11 @@ async def require_api_token(request: Request) -> None:
     if expected_token is None:
         return
 
-    if _has_valid_header_token(request, expected_token):
+    header_result = _header_token_result(request, expected_token)
+    if header_result.valid:
         return
+    if header_result.retry_after is not None:
+        raise too_many_attempts_error(header_result.retry_after)
 
     if _has_valid_session_cookie(request.cookies, expected_token):
         if request.method.upper() not in SAFE_METHODS:
@@ -181,8 +223,21 @@ def websocket_session_id(websocket: WebSocket) -> str | None:
 
 
 async def require_websocket_api_token(websocket: WebSocket) -> bool:
-    """Authorize a WebSocket via Bearer header or session cookie before accept."""
-    if is_websocket_authenticated(websocket):
+    """Authorize a WebSocket via Bearer header or session cookie before accept.
+
+    A wrong Bearer token counts toward the client's token throttle, and a
+    locked-out client is refused with the same policy close.
+    """
+    expected_token = get_settings().api_token
+    if expected_token is None:
+        return True
+    bearer_token = _extract_bearer_token(websocket.headers.get("authorization"))
+    bearer_result = check_supplied_token(websocket, bearer_token, expected_token)
+    if bearer_result.valid:
+        return True
+    if bearer_result.retry_after is None and _has_valid_session_cookie(
+        websocket.cookies, expected_token
+    ):
         return True
 
     await websocket.close(code=status.WS_1008_POLICY_VIOLATION)

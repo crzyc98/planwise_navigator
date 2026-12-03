@@ -1153,7 +1153,8 @@ export interface paths {
          * @description Download an individual archive from a bulk export operation.
          *
          *     Each workspace in a bulk export generates its own archive. Archives can be
-         *     downloaded again until they expire (one hour) or the operation is deleted.
+         *     downloaded again until an hour after the export finished, or until the
+         *     operation is deleted.
          */
         get: operations["download_bulk_export_api_workspaces_bulk_export__operation_id__download__workspace_id__get"];
         put?: never;
@@ -14751,6 +14752,20 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Operation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Operation is still running */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

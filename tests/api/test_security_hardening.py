@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
 import planalign_api.config as api_config
 import planalign_api.routers.system as system_router
@@ -59,7 +60,7 @@ def test_json_responses_get_locked_down_security_headers(
 def test_docs_page_gets_a_scoped_csp_that_still_allows_swagger_assets(
     client_factory,
 ) -> None:
-    client = client_factory(None)
+    client = TestClient(client_factory(None).app, client=("127.0.0.1", 50000))
 
     response = client.get("/api/docs")
 

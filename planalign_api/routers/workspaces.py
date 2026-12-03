@@ -1,10 +1,12 @@
 """Workspace management endpoints."""
 
 import logging
+import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, BinaryIO, Dict, Iterator, List, Literal, Optional
+from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
@@ -16,7 +18,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from ..config import APISettings, get_settings
@@ -39,6 +41,7 @@ from ..models.workspace import (
     WorkspaceSummary,
     WorkspaceUpdate,
 )
+from ..services.bulk_export_store import DeleteOutcome
 from ..services.export_service import (
     ExportService,
     ExportWorkspaceNotFoundError,
@@ -64,6 +67,7 @@ MAX_BULK_IMPORT_SIZE_BYTES = 8 * 1024 * 1024 * 1024
 
 
 _export_services: Dict[Path, ExportService] = {}
+_ARCHIVE_CHUNK_BYTES = 1024 * 1024
 
 
 def get_storage(settings: APISettings = Depends(get_settings)) -> WorkspaceStorage:
@@ -413,44 +417,88 @@ def get_bulk_export_status(
     return status_obj
 
 
+def _attachment_header(filename: str) -> str:
+    """Content-Disposition for a download, as Starlette's FileResponse builds it."""
+    quoted = quote(filename)
+    if quoted != filename:
+        return f"attachment; filename*=utf-8''{quoted}"
+    return f'attachment; filename="{filename}"'
+
+
+def _iter_archive(handle: BinaryIO) -> Iterator[bytes]:
+    with handle:
+        while chunk := handle.read(_ARCHIVE_CHUNK_BYTES):
+            yield chunk
+
+
 @router.get("/bulk-export/{operation_id}/download/{workspace_id}")
 def download_bulk_export(
     operation_id: str,
     workspace_id: str,
     export_service: ExportService = Depends(get_export_service),
-) -> FileResponse:
+) -> StreamingResponse:
     """
     Download an individual archive from a bulk export operation.
 
     Each workspace in a bulk export generates its own archive. Archives can be
-    downloaded again until they expire (one hour) or the operation is deleted.
+    downloaded again until an hour after the export finished, or until the
+    operation is deleted.
     """
-    archive_path = export_service.get_export_archive_path(operation_id, workspace_id)
-    if archive_path is None or not archive_path.exists():
+    opened = export_service.open_bulk_export_archive(operation_id, workspace_id)
+    if opened is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Archive not found for workspace {workspace_id} in operation {operation_id}",
         )
-
-    return FileResponse(
-        path=archive_path,
-        filename=archive_path.name,
+    handle, filename = opened
+    return StreamingResponse(
+        _iter_archive(handle),
         media_type="application/x-7z-compressed",
+        headers={
+            "Content-Disposition": _attachment_header(filename),
+            "Content-Length": str(os.fstat(handle.fileno()).st_size),
+        },
+        background=BackgroundTask(handle.close),
     )
 
 
-@router.delete("/bulk-export/{operation_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/bulk-export/{operation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        404: {"description": "Operation not found"},
+        409: {"description": "Operation is still running"},
+    },
+)
 def delete_bulk_export(
     operation_id: str,
     export_service: ExportService = Depends(get_export_service),
 ) -> Response:
     """Remove a finished bulk export's archives before they expire."""
-    if not export_service.delete_bulk_export(operation_id):
+    outcome = export_service.delete_bulk_export(operation_id)
+    if outcome == DeleteOutcome.NOT_FOUND:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Operation {operation_id} not found",
         )
+    if outcome == DeleteOutcome.RUNNING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Operation {operation_id} is still running",
+        )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def prune_bulk_exports() -> None:
+    """Remove expired bulk exports for every workspaces root (periodic task)."""
+    for service in list(_export_services.values()):
+        service.prune_stale_bulk_exports()
+
+
+def clear_bulk_exports() -> None:
+    """Remove every bulk export archive (shutdown)."""
+    for service in list(_export_services.values()):
+        service.clear_bulk_exports()
 
 
 # ==================== Import Endpoints ====================

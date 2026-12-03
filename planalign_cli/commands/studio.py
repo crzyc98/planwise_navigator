@@ -6,6 +6,7 @@ Starts both the FastAPI backend and the React/Vite frontend.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import shutil
@@ -15,19 +16,23 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
-from planalign_api.token_policy import api_token_problem
+from planalign_api.trusted_hosts import LOOPBACK_HOSTS
+
+if TYPE_CHECKING:
+    from planalign_api.config import APISettings
 
 console = Console()
 
-_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+_LOOPBACK_HOSTS = LOOPBACK_HOSTS
 _WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]"}
-_TRUE_VALUES = {"1", "true", "yes", "on"}
 
 
 def _repair_workspaces_on_startup() -> None:
@@ -283,22 +288,46 @@ def _url_host(bind_host: str) -> str:
     return bind_host
 
 
-def _validate_configured_api_token() -> None:
-    """Fail fast if PLANALIGN_API_TOKEN is set but too short or easy to guess."""
-    problem = api_token_problem(os.environ.get("PLANALIGN_API_TOKEN"))
-    if problem is None:
-        return
-    console.print(f"[red]{escape(problem)}[/red]")
-    raise SystemExit(1)
+def _load_api_settings(bind_host: str, env_file: Path) -> "APISettings":
+    """Read the API settings as the API process will, or exit on invalid ones.
+
+    Uses the same environment and .env file, so the token check and the docs
+    rule match the API exactly.
+    """
+    try:
+        from planalign_api.config import APISettings
+
+        return APISettings(_env_file=env_file, host=bind_host)  # type: ignore[call-arg]
+    except ValidationError as exc:
+        for error in exc.errors():
+            console.print(f"[red]{escape(str(error['msg']))}[/red]")
+        raise SystemExit(1) from exc
 
 
-def _api_docs_served(bind_host: str) -> bool:
-    """Mirror the API rule: docs are on locally without a token, or when enabled."""
-    enabled = os.environ.get("PLANALIGN_API_DOCS_ENABLED", "").strip().lower()
-    if enabled in _TRUE_VALUES:
-        return True
-    token_set = os.environ.get("PLANALIGN_API_TOKEN") is not None
-    return bind_host in _LOOPBACK_HOSTS and not token_set
+def _api_trusted_proxies(bind_host: str, configured: str | None) -> str | None:
+    """Add a specific non-loopback bind address to PLANALIGN_API_TRUSTED_PROXIES.
+
+    Bound to a LAN address, the API sees Studio's Vite proxy (on this machine)
+    connect from that address, not loopback. Trusting it, and only it, lets the
+    API read each browser's address from the proxy's X-Forwarded-For.
+    """
+    host = bind_host.strip("[]")
+    if host in _LOOPBACK_HOSTS or bind_host in _WILDCARD_HOSTS:
+        return configured
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return configured
+    if configured is None or not configured.strip():
+        return host
+    try:
+        parsed = json.loads(configured)
+    except json.JSONDecodeError:
+        parsed = None
+    if isinstance(parsed, list):
+        return configured if host in parsed else json.dumps([*parsed, host])
+    entries = [item.strip() for item in configured.split(",")]
+    return configured if host in entries else f"{configured},{host}"
 
 
 def _frontend_env(bind_host: str, api_port: int, display_host: str) -> dict[str, str]:
@@ -404,12 +433,12 @@ def launch_studio(
         no_browser: Don't open browser automatically
         verbose: Show detailed output from both servers
     """
-    _validate_configured_api_token()
     bind_host = _resolve_bind_host(host)
     display_host = _url_host(bind_host)
     # studio.py is at planalign_cli/commands/studio.py
     # Go up 3 levels: commands/ -> planalign_cli/ -> project_root/
     project_root = Path(__file__).parent.parent.parent
+    api_settings = _load_api_settings(bind_host, project_root / ".env")
     api_dir = project_root / "planalign_api"
     frontend_dir = project_root / "planalign_studio"
 
@@ -471,6 +500,11 @@ def launch_studio(
                 _studio_cors_origins(display_host, frontend_port),
             )
             _print_allowed_origins(bind_host, api_env["PLANALIGN_API_CORS_ORIGINS"])
+            trusted_proxies = _api_trusted_proxies(
+                bind_host, api_env.get("PLANALIGN_API_TRUSTED_PROXIES")
+            )
+            if trusted_proxies:
+                api_env["PLANALIGN_API_TRUSTED_PROXIES"] = trusted_proxies
 
             # On Windows, use planalign_api.run which sets ProactorEventLoop
             # before uvicorn creates its event loop (required for subprocess support)
@@ -540,7 +574,7 @@ def launch_studio(
                 raise SystemExit(1)
 
             console.print(f"[green]  API bound to {bind_host}:{api_port}[/green]")
-            if _api_docs_served(bind_host):
+            if api_settings.serves_docs:
                 console.print(
                     f"[dim]    Docs: http://{display_host}:{api_port}/api/docs[/dim]"
                 )

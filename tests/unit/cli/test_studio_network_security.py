@@ -46,12 +46,12 @@ def test_loopback_and_authenticated_bindings_do_not_warn(monkeypatch, capsys) ->
 
 @pytest.mark.parametrize("bad_token", ["", "   ", "too-short-tok"])
 def test_studio_rejects_invalid_api_token_before_launch(
-    monkeypatch, capsys, bad_token: str
+    monkeypatch, capsys, tmp_path, bad_token: str
 ) -> None:
     monkeypatch.setenv("PLANALIGN_API_TOKEN", bad_token)
 
     with pytest.raises(SystemExit) as exc_info:
-        studio._validate_configured_api_token()
+        studio._load_api_settings("127.0.0.1", tmp_path / ".env")
 
     assert exc_info.value.code == 1
     out = capsys.readouterr().out
@@ -61,12 +61,13 @@ def test_studio_rejects_invalid_api_token_before_launch(
         assert bad_token.strip() not in out
 
 
-def test_studio_accepts_unset_or_valid_api_token(monkeypatch) -> None:
+def test_studio_accepts_unset_or_valid_api_token(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
-    studio._validate_configured_api_token()
+    assert studio._load_api_settings("127.0.0.1", tmp_path / ".env").api_token is None
 
     monkeypatch.setenv("PLANALIGN_API_TOKEN", "test-studio-api-token")
-    studio._validate_configured_api_token()
+    settings = studio._load_api_settings("127.0.0.1", tmp_path / ".env")
+    assert settings.api_token == "test-studio-api-token"
 
 
 def test_vite_config_uses_safe_host_defaults_and_explicit_allowlist() -> None:

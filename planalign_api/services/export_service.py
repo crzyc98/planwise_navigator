@@ -15,9 +15,9 @@ import stat
 import tempfile
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, BinaryIO, Dict, List, Optional, Tuple
 
 import py7zr
 
@@ -35,6 +35,11 @@ from ..models.export import (
     ImportStatus,
     ImportValidationResponse,
     ManifestContents,
+)
+from .bulk_export_store import (
+    BULK_EXPORT_MAX_AGE_SECONDS,
+    BulkExportStore,
+    DeleteOutcome,
 )
 from .import_service import sanitize_parquet_index
 from .imported_workspace import prepare_imported_workspace
@@ -55,13 +60,9 @@ MAX_IMPORT_SIZE_BYTES = 1 * 1024 * 1024 * 1024
 # Current manifest schema version
 MANIFEST_VERSION = "1.0"
 
-# Private temporary directory prefixes. Bulk-export archives stay available for
-# download until they expire or DELETE removes them; at most
-# BULK_EXPORT_MAX_RETAINED finished operations are kept at once.
+# Private temporary directory prefix for single exports. Bulk exports live in
+# BulkExportStore (bulk_export_store.py).
 SINGLE_EXPORT_DIR_PREFIX = "planalign_export_"
-BULK_EXPORT_DIR_PREFIX = "planalign_bulk_export_"
-BULK_EXPORT_MAX_AGE_SECONDS = 3600
-BULK_EXPORT_MAX_RETAINED = 10
 
 
 def normalize_extracted_permissions(root: Path) -> None:
@@ -226,13 +227,10 @@ class ExportService:
         """
         self.storage = storage
         self.settings = settings or get_settings()
-        self._bulk_export_operations: Dict[str, BulkExportStatus] = {}
-        self._bulk_export_dirs: Dict[str, Path] = {}
-        self._bulk_export_created_at: Dict[str, datetime] = {}
+        self.bulk_exports = BulkExportStore()
         self._bulk_import_operations: Dict[str, BulkImportStatus] = {}
         self._bulk_import_created_at: Dict[str, datetime] = {}
         self._bulk_import_terminal_at: Dict[str, datetime] = {}
-        self._export_temp_files: Dict[str, Dict[str, Path]] = {}
 
     def _prune_bulk_import_operations(self, now: Optional[datetime] = None) -> None:
         """Remove expired/old terminal imports while retaining active imports."""
@@ -875,199 +873,71 @@ class ExportService:
 
     # ==================== Bulk Operations ====================
 
-    def _prune_expired_bulk_export_ops(self, cutoff: datetime) -> None:
-        """Clean up finished bulk-export operations created before ``cutoff``.
-
-        Beyond that, only the newest BULK_EXPORT_MAX_RETAINED finished
-        operations are kept, so repeated exports cannot fill the disk.
-        """
-        finished = sorted(
-            (created_at, op_id)
-            for op_id, created_at in self._bulk_export_created_at.items()
-            if not self._bulk_export_in_progress(op_id)
-        )
-        excess = len(finished) - BULK_EXPORT_MAX_RETAINED
-        for index, (created_at, op_id) in enumerate(finished):
-            if created_at < cutoff or index < excess:
-                self.cleanup_bulk_export(op_id)
-
-    def _bulk_export_in_progress(self, operation_id: str) -> bool:
-        op = self._bulk_export_operations.get(operation_id)
-        return op is not None and op.status == BulkOperationStatus.IN_PROGRESS
-
     def prune_stale_bulk_exports(
         self, max_age_seconds: float = BULK_EXPORT_MAX_AGE_SECONDS
     ) -> None:
-        """Remove bulk exports older than ``max_age_seconds``, downloaded or not.
-
-        Also removes leftover ``planalign_bulk_export_*`` directories in the
-        system temp directory, e.g. from before a server restart.
-        """
-        cutoff = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
-        self._prune_expired_bulk_export_ops(cutoff)
-        active = set(self._bulk_export_dirs.values())
-        root = Path(tempfile.gettempdir())
-        for candidate in root.glob(f"{BULK_EXPORT_DIR_PREFIX}*"):
-            if candidate in active or candidate.is_symlink() or not candidate.is_dir():
-                continue
-            try:
-                stale = candidate.stat().st_mtime < cutoff.timestamp()
-            except FileNotFoundError:
-                continue
-            if stale:
-                shutil.rmtree(candidate, ignore_errors=True)
+        """Remove expired bulk exports and leftover temp directories."""
+        self.bulk_exports.prune(max_age_seconds)
 
     def start_bulk_export(self, workspace_ids: List[str]) -> BulkExportStatus:
-        """Start a bulk export operation.
-
-        Args:
-            workspace_ids: List of workspace UUIDs to export
-
-        Returns:
-            BulkExportStatus with operation ID for tracking
-        """
-        self.prune_stale_bulk_exports()
-        operation_id = str(uuid.uuid4())
-        status = BulkExportStatus(
-            operation_id=operation_id,
-            status=BulkOperationStatus.PENDING,
-            total=len(workspace_ids),
-            completed=0,
-            results=[],
-        )
-        self._bulk_export_operations[operation_id] = status
-        self._bulk_export_created_at[operation_id] = datetime.now(timezone.utc)
-        self._export_temp_files[operation_id] = {}
-        return status
+        """Register a pending bulk export and return its status."""
+        self.bulk_exports.prune()
+        return self.bulk_exports.start(str(uuid.uuid4()), len(workspace_ids))
 
     def execute_bulk_export(
         self, operation_id: str, workspace_ids: List[str]
     ) -> BulkExportStatus:
-        """Execute bulk export operation.
-
-        This should be called after start_bulk_export to actually perform the exports.
-
-        Args:
-            operation_id: Operation ID from start_bulk_export
-            workspace_ids: List of workspace UUIDs to export
-
-        Returns:
-            Updated BulkExportStatus
-        """
-        status = self._bulk_export_operations.get(operation_id)
-        if status is None:
-            raise ValueError(f"Operation not found: {operation_id}")
-
-        status.status = BulkOperationStatus.IN_PROGRESS
-
-        # Create one private temp directory for this operation
-        export_dir = Path(tempfile.mkdtemp(prefix=BULK_EXPORT_DIR_PREFIX))
-        self._bulk_export_dirs[operation_id] = export_dir
-
+        """Export each workspace into the operation's private directory."""
+        export_dir = self.bulk_exports.begin(operation_id)
+        succeeded = True
         for workspace_id in workspace_ids:
-            workspace = None
-            try:
-                # Get workspace name for status update
-                workspace = self.storage.get_workspace(workspace_id)
-                if workspace:
-                    status.current_workspace = workspace.name
+            result, archive = self._export_for_bulk(
+                operation_id, workspace_id, export_dir
+            )
+            succeeded = succeeded and result.status == ExportStatus.SUCCESS
+            self.bulk_exports.add_result(operation_id, result, archive)
+        return self.bulk_exports.finish(operation_id, succeeded)
 
-                # Export workspace
-                archive_path, result = self.export_workspace(workspace_id, export_dir)
-
-                if result.status == ExportStatus.SUCCESS:
-                    self._export_temp_files[operation_id][workspace_id] = archive_path
-
-                status.results.append(result)
-
-            except Exception as e:
-                logger.exception(f"Failed to export workspace {workspace_id}")
-                status.results.append(
-                    ExportResult(
-                        workspace_id=workspace_id,
-                        workspace_name=workspace.name if workspace else "Unknown",
-                        status=ExportStatus.FAILED,
-                        error=str(e),
-                    )
-                )
-
-            status.completed += 1
-
-        status.current_workspace = None
-        status.status = (
-            BulkOperationStatus.COMPLETED
-            if all(r.status == ExportStatus.SUCCESS for r in status.results)
-            else BulkOperationStatus.FAILED
-        )
-
-        if not self._export_temp_files.get(operation_id):
-            shutil.rmtree(export_dir, ignore_errors=True)
-            self._bulk_export_dirs.pop(operation_id, None)
-
-        return status
+    def _export_for_bulk(
+        self, operation_id: str, workspace_id: str, export_dir: Path
+    ) -> Tuple[ExportResult, Optional[Path]]:
+        workspace = None
+        try:
+            workspace = self.storage.get_workspace(workspace_id)
+            if workspace:
+                self.bulk_exports.set_current(operation_id, workspace.name)
+            archive_path, result = self.export_workspace(workspace_id, export_dir)
+        except Exception as e:
+            logger.exception(f"Failed to export workspace {workspace_id}")
+            return (
+                ExportResult(
+                    workspace_id=workspace_id,
+                    workspace_name=workspace.name if workspace else "Unknown",
+                    status=ExportStatus.FAILED,
+                    error=str(e),
+                ),
+                None,
+            )
+        ok = result.status == ExportStatus.SUCCESS
+        return result, archive_path if ok else None
 
     def get_bulk_export_status(self, operation_id: str) -> Optional[BulkExportStatus]:
-        """Get status of a bulk export operation.
+        """A copy of a bulk export's status, or None if unknown or expired."""
+        return self.bulk_exports.status(operation_id)
 
-        Args:
-            operation_id: Operation ID to check
-
-        Returns:
-            BulkExportStatus or None if not found or expired
-        """
-        self.prune_stale_bulk_exports()
-        return self._bulk_export_operations.get(operation_id)
-
-    def get_export_archive_path(
+    def open_bulk_export_archive(
         self, operation_id: str, workspace_id: str
-    ) -> Optional[Path]:
-        """Get path to exported archive for download.
+    ) -> Optional[Tuple[BinaryIO, str]]:
+        """Open one workspace's archive for download, with its file name."""
+        return self.bulk_exports.open_archive(operation_id, workspace_id)
 
-        Args:
-            operation_id: Bulk export operation ID
-            workspace_id: Workspace ID within the operation
+    def delete_bulk_export(self, operation_id: str) -> DeleteOutcome:
+        """Remove a finished bulk export's archives."""
+        return self.bulk_exports.delete(operation_id)
 
-        Returns:
-            Path to archive file or None if not found or expired
-        """
-        self.prune_stale_bulk_exports()
-        operation_files = self._export_temp_files.get(operation_id)
-        if operation_files:
-            return operation_files.get(workspace_id)
-        return None
-
-    def delete_bulk_export(self, operation_id: str) -> bool:
-        """Remove a finished bulk export's archives; False if unknown or running."""
-        known = operation_id in self._bulk_export_operations
-        if not known or self._bulk_export_in_progress(operation_id):
-            return False
-        self.cleanup_bulk_export(operation_id)
-        return True
-
-    def cleanup_bulk_export(self, operation_id: str) -> None:
-        """Clean up temporary files and directory from bulk export.
-
-        Args:
-            operation_id: Operation ID to clean up
-        """
-        export_dir = self._bulk_export_dirs.pop(operation_id, None)
-        if export_dir is not None:
-            shutil.rmtree(export_dir, ignore_errors=True)
-
-        # Remove any remaining temp files tracked outside export_dir
-        remaining = self._export_temp_files.pop(operation_id, None)
-        if remaining:
-            for path in remaining.values():
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    logger.warning(
-                        "Could not remove bulk export file %s", path, exc_info=True
-                    )
-
-        # Remove from operations dicts
-        self._bulk_export_operations.pop(operation_id, None)
-        self._bulk_export_created_at.pop(operation_id, None)
+    def clear_bulk_exports(self) -> None:
+        """Remove every bulk export (shutdown)."""
+        self.bulk_exports.clear()
 
     def start_bulk_import(self, file_count: int) -> BulkImportStatus:
         """Start a bulk import operation.

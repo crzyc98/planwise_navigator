@@ -7,6 +7,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
@@ -260,7 +261,7 @@ def test_api_docs_and_openapi_require_token_when_configured(
 def test_api_docs_and_openapi_remain_open_without_configured_token(
     client_factory, path: str
 ) -> None:
-    client = client_factory(None)
+    client = TestClient(client_factory(None).app, client=("127.0.0.1", 50000))
 
     response = client.get(path)
 

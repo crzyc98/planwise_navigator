@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 import planalign_api.config as api_config
 from planalign_api.main import create_app
 from planalign_api.sessions import get_session_store
-from planalign_api.sign_in_throttle import get_sign_in_throttle
+from planalign_api.token_throttle import get_token_throttle
 
 
 @pytest.fixture()
@@ -19,7 +19,7 @@ def client_factory(tmp_path, monkeypatch):
         api_token: str | None, *, raise_server_exceptions: bool = True
     ) -> TestClient:
         get_session_store().clear()
-        get_sign_in_throttle().clear()
+        get_token_throttle().clear()
         monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
         if api_token is not None:
             monkeypatch.setenv("PLANALIGN_API_TOKEN", api_token)

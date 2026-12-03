@@ -12,11 +12,10 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from .origins import normalize_origin
 from .token_policy import api_token_problem
-from .trusted_hosts import normalize_host
+from .trusted_hosts import LOOPBACK_HOSTS, normalize_host
 
 logger = logging.getLogger(__name__)
 
-_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _WILDCARD_BIND_HOSTS = {"0.0.0.0", "::", "[::]", ""}
 
 
@@ -252,8 +251,12 @@ class APISettings(BaseSettings):
 
     @property
     def serves_docs(self) -> bool:
-        """Whether the API docs pages and OpenAPI schema are served."""
-        local_open = self.api_token is None and self.host in _LOOPBACK_HOSTS
+        """Whether the API docs pages and OpenAPI schema are registered.
+
+        Without PLANALIGN_API_DOCS_ENABLED they are also served only to
+        loopback clients (checked per request in main.py).
+        """
+        local_open = self.api_token is None and self.host in LOOPBACK_HOSTS
         return self.docs_enabled or local_open
 
     @property
@@ -272,7 +275,7 @@ class APISettings(BaseSettings):
     @model_validator(mode="after")
     def validate_network_security(self) -> "APISettings":
         """Flag unauthenticated remote bindings."""
-        if self.host not in _LOOPBACK_HOSTS and not self.api_token:
+        if self.host not in LOOPBACK_HOSTS and not self.api_token:
             logger.warning(
                 "SECURITY WARNING: PlanAlign API is bound to non-loopback host %s "
                 "without PLANALIGN_API_TOKEN; all API routes are unauthenticated.",

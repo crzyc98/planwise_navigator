@@ -7,15 +7,15 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from ..auth import (
-    _tokens_match,
+    check_supplied_token,
     is_request_authenticated,
     require_allowed_origin,
+    too_many_attempts_error,
 )
 from ..config import APISettings, get_settings
 from ..models.auth import SessionSignInRequest, SessionStatusResponse
 from ..session_sockets import end_session_websockets
 from ..sessions import SESSION_COOKIE_NAME, get_session_store, token_digest
-from ..sign_in_throttle import client_address, get_sign_in_throttle
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -65,28 +65,20 @@ def _cookie_secure(request: Request, settings: APISettings) -> bool:
 
 
 _INVALID_TOKEN_DETAIL = "Invalid PlanAlign API token."
-_TOO_MANY_ATTEMPTS_DETAIL = "Too many sign-in attempts. Try again shortly."
 
 
 def _verify_sign_in_token(
-    supplied_token: str, expected_token: str, client: str
+    request: Request, supplied_token: str, expected_token: str
 ) -> None:
-    """Check the token, refusing addresses locked out after repeated failures."""
-    throttle = get_sign_in_throttle()
-    retry_after = throttle.retry_after(client)
-    if retry_after is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=_TOO_MANY_ATTEMPTS_DETAIL,
-            headers={"Retry-After": str(retry_after), "Cache-Control": "no-store"},
-        )
-    if not _tokens_match(supplied_token, expected_token):
-        throttle.record_failure(client)
+    """Check the token through the shared per-client token throttle."""
+    result = check_supplied_token(request, supplied_token, expected_token)
+    if result.retry_after is not None:
+        raise too_many_attempts_error(result.retry_after)
+    if not result.valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=_INVALID_TOKEN_DETAIL,
         )
-    throttle.record_success(client)
 
 
 @router.get("/session", response_model=SessionStatusResponse)
@@ -122,7 +114,7 @@ def create_session(
     if expected_token is None:
         return response
 
-    _verify_sign_in_token(body.token, expected_token, client_address(request, settings))
+    _verify_sign_in_token(request, body.token, expected_token)
 
     store = get_session_store()
     existing_session_id = request.cookies.get(SESSION_COOKIE_NAME)

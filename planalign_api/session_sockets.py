@@ -49,7 +49,11 @@ def end_session_websockets(session_id: str | None) -> None:
     with _lock:
         watches = list(_session_watches.get(session_id, ()))
     for watch in watches:
-        watch.loop.call_soon_threadsafe(watch.ended.set)
+        try:
+            watch.loop.call_soon_threadsafe(watch.ended.set)
+        except RuntimeError:
+            # The socket's event loop has closed; nothing left to wake.
+            logger.debug("Skipped a WebSocket whose event loop is closed")
 
 
 def _register(session_id: str | None, watch: _SocketWatch) -> None:
@@ -85,7 +89,8 @@ async def _wait_until_unauthenticated(
 
 
 async def _close_session_ended(websocket: WebSocket) -> None:
-    if websocket.application_state != WebSocketState.CONNECTED:
+    """Close with 4401, also before accept (the handshake is then refused)."""
+    if websocket.application_state == WebSocketState.DISCONNECTED:
         return
     try:
         await websocket.close(
@@ -106,10 +111,24 @@ async def run_while_authenticated(
     session_id = websocket_session_id(websocket)
     watch = _SocketWatch(loop=asyncio.get_running_loop(), ended=asyncio.Event())
     _register(session_id, watch)
+    try:
+        # A sign-out between the handshake check and registration would not
+        # have woken this watch, so check once more before the handler runs.
+        if not is_websocket_authenticated(websocket):
+            handler.close()
+            await _close_session_ended(websocket)
+            return
+        await _run_guarded(websocket, handler, watch.ended)
+    finally:
+        _unregister(session_id, watch)
+
+
+async def _run_guarded(
+    websocket: WebSocket, handler: Coroutine[Any, Any, None], ended: asyncio.Event
+) -> None:
+    """Run handler until it ends or its credentials do, whichever is first."""
     handler_task = asyncio.ensure_future(handler)
-    guard_task = asyncio.ensure_future(
-        _wait_until_unauthenticated(websocket, watch.ended)
-    )
+    guard_task = asyncio.ensure_future(_wait_until_unauthenticated(websocket, ended))
     try:
         await asyncio.wait(
             {handler_task, guard_task}, return_when=asyncio.FIRST_COMPLETED
@@ -122,6 +141,7 @@ async def run_while_authenticated(
         await _close_session_ended(websocket)
         logger.info("Closed a WebSocket whose session ended")
     finally:
-        _unregister(session_id, watch)
         guard_task.cancel()
         handler_task.cancel()
+        # Let the handler's own cleanup (unsubscribe, disconnect) finish.
+        await asyncio.wait({guard_task, handler_task})

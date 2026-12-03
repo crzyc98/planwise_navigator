@@ -28,8 +28,8 @@ from planalign_api.services.calibration_temp import (
     calibration_database_prefix,
     find_orphaned_calibration_databases,
 )
+from planalign_api.services.bulk_export_store import BULK_EXPORT_DIR_PREFIX
 from planalign_api.services.export_service import (
-    BULK_EXPORT_DIR_PREFIX,
     ExportService,
     MANIFEST_VERSION,
     SINGLE_EXPORT_DIR_PREFIX,
@@ -201,11 +201,10 @@ def test_bulk_export_prunes_stale_undownloaded_directories_on_new_start(
     # Create an abandoned in-memory operation aged > 24h
     old_op = service.start_bulk_export([ws.id])
     service.execute_bulk_export(old_op.operation_id, [ws.id])
-    old_dir = service._bulk_export_dirs[old_op.operation_id]
-    assert old_dir.exists()
-    service._bulk_export_created_at[old_op.operation_id] = datetime.now(
-        timezone.utc
-    ) - timedelta(hours=25)
+    old_export = service.bulk_exports._exports[old_op.operation_id]
+    old_dir = old_export.export_dir
+    assert old_dir is not None and old_dir.exists()
+    old_export.finished_at = datetime.now(timezone.utc) - timedelta(hours=25)
 
     # Also create an orphaned disk-only directory (e.g. from before a restart) aged > 24h
     disk_orphan = Path(tempfile.mkdtemp(prefix=BULK_EXPORT_DIR_PREFIX, dir=temp_root))

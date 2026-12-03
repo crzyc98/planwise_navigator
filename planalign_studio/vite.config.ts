@@ -36,15 +36,17 @@ export default defineConfig(({ mode }) => {
           '/api': {
             target: `http://${proxyHost}:${apiPort}`,
             changeOrigin: true,
-            // Append the browser's address to X-Forwarded-For so the API's
-            // per-address sign-in throttling sees each browser, not this proxy.
+            // Send the browser's own address as X-Forwarded-For, replacing any
+            // value the browser sent, so the API's per-client token throttling
+            // sees each browser rather than this proxy.
             configure: (proxy) => {
               proxy.on('proxyReq', (proxyReq, req) => {
                 const address = req.socket.remoteAddress;
-                if (!address) return;
-                const prior = req.headers['x-forwarded-for'];
-                const chain = Array.isArray(prior) ? prior.join(', ') : prior;
-                proxyReq.setHeader('X-Forwarded-For', chain ? `${chain}, ${address}` : address);
+                if (address) {
+                  proxyReq.setHeader('X-Forwarded-For', address);
+                } else {
+                  proxyReq.removeHeader('X-Forwarded-For');
+                }
               });
             },
           },

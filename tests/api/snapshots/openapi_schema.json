@@ -24906,6 +24906,12 @@
           "204": {
             "description": "Successful Response"
           },
+          "404": {
+            "description": "Operation not found"
+          },
+          "409": {
+            "description": "Operation is still running"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -24966,7 +24972,7 @@
     },
     "/api/workspaces/bulk-export/{operation_id}/download/{workspace_id}": {
       "get": {
-        "description": "Download an individual archive from a bulk export operation.\n\nEach workspace in a bulk export generates its own archive. Archives can be\ndownloaded again until they expire (one hour) or the operation is deleted.",
+        "description": "Download an individual archive from a bulk export operation.\n\nEach workspace in a bulk export generates its own archive. Archives can be\ndownloaded again until an hour after the export finished, or until the\noperation is deleted.",
         "operationId": "download_bulk_export_api_workspaces_bulk_export__operation_id__download__workspace_id__get",
         "parameters": [
           {
