@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shutil
@@ -17,7 +18,7 @@ import yaml
 
 from planalign_core.constants import DATABASE_FILENAME
 
-from ...models.studio_config import validate_studio_config_values
+from ...models.studio_config import validate_studio_config
 from ...storage.workspace_storage import WorkspaceStorage
 from ..child_env import build_child_env
 from ..client_paths import workspace_paths
@@ -36,10 +37,12 @@ from .output_parser import SimulationOutputParser
 from .subprocess_utils import create_subprocess, wait_subprocess
 
 if TYPE_CHECKING:
+    from planalign_fit.pack import ParameterPack
     from planalign_orchestrator.exceptions import ConfigurationError
 
 logger = logging.getLogger(__name__)
 CANCEL_GRACE_SECONDS = 5.0
+PACK_DIRNAME = "param_pack"
 
 
 class ActiveProcessRegistry:
@@ -313,9 +316,9 @@ def _census_error(
 def validate_run_config(
     config: Dict[str, Any], scenario_id: str, workspace_id: str
 ) -> None:
-    """Validate identifiers and bounded options before writing a run config."""
+    """Validate a run config with the full Studio model before writing it."""
     try:
-        validate_studio_config_values(config)
+        validate_studio_config(config)
     except ValueError as exc:
         raise _census_error(
             str(exc), scenario_id, {"workspace_id": workspace_id}
@@ -405,7 +408,9 @@ def write_seeds(
 
 def scenario_pack_seeds(scenario_path: Path) -> Optional[Path]:
     """The seeds of the parameter pack applied to a scenario, if any (#588)."""
-    seeds = scenario_path / "param_pack" / "seeds"
+    if applied_pack(scenario_path) is None:
+        return None
+    seeds = scenario_path / PACK_DIRNAME / "seeds"
     return seeds if seeds.is_dir() else None
 
 
@@ -418,17 +423,60 @@ def stamp_pack_provenance(config: Dict[str, Any], scenario_path: Path) -> None:
     run that uses fitted seeds always records which pack they came from.
     """
     from planalign_fit.apply import provenance_block
-    from planalign_fit.pack import PackError, load_pack
 
-    pack_dir = scenario_path / "param_pack"
-    if not (pack_dir / "manifest.json").is_file():
+    pack = applied_pack(scenario_path)
+    if pack is None:
         return
+    config["param_pack"] = provenance_block(
+        pack.manifest, pack=pack, pack_dir=scenario_path / PACK_DIRNAME
+    )
+
+
+def applied_pack(scenario_path: Path) -> Optional[ParameterPack]:
+    """The parameter pack Studio applied to this scenario, if any.
+
+    A ``param_pack`` folder is used only when the scenario's record says a
+    pack was applied (``provenance.source == "param_pack"``, written by the
+    apply endpoint) and the folder still holds that same, unmodified pack.
+    """
+    from planalign_fit.pack import PackError, load_pack, verify_pack
+
+    pack_dir = scenario_path / PACK_DIRNAME
+    if not (pack_dir / "manifest.json").is_file():
+        return None
+    recorded = _recorded_pack_fingerprint(scenario_path)
+    if recorded is None:
+        logger.warning(
+            "Ignoring parameter pack in scenario %s: no applied pack is recorded",
+            scenario_path.name,
+        )
+        return None
     try:
         pack = load_pack(pack_dir)
     except PackError as exc:
         logger.warning("Could not read parameter pack for %s: %s", scenario_path, exc)
-        return
-    config["param_pack"] = provenance_block(pack.manifest, pack=pack, pack_dir=pack_dir)
+        return None
+    if pack.manifest.fingerprint != recorded or not verify_pack(pack):
+        logger.warning(
+            "Ignoring parameter pack in scenario %s: it differs from the applied pack",
+            scenario_path.name,
+        )
+        return None
+    return pack
+
+
+def _recorded_pack_fingerprint(scenario_path: Path) -> Optional[str]:
+    """``pack_fingerprint`` from the scenario record's pack-apply provenance."""
+    try:
+        record = json.loads((scenario_path / "scenario.json").read_text("utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not read scenario record %s: %s", scenario_path.name, exc)
+        return None
+    provenance = record.get("provenance") if isinstance(record, dict) else None
+    if not isinstance(provenance, dict) or provenance.get("source") != "param_pack":
+        return None
+    fingerprint = provenance.get("pack_fingerprint")
+    return fingerprint if isinstance(fingerprint, str) and fingerprint else None
 
 
 def prepare_dbt_project(run_dir: Path) -> Path:

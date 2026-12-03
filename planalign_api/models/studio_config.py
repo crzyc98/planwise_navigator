@@ -25,6 +25,7 @@ from pydantic import (
     ConfigDict,
     GetJsonSchemaHandler,
     ValidateAs,
+    ValidationError,
     WrapSerializer,
     model_validator,
 )
@@ -402,6 +403,36 @@ class StudioConfig(PartialConfig):
     def _validate_config_identifiers(self) -> "StudioConfig":
         validate_studio_config_values(self.model_dump(exclude_unset=True))
         return self
+
+
+_MAX_REPORTED_ERRORS = 5
+
+
+def validate_studio_config(config: Mapping[str, Any]) -> None:
+    """Validate a whole config read from disk with the field-typed model.
+
+    Workspace base configs and run configs (including ones pulled through sync
+    or imported from an archive) get the same checks as scenario edits made
+    through the API. Unknown keys are kept, as everywhere in ``StudioConfig``.
+
+    Raises:
+        ValueError: Naming each failing field, without echoing its value.
+    """
+    try:
+        StudioConfig.model_validate(config)
+    except ValidationError as exc:
+        raise ValueError(_describe(exc)) from exc
+
+
+def _describe(exc: ValidationError) -> str:
+    errors = exc.errors(include_url=False, include_input=False, include_context=False)
+    shown = [
+        f"{'.'.join(str(part) for part in error['loc']) or 'config'}: {error['msg']}"
+        for error in errors[:_MAX_REPORTED_ERRORS]
+    ]
+    hidden = len(errors) - len(shown)
+    suffix = f" (and {hidden} more)" if hidden > 0 else ""
+    return "Invalid configuration: " + "; ".join(shown) + suffix
 
 
 def _as_overrides(config: StudioConfig) -> dict[str, Any]:

@@ -35,7 +35,7 @@ from ..services.path_guard import is_safe_path_component
 from ..storage.workspace_storage import WorkspaceStorage
 from ..models.run_health import RunHealthReport
 from ..models.scenario import Scenario
-from ..models.studio_config import validate_studio_config_values
+from ..models.studio_config import validate_studio_config
 from ..models.workspace import Workspace
 from ..models.census_tie_out import CensusTieOut
 from ..services.census_tie_out import CensusTieOutService
@@ -224,7 +224,7 @@ def start_simulation(
             detail="Failed to load scenario configuration",
         )
     try:
-        validate_studio_config_values(config)
+        validate_studio_config(config)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

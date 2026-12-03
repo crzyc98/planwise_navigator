@@ -29,6 +29,7 @@ except ImportError:
     GitCommandError = Exception  # type: ignore[assignment,misc]
     InvalidGitRepositoryError = Exception  # type: ignore[assignment,misc]
 
+from .git_refs import validate_branch_name
 from .remote_policy import RemotePolicyError, redact_remote_url, validate_remote_url
 from ..config import get_settings
 from ..models.sync import (
@@ -469,6 +470,10 @@ class SyncService:
                 normalized_url = validate_remote_url(remote_url, get_settings())
             except RemotePolicyError as e:
                 raise SyncValidationError(f"Remote URL rejected: {e}") from e
+            try:
+                validate_branch_name(branch)
+            except ValueError as e:
+                raise SyncValidationError(str(e)) from e
 
             if not self.is_initialized():
                 self._repo = Repo.init(self.workspaces_root)

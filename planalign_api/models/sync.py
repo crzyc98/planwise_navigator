@@ -5,6 +5,7 @@ from typing import List, Literal, Optional
 
 from pydantic import Field, field_validator
 from .base import APIModel
+from ..services.git_refs import validate_branch_name
 from ..services.remote_policy import redact_remote_url
 
 
@@ -27,6 +28,8 @@ class SyncConfig(APIModel):
     def _strip_remote_credentials(cls, value: Optional[str]) -> Optional[str]:
         """Never retain embedded credentials in sync configuration."""
         return redact_remote_url(value)
+
+    _check_branch = field_validator("branch")(validate_branch_name)
 
 
 class SyncStatus(APIModel):
@@ -101,6 +104,8 @@ class SyncInitRequest(APIModel):
     )
     branch: str = Field(default="main", description="Branch to use")
     auto_sync: bool = Field(default=False, description="Enable auto-sync")
+
+    _check_branch = field_validator("branch")(validate_branch_name)
 
 
 class WorkspaceSyncInfo(APIModel):

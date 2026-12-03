@@ -77,36 +77,72 @@ def wait_for_group_exit(pgid: int, grace: float = CANCEL_GRACE_SECONDS) -> None:
                 logger.warning("Process group %s did not exit after SIGKILL", pgid)
                 return
             if now >= kill_at:
-                os.killpg(pgid, signal.SIGKILL)
+                _kill_exiting_group(pgid)
             time.sleep(_POLL_SECONDS)
     except ProcessLookupError:
         return
 
 
+def _kill_exiting_group(pgid: int) -> None:
+    """SIGKILL the group; EPERM while members exit means "poll again"."""
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except PermissionError:
+        logger.debug("Process group %s is still exiting", pgid)
+
+
 def terminate_group(
     process: subprocess.Popen[Any], grace: float = CANCEL_GRACE_SECONDS
 ) -> None:
-    """SIGTERM the process's group, SIGKILL it after ``grace``, and reap it."""
+    """SIGTERM the process's group, SIGKILL it after ``grace``, and reap it.
+
+    The group is signalled only while the leader is unreaped. A leader that
+    was already reaped is left alone, since its pid may now belong to another
+    process.
+    """
     try:
         if not IS_POSIX:
             _terminate_leader(process, grace)
             return
+        if process.returncode is not None:
+            # Already reaped: its pid no longer names this job's group.
+            logger.debug("Job process %s already exited", process.pid)
+            return
         os.killpg(process.pid, signal.SIGTERM)
-        deadline = time.monotonic() + grace
-        while time.monotonic() < deadline:
-            process.poll()  # Reap the leader before checking its process group.
-            if not group_alive(process.pid):
-                break
-            time.sleep(_POLL_SECONDS)
-        else:
+        if not _wait_for_leader(process.pid, grace):
             os.killpg(process.pid, signal.SIGKILL)
         process.wait()
+        # Members that outlive the leader are checked before each SIGKILL.
         wait_for_group_exit(process.pid, grace)
     except ProcessLookupError:
         process.wait()
     except PermissionError:
         logger.exception("Could not terminate job process %s", process.pid)
         raise
+
+
+def _wait_for_leader(pid: int, grace: float) -> bool:
+    """Wait up to ``grace`` for the leader to exit, without reaping it.
+
+    An unreaped leader keeps its pid, and so the group id, from being given to
+    another process, which keeps a following ``killpg`` aimed at this job.
+    """
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        if _leader_exited(pid):
+            return True
+        time.sleep(_POLL_SECONDS)
+    return False
+
+
+def _leader_exited(pid: int) -> bool:
+    """Whether the unreaped leader has exited; reading its status does not reap."""
+    try:
+        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+    except psutil.AccessDenied:
+        return False
 
 
 def _terminate_leader(process: subprocess.Popen[Any], grace: float) -> None:

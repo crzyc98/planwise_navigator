@@ -226,8 +226,8 @@ def _common_args(job: ParamFitJob, paths: JobPaths) -> list[str]:
         repr(options.level_coverage_threshold),
         "--separation-exposure-gate",
         repr(options.separation_exposure_gate),
-        "--notes",
-        job.request.notes,
+        # One token, so a note is never read as an option.
+        f"--notes={job.request.notes}",
     ]
 
 

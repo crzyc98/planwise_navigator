@@ -6,8 +6,9 @@ limit. sqlparse 0.5.4+ introduced DoS protection that limits token processing to
 can exceed this limit in Year 2+ simulations.
 
 The configuration is applied at import time to ensure sqlparse is configured before
-any SQL parsing occurs. This module also auto-installs the .pth file on first import
-to ensure subprocess dbt execution is configured.
+any SQL parsing occurs. Inside a virtualenv, this module also auto-installs the .pth
+file on first import so subprocess dbt execution is configured. Outside a
+virtualenv it changes only the current process and writes nothing.
 
 See: https://discourse.getdbt.com/t/dbt-run-error-maximum-number-of-tokens-exceeded/20495
 """
@@ -104,6 +105,24 @@ def is_configured() -> bool:
     return current is not None and current >= DEFAULT_MAX_GROUPING_TOKENS
 
 
+def in_virtualenv() -> bool:
+    """Whether this interpreter runs inside a virtualenv."""
+    return sys.prefix != sys.base_prefix
+
+
+def _outside_virtualenv(silent: bool) -> bool:
+    """True when no virtualenv is active, so site-packages must not be written."""
+    if in_virtualenv():
+        return False
+    if not silent:
+        logger.info(
+            "No virtualenv active: the sqlparse token limit is set for this "
+            "process only. Run scripts/install_sqlparse_fix.py to configure "
+            "dbt subprocesses."
+        )
+    return True
+
+
 def is_pth_installed() -> bool:
     """Check if the .pth file is installed in site-packages.
 
@@ -146,10 +165,13 @@ def ensure_sitecustomize_installed(silent: bool = False) -> bool:
         silent: If True, don't print any messages.
 
     Returns:
-        True if fix is installed (or was just installed), False if installation failed.
+        True if fix is installed (or was just installed), False if installation
+        failed or no virtualenv is active (nothing is written outside one).
     """
     if is_sitecustomize_configured():
         return True
+    if _outside_virtualenv(silent):
+        return False
 
     for sp in site.getsitepackages():
         sp_path = Path(sp)
@@ -189,10 +211,13 @@ def ensure_pth_installed(silent: bool = False) -> bool:
         silent: If True, don't print any messages.
 
     Returns:
-        True if .pth is installed (or was just installed), False if installation failed.
+        True if .pth is installed (or was just installed), False if installation
+        failed or no virtualenv is active (nothing is written outside one).
     """
     if is_pth_installed():
         return True
+    if _outside_virtualenv(silent):
+        return False
 
     # Try to install to site-packages
     for sp in site.getsitepackages():
