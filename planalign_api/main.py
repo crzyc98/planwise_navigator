@@ -409,6 +409,9 @@ async def lifespan(app: FastAPI):
     fail_interrupted_simulations(storage)
     fail_interrupted_ensembles(storage)
 
+    from .routers.workspaces import prune_bulk_exports
+
+    await asyncio.to_thread(prune_bulk_exports)  # leftovers from earlier runs
     bulk_export_pruner = asyncio.create_task(_prune_bulk_exports_periodically())
     try:
         yield

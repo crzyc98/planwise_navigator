@@ -886,8 +886,11 @@ class ExportService:
 
     def execute_bulk_export(
         self, operation_id: str, workspace_ids: List[str]
-    ) -> BulkExportStatus:
-        """Export each workspace into the operation's private directory."""
+    ) -> Optional[BulkExportStatus]:
+        """Export each workspace into the operation's private directory.
+
+        Returns None when the export was removed while it ran (shutdown).
+        """
         export_dir = self.bulk_exports.begin(operation_id)
         succeeded = True
         for workspace_id in workspace_ids:

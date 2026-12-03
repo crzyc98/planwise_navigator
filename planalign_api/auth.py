@@ -20,6 +20,8 @@ TOO_MANY_ATTEMPTS_DETAIL = "Too many wrong tokens. Try again shortly."
 # One header-token check per request, shared by middleware and dependencies so
 # a wrong token is counted once.
 _HEADER_TOKEN_SCOPE_KEY = "planalign.header_token_result"
+# Set once a request has counted a wrong token, so it never counts twice.
+_FAILURE_COUNTED_SCOPE_KEY = "planalign.token_failure_counted"
 DISALLOWED_ORIGIN_DETAIL = (
     "This address is not an allowed origin. Add the Studio address to "
     "PLANALIGN_API_CORS_ORIGINS."
@@ -86,10 +88,15 @@ def check_supplied_token(
     """
     if not supplied_token or not expected_token:
         return TokenResult(valid=False)
-    return get_token_throttle().check(
+    already_counted = bool(conn.scope.get(_FAILURE_COUNTED_SCOPE_KEY))
+    result = get_token_throttle().check(
         client_key(conn, get_settings()),
         lambda: _tokens_match(supplied_token, expected_token),
+        count_failure=not already_counted,
     )
+    if not result.valid and result.retry_after is None:
+        conn.scope[_FAILURE_COUNTED_SCOPE_KEY] = True
+    return result
 
 
 def too_many_attempts_error(retry_after: int) -> HTTPException:
@@ -156,7 +163,13 @@ def is_cross_origin_write(request: Request) -> bool:
     if request.method.upper() in SAFE_METHODS:
         return False
     expected_token = get_settings().api_token
-    if expected_token is not None and _has_valid_header_token(request, expected_token):
+    # A valid session cookie means a browser: its Origin decides, and any
+    # header token it also sent is neither checked nor counted.
+    if (
+        expected_token is not None
+        and not _has_valid_session_cookie(request.cookies, expected_token)
+        and _has_valid_header_token(request, expected_token)
+    ):
         return False
     return _is_cross_site(request)
 
@@ -166,9 +179,9 @@ def is_request_authenticated(request: Request) -> bool:
     expected_token = get_settings().api_token
     if expected_token is None:
         return False
-    return _has_valid_header_token(
-        request, expected_token
-    ) or _has_valid_session_cookie(request.cookies, expected_token)
+    return _has_valid_session_cookie(
+        request.cookies, expected_token
+    ) or _has_valid_header_token(request, expected_token)
 
 
 async def require_api_token(request: Request) -> None:
@@ -177,16 +190,18 @@ async def require_api_token(request: Request) -> None:
     if expected_token is None:
         return
 
+    # The session cookie is checked first, so a valid session never has a
+    # stale header token checked or counted against it.
+    if _has_valid_session_cookie(request.cookies, expected_token):
+        if request.method.upper() not in SAFE_METHODS:
+            require_allowed_origin(request)
+        return
+
     header_result = _header_token_result(request, expected_token)
     if header_result.valid:
         return
     if header_result.retry_after is not None:
         raise too_many_attempts_error(header_result.retry_after)
-
-    if _has_valid_session_cookie(request.cookies, expected_token):
-        if request.method.upper() not in SAFE_METHODS:
-            require_allowed_origin(request)
-        return
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

@@ -7,10 +7,11 @@ FAILURE_WINDOW_SECONDS; it is then refused, before any comparison, for
 LOCKOUT_SECONDS. A correct token clears the count. Requests that supply no
 token, or use a session cookie, are never counted.
 
-When the client cannot be told apart from others (no peer address, or a
-loopback or trusted-proxy peer that did not forward the client's address),
-nothing is throttled, so one client can never lock out everyone behind the
-same address.
+When the client cannot be told apart from others (no peer address, the
+API's own bind address, or a loopback or trusted-proxy peer that did not
+forward the client's address), nothing is throttled, so one client can never
+lock out everyone behind the same address. Studio's Vite dev server forwards
+no client address, so requests through it are never throttled.
 """
 
 from __future__ import annotations
@@ -72,12 +73,19 @@ class TokenThrottle:
         self._lock = threading.Lock()
         self._clients: OrderedDict[str, _ClientRecord] = OrderedDict()
 
-    def check(self, client: str | None, verify: Callable[[], bool]) -> TokenResult:
+    def check(
+        self,
+        client: str | None,
+        verify: Callable[[], bool],
+        *,
+        count_failure: bool = True,
+    ) -> TokenResult:
         """Refuse a locked-out client, else verify and count in one step.
 
         The comparison runs under the lock, so parallel wrong attempts cannot
         all slip past the limit. ``client`` None means it cannot be told
-        apart from others; it is never throttled.
+        apart from others; it is never throttled. ``count_failure`` False
+        checks without counting (a request that already counted one).
         """
         if client is None:
             return TokenResult(valid=verify())
@@ -91,7 +99,8 @@ class TokenThrottle:
             if verify():
                 self._clients.pop(client, None)
                 return TokenResult(valid=True)
-            self._record_failure_locked(client, record, now)
+            if count_failure:
+                self._record_failure_locked(client, record, now)
             return TokenResult(valid=False)
 
     def _record_failure_locked(
@@ -153,16 +162,26 @@ def forwarded_entries(conn: HTTPConnection) -> list[str]:
     ]
 
 
+def _is_own_lan_address(address: _IPAddress, settings: APISettings) -> bool:
+    """Whether the peer is the API's own non-loopback bind address.
+
+    That is where Studio's Vite dev server comes from when the API is bound
+    to a LAN address. Loopback peers are handled as proxies instead.
+    """
+    return not address.is_loopback and address == _parse_ip(settings.host.strip("[]"))
+
+
 def client_key(conn: HTTPConnection, settings: APISettings) -> str | None:
     """Return the throttling key for this client, or None if it is ambiguous.
 
     X-Forwarded-For is read right to left only past loopback and
     PLANALIGN_API_TRUSTED_PROXIES hops. If the walk ends on such a hop (no
-    usable forwarded address), or there is no peer address, the client cannot
-    be told apart from others and None is returned.
+    usable forwarded address), there is no peer address, or the peer is the
+    API's own bind address, the client cannot be told apart from others and
+    None is returned.
     """
     address = _parse_ip(conn.client.host) if conn.client else None
-    if address is None:
+    if address is None or _is_own_lan_address(address, settings):
         return None
     forwarded = forwarded_entries(conn)
     while settings.is_trusted_proxy(str(address)):

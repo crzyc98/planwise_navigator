@@ -363,34 +363,16 @@ def test_client_key_follows_trusted_proxies(
     assert client_key(_request(peer, forwarded), settings) == expected
 
 
-def test_lan_bind_trusts_only_the_machines_own_address(monkeypatch) -> None:
+@pytest.mark.parametrize("bind_host", ["192.168.1.20", "[fe80::1]", "fe80::1"])
+def test_the_apis_own_bind_address_is_never_throttled(monkeypatch, bind_host) -> None:
+    # Studio's Vite dev server reaches a LAN-bound API from this address, and
+    # it forwards no client address, so every browser behind it looks alike.
     monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
-    trusted = studio._api_trusted_proxies("192.168.1.20", None)
-    settings = api_config.APISettings(trusted_proxies=trusted)
+    settings = api_config.APISettings(host=bind_host)
+    peer = bind_host.strip("[]")
 
-    # Vite on this machine reaches the API from the LAN address.
-    vite = _request("192.168.1.20", ["192.168.1.55"])
-    assert client_key(vite, settings) == "192.168.1.55"
-    # Another LAN host cannot choose its own key.
-    other = _request("192.168.1.30", ["198.51.100.1"])
-    assert client_key(other, settings) == "192.168.1.30"
-
-
-@pytest.mark.parametrize(
-    ("bind_host", "configured", "expected"),
-    [
-        ("192.168.1.20", None, "192.168.1.20"),
-        ("192.168.1.20", "10.0.0.1", "10.0.0.1,192.168.1.20"),
-        ("192.168.1.20", '["10.0.0.1"]', '["10.0.0.1", "192.168.1.20"]'),
-        ("192.168.1.20", "192.168.1.20", "192.168.1.20"),
-        ("fe80::1", None, "fe80::1"),
-        ("127.0.0.1", None, None),
-        ("0.0.0.0", "10.0.0.1", "10.0.0.1"),
-        ("studio.example.com", None, None),
-    ],
-)
-def test_api_trusted_proxies_for_bind_host(bind_host, configured, expected) -> None:
-    assert studio._api_trusted_proxies(bind_host, configured) == expected
+    assert client_key(_request(peer, ["198.51.100.1"]), settings) is None
+    assert client_key(_request("192.168.1.30"), settings) == "192.168.1.30"
 
 
 def test_sign_in_locks_out_one_address_only(client_factory, throttle_clock) -> None:
@@ -440,6 +422,37 @@ def test_wrong_token_on_a_write_counts_once(client_factory, throttle_clock) -> N
         headers={"Authorization": f"Bearer {_TOKEN}"},
     )
     assert created.status_code == 201
+
+
+def test_valid_session_ignores_a_stale_header_token(
+    client_factory, throttle_clock
+) -> None:
+    client = _at(client_factory(_TOKEN), "203.0.113.65")
+    assert _sign_in(client).status_code == 204
+    stale = {"Authorization": f"Bearer {_WRONG}", "Origin": _ORIGIN}
+
+    for _ in range(MAX_FAILED_TOKENS * 2):
+        assert client.get("/api/workspaces", headers=stale).status_code == 200
+    created = client.post("/api/workspaces", json={"name": "ok"}, headers=stale)
+
+    assert created.status_code == 201
+    assert not api_auth.get_token_throttle()._clients
+
+
+@pytest.mark.parametrize("method", ["POST", "DELETE"])
+def test_one_request_counts_at_most_one_failure(
+    client_factory, throttle_clock, method
+) -> None:
+    client = _at(client_factory(_TOKEN), "203.0.113.66")
+    wrong = {"X-API-Token": _WRONG, "Origin": _ORIGIN}
+
+    for _ in range(MAX_FAILED_TOKENS - 1):
+        # POST also carries a wrong token in the body: still one failure.
+        client.request(
+            method, "/api/auth/session", json={"token": _WRONG}, headers=wrong
+        )
+
+    assert _sign_in(client).status_code == 204
 
 
 def test_missing_tokens_and_session_cookies_never_count(
@@ -516,19 +529,21 @@ def test_weak_tokens_fail_startup_without_echoing_them(
     assert weak_token not in message
 
 
-@pytest.mark.parametrize(
-    "token",
-    [
-        secrets.token_hex(8),
-        secrets.token_hex(32),
-        secrets.token_urlsafe(16),
-        secrets.token_urlsafe(32),
-        str(uuid.uuid4()),
-        _TOKEN,
-    ],
-)
-def test_generated_tokens_are_accepted(token: str) -> None:
-    assert api_token_problem(token) is None
+_TOKEN_MAKERS = {
+    "hex-8": lambda: secrets.token_hex(8),
+    "hex-32": lambda: secrets.token_hex(32),
+    "urlsafe-16": lambda: secrets.token_urlsafe(16),
+    "urlsafe-32": lambda: secrets.token_urlsafe(32),
+    "uuid4": lambda: str(uuid.uuid4()),
+    "test-token": lambda: _TOKEN,
+}
+
+
+@pytest.mark.parametrize("kind", list(_TOKEN_MAKERS))
+def test_generated_tokens_are_accepted(kind: str) -> None:
+    # Tokens are made inside the test so parallel workers collect the same ids.
+    for _ in range(20):
+        assert api_token_problem(_TOKEN_MAKERS[kind]()) is None
 
 
 # ==================== CLI reads the API settings ====================

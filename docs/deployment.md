@@ -125,6 +125,12 @@ there. List proxy addresses only, never a range that also holds clients. Without
 a usable forwarded address the API cannot tell clients apart and does not
 limit them.
 
+The Vite development server that `planalign studio` runs is not throttled. Its
+proxy removes client-supplied forwarding headers and adds none, so the API sees
+every browser behind it as one client and does not limit any of them; it also
+does not serve the API docs. Wrong-token throttling needs clients to reach the
+API directly or through a proxy described above.
+
 TODO: proxy config, certificate source and renewal.
 
 ## Authentication

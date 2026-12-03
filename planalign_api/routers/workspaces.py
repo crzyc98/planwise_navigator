@@ -41,7 +41,7 @@ from ..models.workspace import (
     WorkspaceSummary,
     WorkspaceUpdate,
 )
-from ..services.bulk_export_store import DeleteOutcome
+from ..services.bulk_export_store import DeleteOutcome, remove_orphan_export_dirs
 from ..services.export_service import (
     ExportService,
     ExportWorkspaceNotFoundError,
@@ -393,9 +393,15 @@ def start_bulk_export(
     status_obj = export_service.start_bulk_export(request.workspace_ids)
 
     # Execute export in background (synchronously for now)
-    return export_service.execute_bulk_export(
+    finished = export_service.execute_bulk_export(
         status_obj.operation_id, request.workspace_ids
     )
+    if finished is None:  # removed by shutdown while it ran
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The API shut down while the export ran.",
+        )
+    return finished
 
 
 @router.get("/bulk-export/{operation_id}", response_model=BulkExportStatus)
@@ -490,9 +496,14 @@ def delete_bulk_export(
 
 
 def prune_bulk_exports() -> None:
-    """Remove expired bulk exports for every workspaces root (periodic task)."""
+    """Remove expired bulk exports and leftover export directories.
+
+    Runs at startup and periodically; leftovers are removed even before any
+    export service exists.
+    """
     for service in list(_export_services.values()):
         service.prune_stale_bulk_exports()
+    remove_orphan_export_dirs()
 
 
 def clear_bulk_exports() -> None:

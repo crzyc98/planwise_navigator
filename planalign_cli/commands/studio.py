@@ -6,7 +6,6 @@ Starts both the FastAPI backend and the React/Vite frontend.
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
 import shutil
@@ -304,32 +303,6 @@ def _load_api_settings(bind_host: str, env_file: Path) -> "APISettings":
         raise SystemExit(1) from exc
 
 
-def _api_trusted_proxies(bind_host: str, configured: str | None) -> str | None:
-    """Add a specific non-loopback bind address to PLANALIGN_API_TRUSTED_PROXIES.
-
-    Bound to a LAN address, the API sees Studio's Vite proxy (on this machine)
-    connect from that address, not loopback. Trusting it, and only it, lets the
-    API read each browser's address from the proxy's X-Forwarded-For.
-    """
-    host = bind_host.strip("[]")
-    if host in _LOOPBACK_HOSTS or bind_host in _WILDCARD_HOSTS:
-        return configured
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return configured
-    if configured is None or not configured.strip():
-        return host
-    try:
-        parsed = json.loads(configured)
-    except json.JSONDecodeError:
-        parsed = None
-    if isinstance(parsed, list):
-        return configured if host in parsed else json.dumps([*parsed, host])
-    entries = [item.strip() for item in configured.split(",")]
-    return configured if host in entries else f"{configured},{host}"
-
-
 def _frontend_env(bind_host: str, api_port: int, display_host: str) -> dict[str, str]:
     """Environment for npm and the Vite dev server, without the API token."""
     env = os.environ.copy()
@@ -346,9 +319,11 @@ def _frontend_env(bind_host: str, api_port: int, display_host: str) -> dict[str,
     return env
 
 
-def _print_token_sign_in_notice(*, api_only: bool = False) -> None:
+def _print_token_sign_in_notice(
+    settings: "APISettings", *, api_only: bool = False
+) -> None:
     """Inform the user that Studio prompts for the configured token on first load."""
-    if api_only or not (os.environ.get("PLANALIGN_API_TOKEN") or "").strip():
+    if api_only or settings.api_token is None:
         return
     console.print(
         "[dim]Authentication is enabled — Studio will prompt for the API token on first load.[/dim]"
@@ -393,12 +368,9 @@ def _print_allowed_origins(bind_host: str, cors_origins: str) -> None:
     console.print(f"[dim]  Allowed Studio origins: {cors_origins}[/dim]")
 
 
-def _warn_for_unsafe_bind(bind_host: str) -> None:
+def _warn_for_unsafe_bind(bind_host: str, settings: "APISettings") -> None:
     """Display a prominent warning for unauthenticated network exposure."""
-    if (
-        bind_host in _LOOPBACK_HOSTS
-        or (os.environ.get("PLANALIGN_API_TOKEN") or "").strip()
-    ):
+    if bind_host in _LOOPBACK_HOSTS or settings.api_token is not None:
         return
     console.print(
         Panel.fit(
@@ -458,7 +430,7 @@ def launch_studio(
     # Display startup info
     console.print()
 
-    _warn_for_unsafe_bind(bind_host)
+    _warn_for_unsafe_bind(bind_host, api_settings)
     console.print(
         Panel.fit(
             "[bold blue]PlanAlign Studio[/bold blue]\n"
@@ -500,11 +472,6 @@ def launch_studio(
                 _studio_cors_origins(display_host, frontend_port),
             )
             _print_allowed_origins(bind_host, api_env["PLANALIGN_API_CORS_ORIGINS"])
-            trusted_proxies = _api_trusted_proxies(
-                bind_host, api_env.get("PLANALIGN_API_TRUSTED_PROXIES")
-            )
-            if trusted_proxies:
-                api_env["PLANALIGN_API_TRUSTED_PROXIES"] = trusted_proxies
 
             # On Windows, use planalign_api.run which sets ProactorEventLoop
             # before uvicorn creates its event loop (required for subprocess support)
@@ -660,7 +627,7 @@ def launch_studio(
             table.add_row(service, url)
 
         console.print(table)
-        _print_token_sign_in_notice(api_only=api_only)
+        _print_token_sign_in_notice(api_settings, api_only=api_only)
         console.print()
 
         # Open browser

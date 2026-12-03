@@ -5,6 +5,10 @@ archives stay downloadable, as often as needed, until BULK_EXPORT_MAX_AGE_SECOND
 after the export finished, until DELETE removes them, or until newer finished
 exports push the export past BULK_EXPORT_MAX_RETAINED. Pending and running
 exports are never removed. Every change happens under one lock.
+
+Every store's directories are listed in one process-wide registry, so the
+cleanup of leftover directories (from a crash or an earlier run) never
+removes a directory any store is still using.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import threading
+import time
 from typing import BinaryIO
 
 from ..models.export import BulkExportStatus, BulkOperationStatus, ExportResult
@@ -31,6 +36,22 @@ BULK_EXPORT_MAX_RETAINED = 10
 BULK_EXPORT_PRUNE_INTERVAL_SECONDS = 60.0
 
 _RUNNING = (BulkOperationStatus.PENDING, BulkOperationStatus.IN_PROGRESS)
+
+_live_dirs: set[Path] = set()
+_live_dirs_lock = threading.Lock()
+
+
+def _new_export_dir() -> Path:
+    export_dir = Path(tempfile.mkdtemp(prefix=BULK_EXPORT_DIR_PREFIX))
+    with _live_dirs_lock:
+        _live_dirs.add(export_dir)
+    return export_dir
+
+
+def _remove_export_dir(export_dir: Path) -> None:
+    shutil.rmtree(export_dir, ignore_errors=True)
+    with _live_dirs_lock:
+        _live_dirs.discard(export_dir)
 
 
 class DeleteOutcome(str, Enum):
@@ -89,7 +110,7 @@ class BulkExportStore:
             if export is None:
                 raise ValueError(f"Operation not found: {operation_id}")
             export.status.status = BulkOperationStatus.IN_PROGRESS
-            export.export_dir = Path(tempfile.mkdtemp(prefix=BULK_EXPORT_DIR_PREFIX))
+            export.export_dir = _new_export_dir()
             return export.export_dir
 
     def set_current(self, operation_id: str, workspace_name: str | None) -> None:
@@ -112,10 +133,15 @@ class BulkExportStore:
             if archive is not None:
                 export.archives[result.workspace_id] = archive
 
-    def finish(self, operation_id: str, succeeded: bool) -> BulkExportStatus:
-        """Mark an export finished, start its expiry clock and prune."""
+    def finish(self, operation_id: str, succeeded: bool) -> BulkExportStatus | None:
+        """Mark an export finished, start its expiry clock and prune.
+
+        Returns None when the export was removed meanwhile (e.g. shutdown).
+        """
         with self._lock:
-            export = self._exports[operation_id]
+            export = self._exports.get(operation_id)
+            if export is None:
+                return None
             export.status.current_workspace = None
             export.status.status = (
                 BulkOperationStatus.COMPLETED
@@ -124,7 +150,7 @@ class BulkExportStore:
             )
             export.finished_at = self._clock()
             if not export.archives and export.export_dir is not None:
-                shutil.rmtree(export.export_dir, ignore_errors=True)
+                _remove_export_dir(export.export_dir)
                 export.export_dir = None
             status = export.status.model_copy(deep=True)
         self.prune()
@@ -194,8 +220,7 @@ class BulkExportStore:
             ]
             for operation_id in [*expired, *excess]:
                 self._remove_locked(operation_id)
-            active = {e.export_dir for e in self._exports.values() if e.export_dir}
-        _remove_orphan_dirs(active, cutoff)
+        remove_orphan_export_dirs(max_age_seconds)
 
     def clear(self) -> None:
         """Remove every export and archive (shutdown)."""
@@ -213,17 +238,24 @@ class BulkExportStore:
             except OSError:
                 logger.warning("Could not remove bulk export archive %s", archive)
         if export.export_dir is not None:
-            shutil.rmtree(export.export_dir, ignore_errors=True)
+            _remove_export_dir(export.export_dir)
 
 
-def _remove_orphan_dirs(active: set[Path], cutoff: datetime) -> None:
-    """Remove old export directories no store knows about (e.g. pre-restart)."""
-    root = Path(tempfile.gettempdir())
-    for candidate in root.glob(f"{BULK_EXPORT_DIR_PREFIX}*"):
-        if candidate in active or candidate.is_symlink() or not candidate.is_dir():
+def remove_orphan_export_dirs(
+    max_age_seconds: float = BULK_EXPORT_MAX_AGE_SECONDS,
+) -> None:
+    """Remove old export directories no live store uses (e.g. from a crash).
+
+    Needs no store, so it also runs at startup and when no export was made.
+    """
+    cutoff = time.time() - max_age_seconds
+    with _live_dirs_lock:
+        live = set(_live_dirs)
+    for candidate in Path(tempfile.gettempdir()).glob(f"{BULK_EXPORT_DIR_PREFIX}*"):
+        if candidate in live or candidate.is_symlink() or not candidate.is_dir():
             continue
         try:
-            stale = candidate.stat().st_mtime < cutoff.timestamp()
+            stale = candidate.stat().st_mtime < cutoff
         except FileNotFoundError:
             continue
         if stale:

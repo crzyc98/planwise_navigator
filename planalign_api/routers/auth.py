@@ -117,16 +117,18 @@ def create_session(
     _verify_sign_in_token(request, body.token, expected_token)
 
     store = get_session_store()
-    existing_session_id = request.cookies.get(SESSION_COOKIE_NAME)
-    if existing_session_id:
-        store.revoke(existing_session_id)
-        end_session_websockets(existing_session_id)
-
     ttl_seconds = settings.session_ttl_hours * 3600
     session_id = store.create(
         ttl_seconds,
         token_digest=token_digest(expected_token),
     )
+    # The new session exists before the old one's sockets are told to end,
+    # so a socket that reconnects at once finds the browser signed in.
+    existing_session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if existing_session_id and existing_session_id != session_id:
+        store.revoke(existing_session_id)
+        end_session_websockets(existing_session_id)
+
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=session_id,

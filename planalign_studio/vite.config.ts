@@ -2,6 +2,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { dropForwardingHeaders, isApiDocsPath } from './devProxy';
 
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, '.', '');
@@ -36,21 +37,17 @@ export default defineConfig(({ mode }) => {
           '/api': {
             target: `http://${proxyHost}:${apiPort}`,
             changeOrigin: true,
-            // Send the browser's own address as X-Forwarded-For, replacing any
-            // value the browser sent, so the API's per-client token throttling
-            // sees each browser rather than this proxy.
-            configure: (proxy) => {
-              proxy.on('proxyReq', (proxyReq, req) => {
-                const address = req.socket.remoteAddress;
-                if (address) {
-                  proxyReq.setHeader('X-Forwarded-For', address);
-                } else {
-                  proxyReq.removeHeader('X-Forwarded-For');
-                }
-              });
-            },
+            configure: dropForwardingHeaders,
+            // The API cannot tell browsers behind this proxy from a browser on
+            // its own machine, so never serve its docs through the proxy.
+            bypass: (req) => (isApiDocsPath(req.url) ? false : undefined),
           },
-          '/ws': { target: `ws://${proxyHost}:${apiPort}`, ws: true, changeOrigin: true },
+          '/ws': {
+            target: `ws://${proxyHost}:${apiPort}`,
+            ws: true,
+            changeOrigin: true,
+            configure: dropForwardingHeaders,
+          },
         },
       },
       preview: {

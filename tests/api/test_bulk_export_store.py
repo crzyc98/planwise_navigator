@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -151,6 +152,63 @@ def test_open_archive_survives_delete_and_missing_files_are_none(
     other_dir = _finished_export(store, "gone")
     (other_dir / "gone.7z").unlink()
     assert store.open_archive("gone", "ws") is None
+
+
+def _old_orphan(root: Path, name: str = "orphan") -> Path:
+    orphan = root / f"{BULK_EXPORT_DIR_PREFIX}{name}"
+    orphan.mkdir()
+    old = orphan.stat().st_mtime - BULK_EXPORT_MAX_AGE_SECONDS - 60
+    os.utime(orphan, (old, old))
+    return orphan
+
+
+def test_orphans_are_removed_without_any_export_service(
+    private_tmp, monkeypatch
+) -> None:
+    monkeypatch.setattr(workspaces_router, "_export_services", {})
+    orphan = _old_orphan(private_tmp)
+    fresh = private_tmp / f"{BULK_EXPORT_DIR_PREFIX}fresh"
+    fresh.mkdir()
+
+    workspaces_router.prune_bulk_exports()
+
+    assert not orphan.exists()
+    assert fresh.exists()
+
+
+def test_startup_removes_orphans(client_factory, private_tmp) -> None:
+    orphan = _old_orphan(private_tmp)
+
+    with client_factory(None):
+        assert not orphan.exists()
+
+
+def test_orphan_cleanup_never_removes_another_stores_directory(
+    private_tmp,
+) -> None:
+    running = BulkExportStore()
+    running.start("op", 1)
+    running_dir = running.begin("op")
+    old = running_dir.stat().st_mtime - BULK_EXPORT_MAX_AGE_SECONDS - 60
+    os.utime(running_dir, (old, old))
+
+    BulkExportStore().prune()
+    store_module.remove_orphan_export_dirs()
+
+    assert running_dir.exists()
+    running.clear()
+    assert running_dir not in store_module._live_dirs
+
+
+def test_finish_after_clear_returns_none(private_tmp) -> None:
+    store = BulkExportStore()
+    store.start("op", 1)
+    export_dir = store.begin("op")
+
+    store.clear()
+
+    assert store.finish("op", True) is None
+    assert not export_dir.exists()
 
 
 def test_clear_removes_everything(private_tmp) -> None:
