@@ -914,13 +914,14 @@ def test_ensemble_queue_cap_returns_429_without_creating_job(
 ) -> None:
     _set_limits(monkeypatch, max_concurrent=1, max_queued=1)
     storage = WorkspaceStorage(tmp_path / "workspaces")
-    census = storage.workspaces_root / "census.parquet"
-    census.parent.mkdir(parents=True, exist_ok=True)
-    census.write_bytes(b"stub census")
     base = yaml.safe_load(Path("config/simulation_config.yaml").read_text())
-    base["setup"]["census_parquet_path"] = str(census)
+    # A census is only read from its own workspace (#1349).
+    base["setup"]["census_parquet_path"] = "census.parquet"
     base["simulation"].update(start_year=2026, end_year=2027, random_seed=7)
     workspace = storage.create_workspace(WorkspaceCreate(name="W"), base)
+    (storage._workspace_path(workspace.id) / "census.parquet").write_bytes(
+        b"stub census"
+    )
     scenario = storage.create_scenario(workspace.id, ScenarioCreate(name="Baseline"))
     assert scenario is not None
 
@@ -957,24 +958,25 @@ def test_census_rollforward_queue_cap_returns_429(
     _set_limits(monkeypatch, max_concurrent=1, max_queued=1)
     monkeypatch.setattr(census_rollforward_jobs, "_jobs", {})
     storage = WorkspaceStorage(tmp_path / "workspaces")
-    census = tmp_path / "workspaces" / "census.parquet"
-    census.parent.mkdir(parents=True, exist_ok=True)
-    with duckdb.connect() as conn:
-        conn.execute(
-            f"COPY (SELECT 'E' || i AS employee_id, "
-            f"MAKE_DATE(2024 - (i % 3), 3, 1) AS employee_hire_date "
-            f"FROM range(10) t(i)) TO '{census}' (FORMAT parquet)"
-        )
     workspaces = [
         storage.create_workspace(
             WorkspaceCreate(name=f"W{i}"),
             {
                 "simulation": {"start_year": 2026, "end_year": 2028},
-                "setup": {"census_parquet_path": str(census)},
+                # A census is only read from its own workspace (#1349).
+                "setup": {"census_parquet_path": "census.parquet"},
             },
         )
         for i in range(2)
     ]
+    for workspace in workspaces:
+        census = storage._workspace_path(workspace.id) / "census.parquet"
+        with duckdb.connect() as conn:
+            conn.execute(
+                f"COPY (SELECT 'E' || i AS employee_id, "
+                f"MAKE_DATE(2024 - (i % 3), 3, 1) AS employee_hire_date "
+                f"FROM range(10) t(i)) TO '{census}' (FORMAT parquet)"
+            )
 
     async def _noop_run(storage_arg: WorkspaceStorage, job_id: str) -> None:
         return None

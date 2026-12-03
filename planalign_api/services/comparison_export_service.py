@@ -31,6 +31,7 @@ import yaml
 
 from ..models.comparison import ComparisonIntegrityResponse
 from ..storage.workspace_storage import WorkspaceStorage
+from .client_paths import relative_to_root
 from .database_path_resolver import (
     DatabasePathResolver,
     create_api_database_path_resolver,
@@ -112,7 +113,9 @@ class ComparisonExportService:
                     name=names[scenario_id],
                     database_path=resolved.path,
                     census_path=(
-                        _archived_census_path(resolved.path.parent)
+                        _archived_census_path(
+                            resolved.path.parent, Path(self.storage.workspaces_root)
+                        )
                         if resolved.source == "run"
                         else None
                     ),
@@ -662,13 +665,19 @@ def _write_parquet_archive(
             archive.write(parquet, arcname=parquet.name)
 
 
-def _archived_census_path(run_dir: Path) -> str | None:
-    """A current scenario config cannot describe a historical run's input."""
+def _archived_census_path(run_dir: Path, workspaces_root: Path) -> str | None:
+    """The census the run read, relative to the workspaces root.
+
+    Read from the run's own config, because a current scenario config cannot
+    describe a historical run's input. A census outside the root shows only
+    its file name.
+    """
     try:
         config = yaml.safe_load((run_dir / "config.yaml").read_text())
     except (OSError, ValueError, yaml.YAMLError):
         return None
-    return _nested_str(config, _CENSUS_PATH_KEYS)
+    path = _nested_str(config, _CENSUS_PATH_KEYS)
+    return relative_to_root(path, workspaces_root) if path else None
 
 
 def _nested_str(config: dict[str, Any] | None, keys: tuple[str, ...]) -> str | None:

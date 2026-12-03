@@ -92,6 +92,19 @@ def validate_file_path(
         raise SQLSecurityError(f"Invalid {context} path '{file_path}': {e}")
 
 
+# DuckDB reads a file path holding any of these as a pattern (glob).
+GLOB_CHARACTERS = ("*", "?", "[")
+# How Windows marks a long path (\\?\C:\...); its "?" is not a pattern.
+_WINDOWS_LONG_PATH_PREFIX = "\\\\?\\"
+
+
+def has_glob_character(path: str) -> bool:
+    """Whether DuckDB would read ``path`` as a pattern rather than one file."""
+    return any(
+        char in path.removeprefix(_WINDOWS_LONG_PATH_PREFIX) for char in GLOB_CHARACTERS
+    )
+
+
 def validate_file_path_for_sql(
     file_path: Path, allowed_roots: list[Path], context: str = "file"
 ) -> str:
@@ -138,6 +151,11 @@ def validate_file_path_for_sql(
             raise SQLSecurityError(
                 f"Invalid {context} path: contains potentially dangerous character '{pattern}'"
             )
+    if has_glob_character(path_str):
+        raise SQLSecurityError(
+            f"Invalid {context} path: the characters *, ? and [ are not allowed, "
+            "because DuckDB reads them as a pattern matching several files"
+        )
 
     return path_str
 

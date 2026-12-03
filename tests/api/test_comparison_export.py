@@ -206,7 +206,9 @@ def test_export_metadata_uses_only_selected_run_config(
         )
     )
     # No mutable workspace/scenario configuration is consulted for historical input.
-    service = ComparisonExportService(SimpleNamespace(), resolver)
+    service = ComparisonExportService(
+        SimpleNamespace(workspaces_root=tmp_path), resolver
+    )
     scenarios = service.resolve_scenarios("ws", ["s1"], {"s1": "Scenario"})
     assert scenarios[0].census_path == ("archived.parquet" if source == "run" else None)
     (tmp_path / "config.yaml").unlink()

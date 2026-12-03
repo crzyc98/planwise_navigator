@@ -832,6 +832,11 @@ def _identifier_problem(value: Any) -> str | None:
 def _census_path_problem(value: Any) -> str | None:
     if not isinstance(value, str) or "'" in value:
         return "must be a path without a single quote"
+    # DuckDB reads *, ? and [ as a pattern; "\\?\" only marks a long Windows path.
+    if any(char in value.removeprefix("\\\\?\\") for char in "*?["):
+        return (
+            "must be one file path without *, ? or [ (DuckDB reads them as a pattern)"
+        )
     return None
 
 

@@ -20,6 +20,7 @@ from planalign_core.constants import DATABASE_FILENAME
 from ...models.studio_config import validate_studio_config_values
 from ...storage.workspace_storage import WorkspaceStorage
 from ..child_env import build_child_env
+from ..path_guard import rebase_into_workspace
 from ..process_groups import (
     IS_POSIX,
     stop_group_async,
@@ -214,23 +215,29 @@ def get_memory_mb() -> float:
         return 0.0
 
 
-def _allowed_census_roots(storage: WorkspaceStorage, workspace_id: str) -> List[Path]:
-    root = getattr(storage, "workspaces_root", None)
-    if root is not None:
-        return [Path(root)]
-    return [storage._workspace_path(workspace_id)]
-
-
 def resolve_census_path(
     storage: WorkspaceStorage, census_path: str, workspace_id: str
 ) -> Optional[Path]:
+    """The census a run reads; only files in its own workspace are allowed.
+
+    A path into another workspace reads the same file in this one, which is
+    how an imported workspace finds its census (see ``rebase_into_workspace``),
+    and is refused when this workspace has no such file. Returns None when a
+    census in this workspace is not on disk.
+
+    Raises:
+        SQLSecurityError: The path is outside this workspace or not SQL-safe.
+    """
+    workspace_dir = storage._workspace_path(workspace_id)
     candidate = Path(census_path)
     if not candidate.is_absolute():
-        candidate = storage._workspace_path(workspace_id) / census_path
+        candidate = workspace_dir / census_path
+    candidate = (
+        rebase_into_workspace(candidate, Path(storage.workspaces_root), workspace_dir)
+        or candidate
+    )
     safe_path = Path(
-        validate_file_path_for_sql(
-            candidate, _allowed_census_roots(storage, workspace_id), context="census"
-        )
+        validate_file_path_for_sql(candidate, [workspace_dir], context="census")
     )
     if not safe_path.exists():
         return None

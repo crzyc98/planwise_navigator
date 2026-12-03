@@ -430,6 +430,8 @@ def test_calibration_job_dir_contains_db_and_is_removed_with_wage_evidence_sibli
     )
 
     class _Storage:
+        workspaces_root = tmp_path.parent
+
         def get_workspace(self, workspace_id: str):
             return SimpleNamespace(base_config=base_config)
 

@@ -35,7 +35,8 @@ def make_service(tmp_path) -> SimulationService:
 @pytest.mark.fast
 def test_validate_census_valid_path(tmp_path):
     """Valid census file path passes validation without error."""
-    census_file = tmp_path / "census.parquet"
+    census_file = tmp_path / "test_workspace" / "census.parquet"
+    census_file.parent.mkdir()
     census_file.write_bytes(b"PAR1dummy")
 
     config = {"setup": {"census_parquet_path": str(census_file)}}
@@ -48,7 +49,8 @@ def test_validate_census_valid_path(tmp_path):
 @pytest.mark.fast
 def test_validate_census_valid_path_rewritten_absolute(tmp_path):
     """Validation persists the resolved absolute path back into the config."""
-    census_file = tmp_path / "census.parquet"
+    census_file = tmp_path / "test_workspace" / "census.parquet"
+    census_file.parent.mkdir()
     census_file.write_bytes(b"PAR1dummy")
 
     config = {"setup": {"census_parquet_path": str(census_file)}}
@@ -131,7 +133,7 @@ def test_validate_census_error_context(tmp_path):
 @pytest.mark.fast
 def test_validate_census_file_not_found(tmp_path):
     """Non-existent file path inside the workspace root raises ConfigurationError."""
-    bad_path = str(tmp_path / "nonexistent" / "census.parquet")
+    bad_path = str(tmp_path / "test_workspace" / "nonexistent" / "census.parquet")
     config = {"setup": {"census_parquet_path": bad_path}}
 
     with pytest.raises(ConfigurationError, match="Census file not found at"):
@@ -143,7 +145,7 @@ def test_validate_census_file_not_found(tmp_path):
 @pytest.mark.fast
 def test_validate_census_file_not_found_includes_path(tmp_path):
     """Error message includes the actual configured path for debugging."""
-    bad_path = str(tmp_path / "nonexistent" / "census.parquet")
+    bad_path = str(tmp_path / "test_workspace" / "nonexistent" / "census.parquet")
     config = {"setup": {"census_parquet_path": bad_path}}
 
     with pytest.raises(ConfigurationError, match=bad_path):
@@ -155,7 +157,7 @@ def test_validate_census_file_not_found_includes_path(tmp_path):
 @pytest.mark.fast
 def test_validate_census_file_not_found_context(tmp_path):
     """ConfigurationError for missing file includes expected_path in context."""
-    bad_path = str(tmp_path / "nonexistent" / "census.parquet")
+    bad_path = str(tmp_path / "test_workspace" / "nonexistent" / "census.parquet")
     config = {"setup": {"census_parquet_path": bad_path}}
 
     with pytest.raises(ConfigurationError) as exc_info:

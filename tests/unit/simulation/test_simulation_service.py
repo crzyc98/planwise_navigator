@@ -256,10 +256,13 @@ class TestRunLocalLifecycle:
         run_dir.mkdir(parents=True)
         scenario_database = scenario / "simulation.duckdb"
         scenario_database.write_bytes(b"legacy-stays-unchanged")
-        census = tmp_path / "census.parquet"
+        # A census is only read from its own workspace (#1349).
+        census = tmp_path / "ws" / "census.parquet"
+        census.parent.mkdir()
         census.touch()
         storage = MagicMock()
         storage.workspaces_root = tmp_path
+        storage._workspace_path.return_value = tmp_path / "ws"
         storage._scenario_path.return_value = scenario
         service = SimulationService(storage)
         config = {
