@@ -19,7 +19,7 @@ if platform.system() == "Windows":
         asyncio.WindowsProactorEventLoopPolicy()  # type: ignore[attr-defined]
     )
 
-from fastapi import Depends, FastAPI, Request, WebSocket
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
@@ -77,7 +77,10 @@ from .routers.ensembles import router as ensembles_router
 from .routers.param_fits import router as param_fits_router
 from .routers.census_rollforward import router as census_rollforward_router
 from .routers.census_guide import router as census_guide_router
+from .session_sockets import run_while_authenticated
+from .token_throttle import forwarded_entries, parse_forwarded_ip
 from .websocket.handlers import simulation_websocket, batch_websocket
+from .services.bulk_export_store import BULK_EXPORT_PRUNE_INTERVAL_SECONDS
 from .services.current_result import CurrentResultIntegrityError
 from .services.sql_security import has_glob_character
 from .services.path_guard import (
@@ -104,9 +107,10 @@ logging.getLogger("planalign_api").setLevel(logging.DEBUG)
 
 # /api/docs and /api/redoc render Swagger UI / ReDoc, which load their JS/CSS
 # from cdn.jsdelivr.net and (ReDoc) Google Fonts, plus an inline bootstrap
-# <script>/<style> FastAPI generates itself. Every other route only ever
-# returns JSON, so it gets a fully locked-down policy.
-_DOCS_PATHS = {"/api/docs", "/api/redoc"}
+# <script>/<style> FastAPI generates itself. They exist only when
+# settings.serves_docs; otherwise every route, those paths included, only ever
+# returns JSON and gets the fully locked-down policy.
+_DOCS_PATHS = frozenset({"/api/docs", "/api/redoc"})
 _DOCS_CSP = (
     "default-src 'none'; "
     "script-src https://cdn.jsdelivr.net 'unsafe-inline'; "
@@ -317,9 +321,29 @@ def _install_run_header_openapi(app: FastAPI) -> None:
     app.openapi = custom_openapi  # type: ignore[method-assign]
 
 
-def _register_docs_routes(app: FastAPI) -> None:
+def _is_local_client(request: Request) -> bool:
+    """Whether the peer and every forwarded hop are loopback addresses."""
+    hops = [request.client.host if request.client else ""]
+    hops += forwarded_entries(request)
+    addresses = [parse_forwarded_ip(hop) for hop in hops]
+    return all(address is not None and address.is_loopback for address in addresses)
+
+
+def require_local_docs_client(request: Request) -> None:
+    """Without PLANALIGN_API_DOCS_ENABLED, serve docs only to this machine.
+
+    PLANALIGN_API_HOST can differ from the address uvicorn really binds, so the
+    request itself must come from loopback, not through a proxy.
+    """
+    if not _is_local_client(request):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def _register_docs_routes(app: FastAPI, *, local_only: bool) -> None:
     """Register OpenAPI schema and docs UI behind the optional API token."""
     docs_dependencies = [Depends(require_api_token)]
+    if local_only:
+        docs_dependencies.append(Depends(require_local_docs_client))
 
     @app.get(
         "/api/openapi.json",
@@ -352,6 +376,20 @@ def _register_docs_routes(app: FastAPI) -> None:
             openapi_url=f"{root_path}/api/openapi.json",
             title=f"{app.title} - ReDoc",
         )
+
+
+async def _prune_bulk_exports_periodically(
+    interval_seconds: float = BULK_EXPORT_PRUNE_INTERVAL_SECONDS,
+) -> None:
+    """Remove expired bulk-export archives even when no export request arrives."""
+    from .routers.workspaces import prune_bulk_exports
+
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            await asyncio.to_thread(prune_bulk_exports)
+        except Exception:
+            logging.getLogger(__name__).exception("Bulk export pruning failed")
 
 
 def warn_if_root_reads_as_pattern(workspaces_root: Path) -> None:
@@ -388,12 +426,21 @@ async def lifespan(app: FastAPI):
     fail_interrupted_simulations(storage)
     fail_interrupted_ensembles(storage)
 
+    from .routers.workspaces import prune_bulk_exports
+
+    await asyncio.to_thread(prune_bulk_exports)  # leftovers from earlier runs
+    bulk_export_pruner = asyncio.create_task(_prune_bulk_exports_periodically())
     try:
         yield
     finally:
+        from .routers.workspaces import clear_bulk_exports
         from .services.simulation.excel_export_worker import (
             shutdown_excel_export_executor,
         )
+
+        bulk_export_pruner.cancel()
+        await asyncio.wait({bulk_export_pruner})
+        clear_bulk_exports()
 
         from .services.simulation.run_execution import active_process_registry
 
@@ -420,6 +467,8 @@ def create_app() -> FastAPI:
     # check, CORS, scenario-read headers. Responses produced by the inner three
     # (403s, integrity 500s) therefore still get the security headers.
     _register_scenario_read_headers(app, settings.workspaces_root)
+
+    docs_paths = _DOCS_PATHS if settings.serves_docs else frozenset()
 
     app.add_middleware(  # type: ignore[call-arg, arg-type]
         CORSMiddleware,  # type: ignore[arg-type]
@@ -457,8 +506,11 @@ def create_app() -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        serves_docs_page = (
+            request.url.path in docs_paths and response.status_code == 200
+        )
         response.headers["Content-Security-Policy"] = (
-            _DOCS_CSP if request.url.path in _DOCS_PATHS else _API_CSP
+            _DOCS_CSP if serves_docs_page else _API_CSP
         )
         return response
 
@@ -668,7 +720,8 @@ def create_app() -> FastAPI:
     )
 
     _install_run_header_openapi(app)
-    _register_docs_routes(app)
+    if settings.serves_docs:
+        _register_docs_routes(app, local_only=not settings.docs_enabled)
 
     # WebSocket endpoints use an explicit check because HTTP dependencies do not
     # apply to WebSocket routes.
@@ -679,7 +732,9 @@ def create_app() -> FastAPI:
             return
         if not await require_websocket_api_token(websocket):
             return
-        await simulation_websocket(websocket, run_id)
+        await run_while_authenticated(
+            websocket, simulation_websocket(websocket, run_id)
+        )
 
     @app.websocket("/ws/batch/{batch_id}")
     async def websocket_batch(websocket: WebSocket, batch_id: str):
@@ -688,7 +743,7 @@ def create_app() -> FastAPI:
             return
         if not await require_websocket_api_token(websocket):
             return
-        await batch_websocket(websocket, batch_id)
+        await run_while_authenticated(websocket, batch_websocket(websocket, batch_id))
 
     # Added last so it runs first: reject unknown Host headers before any
     # other middleware or route sees the request.

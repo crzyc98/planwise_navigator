@@ -63,6 +63,25 @@ IMPORT_FILE_TYPES = ("csv", "xlsx")
 XLSX_MAX_MEMBERS = 2_000
 MAX_HEADER_LENGTH = 256
 MAX_IMPORT_ROWS = 2_000_000
+# X-User-Id is recorded in the import audit log as given, within these limits.
+MAX_AUDIT_USER_ID_LENGTH = 128
+AUDIT_USER_ID_FALLBACK = "unknown"
+
+
+def audit_user_id(x_user_id: str = Header(default="system")) -> str:
+    """Return the X-User-Id header for the audit log, or a fixed fallback.
+
+    Values that are empty, longer than MAX_AUDIT_USER_ID_LENGTH, or contain
+    control, format or line-break characters are replaced, not stored.
+    """
+    value = x_user_id.strip()
+    if value and len(value) <= MAX_AUDIT_USER_ID_LENGTH and value.isprintable():
+        return value
+    logger.info(
+        "X-User-Id is empty, too long or not printable; recording %r instead",
+        AUDIT_USER_ID_FALLBACK,
+    )
+    return AUDIT_USER_ID_FALLBACK
 
 
 def _df_to_records(df: pd.DataFrame) -> list[dict]:
@@ -340,7 +359,7 @@ async def upload_file(
     file: UploadFile = File(...),
     service: ImportService = Depends(get_import_service),
     storage: WorkspaceStorage = Depends(get_workspace_storage),
-    x_user_id: str = Header(default="system"),
+    x_user_id: str = Depends(audit_user_id),
 ) -> ImportSession:
     _check_workspace(workspace_id, storage)
 
@@ -480,7 +499,7 @@ def save_mapping(
     import_id: str,
     body: MappingSaveRequest,
     service: ImportService = Depends(get_import_service),
-    x_user_id: str = Header(default="system"),
+    x_user_id: str = Depends(audit_user_id),
 ) -> MappingSaveResponse:
     session = _check_session(workspace_id, import_id, service)
     detected_names = {c.name for c in session.detected_columns}
@@ -752,7 +771,7 @@ def generate_parquet(
     request: CensusAsOfDateRequest,
     service: ImportService = Depends(get_import_service),
     storage: WorkspaceStorage = Depends(get_workspace_storage),
-    x_user_id: str = Header(default="system"),
+    x_user_id: str = Depends(audit_user_id),
 ) -> GenerateResponse:
     session = _check_session(workspace_id, import_id, service)
 
@@ -891,7 +910,7 @@ def delete_parquet_file(
     workspace_id: str,
     file_id: str,
     service: ImportService = Depends(get_import_service),
-    x_user_id: str = Header(default="system"),
+    x_user_id: str = Depends(audit_user_id),
 ) -> None:
     pf = service.get_parquet_file(workspace_id, file_id)
     if pf is None:
@@ -929,7 +948,7 @@ def save_mapping_template(
     workspace_id: str,
     body: SaveTemplateRequest,
     service: ImportService = Depends(get_import_service),
-    x_user_id: str = Header(default="system"),
+    x_user_id: str = Depends(audit_user_id),
 ) -> SaveTemplateResponse:
     _check_session(workspace_id, body.import_id, service)
     try:
@@ -959,7 +978,7 @@ def apply_template(
     import_id: str,
     body: ApplyTemplateRequest,
     service: ImportService = Depends(get_import_service),
-    x_user_id: str = Header(default="system"),
+    x_user_id: str = Depends(audit_user_id),
 ) -> MappingSaveResponse:
     _check_session(workspace_id, import_id, service)
     try:

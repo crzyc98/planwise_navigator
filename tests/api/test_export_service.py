@@ -17,6 +17,7 @@ from planalign_api.models.export import (
     ExportStatus,
 )
 from planalign_api.models.workspace import Workspace
+from planalign_api.services.bulk_export_store import DeleteOutcome
 from planalign_api.services.export_service import ExportService, MANIFEST_VERSION
 
 
@@ -369,14 +370,20 @@ class TestBulkExport:
         export_service.execute_bulk_export(started.operation_id, workspace_ids)
 
         # Get archive path before cleanup
-        archive_path = export_service.get_export_archive_path(
+        opened = export_service.open_bulk_export_archive(
             started.operation_id, "test-workspace-123"
         )
-        assert archive_path is not None
+        assert opened is not None
+        handle, _ = opened
+        archive_path = Path(handle.name)
+        handle.close()
         assert archive_path.exists()
 
         # Cleanup
-        export_service.cleanup_bulk_export(started.operation_id)
+        assert (
+            export_service.delete_bulk_export(started.operation_id)
+            == DeleteOutcome.DELETED
+        )
 
         # Status should be gone
         assert export_service.get_bulk_export_status(started.operation_id) is None

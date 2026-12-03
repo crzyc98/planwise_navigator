@@ -120,7 +120,7 @@ hand.
 planalign studio
 ```
 
-This starts the API on http://localhost:8000 (interactive docs at `/api/docs`)
+This starts the API on http://localhost:8000 (interactive docs at `/api/docs` when opened from the same machine without a token, or with `PLANALIGN_API_DOCS_ENABLED=true`)
 and the frontend on http://localhost:5173, then opens a browser. Both bind to
 `127.0.0.1` by default. See [runbook.md](runbook.md) for other start options.
 

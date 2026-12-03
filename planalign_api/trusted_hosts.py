@@ -14,6 +14,9 @@ from starlette.datastructures import Headers
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+# Bind hosts that mean loopback, shared by the API settings and the CLI.
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+
 _BRACKETED_IPV6 = re.compile(r"\[([0-9a-f:.]+)\](?::\d+)?")
 
 

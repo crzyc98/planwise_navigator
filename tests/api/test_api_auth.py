@@ -7,6 +7,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
@@ -188,7 +189,7 @@ def test_empty_blank_or_short_api_token_is_rejected_without_echoing_value(
 
 
 def test_minimum_length_api_token_succeeds_and_is_hidden_from_repr(monkeypatch) -> None:
-    token = "a" * 16
+    token = "Q7r-2mXk9pLw4ZsT"
     monkeypatch.setenv("PLANALIGN_API_TOKEN", token)
 
     settings = api_config.APISettings()
@@ -233,8 +234,9 @@ def test_empty_supplied_or_configured_token_never_authenticates(
 
 @pytest.mark.parametrize("path", ["/api/docs", "/api/redoc", "/api/openapi.json"])
 def test_api_docs_and_openapi_require_token_when_configured(
-    client_factory, path: str
+    client_factory, monkeypatch, path: str
 ) -> None:
+    monkeypatch.setenv("PLANALIGN_API_DOCS_ENABLED", "true")
     client = client_factory(_TEST_TOKEN)
 
     unauthorized = client.get(path)
@@ -259,7 +261,7 @@ def test_api_docs_and_openapi_require_token_when_configured(
 def test_api_docs_and_openapi_remain_open_without_configured_token(
     client_factory, path: str
 ) -> None:
-    client = client_factory(None)
+    client = TestClient(client_factory(None).app, client=("127.0.0.1", 50000))
 
     response = client.get(path)
 

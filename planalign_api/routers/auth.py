@@ -7,12 +7,14 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from ..auth import (
-    _tokens_match,
+    check_supplied_token,
     is_request_authenticated,
     require_allowed_origin,
+    too_many_attempts_error,
 )
 from ..config import APISettings, get_settings
 from ..models.auth import SessionSignInRequest, SessionStatusResponse
+from ..session_sockets import end_session_websockets
 from ..sessions import SESSION_COOKIE_NAME, get_session_store, token_digest
 
 router = APIRouter()
@@ -65,6 +67,20 @@ def _cookie_secure(request: Request, settings: APISettings) -> bool:
 _INVALID_TOKEN_DETAIL = "Invalid PlanAlign API token."
 
 
+def _verify_sign_in_token(
+    request: Request, supplied_token: str, expected_token: str
+) -> None:
+    """Check the token through the shared per-client token throttle."""
+    result = check_supplied_token(request, supplied_token, expected_token)
+    if result.retry_after is not None:
+        raise too_many_attempts_error(result.retry_after)
+    if not result.valid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_INVALID_TOKEN_DETAIL,
+        )
+
+
 @router.get("/session", response_model=SessionStatusResponse)
 def get_session_status(
     request: Request,
@@ -98,22 +114,21 @@ def create_session(
     if expected_token is None:
         return response
 
-    if not _tokens_match(body.token, expected_token):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=_INVALID_TOKEN_DETAIL,
-        )
+    _verify_sign_in_token(request, body.token, expected_token)
 
     store = get_session_store()
-    existing_session_id = request.cookies.get(SESSION_COOKIE_NAME)
-    if existing_session_id:
-        store.revoke(existing_session_id)
-
     ttl_seconds = settings.session_ttl_hours * 3600
     session_id = store.create(
         ttl_seconds,
         token_digest=token_digest(expected_token),
     )
+    # The new session exists before the old one's sockets are told to end,
+    # so a socket that reconnects at once finds the browser signed in.
+    existing_session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if existing_session_id and existing_session_id != session_id:
+        store.revoke(existing_session_id)
+        end_session_websockets(existing_session_id)
+
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=session_id,
@@ -135,10 +150,11 @@ def delete_session(
     request: Request,
     settings: APISettings = Depends(get_settings),
 ) -> Response:
-    """Revoke the current session and clear the session cookie."""
+    """Revoke the current session, close its WebSockets and clear the cookie."""
     session_id = request.cookies.get(SESSION_COOKIE_NAME)
     if session_id:
         get_session_store().revoke(session_id)
+        end_session_websockets(session_id)
 
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     response.headers["Cache-Control"] = "no-store"

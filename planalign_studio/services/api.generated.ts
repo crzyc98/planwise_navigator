@@ -41,7 +41,7 @@ export interface paths {
         post: operations["create_session_api_auth_session_post"];
         /**
          * Delete Session
-         * @description Revoke the current session and clear the session cookie.
+         * @description Revoke the current session, close its WebSockets and clear the cookie.
          */
         delete: operations["delete_session_api_auth_session_delete"];
         options?: never;
@@ -1131,7 +1131,11 @@ export interface paths {
         get: operations["get_bulk_export_status_api_workspaces_bulk_export__operation_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Bulk Export
+         * @description Remove a finished bulk export's archives before they expire.
+         */
+        delete: operations["delete_bulk_export_api_workspaces_bulk_export__operation_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1148,7 +1152,9 @@ export interface paths {
          * Download Bulk Export
          * @description Download an individual archive from a bulk export operation.
          *
-         *     Each workspace in a bulk export generates its own archive.
+         *     Each workspace in a bulk export generates its own archive. Archives can be
+         *     downloaded again until an hour after the export finished, or until the
+         *     operation is deleted.
          */
         get: operations["download_bulk_export_api_workspaces_bulk_export__operation_id__download__workspace_id__get"];
         put?: never;
@@ -14721,6 +14727,49 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BulkExportStatus"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_bulk_export_api_workspaces_bulk_export__operation_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Operation not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Operation is still running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

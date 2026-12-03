@@ -188,7 +188,7 @@ planalign studio --frontend-only       # Frontend only
 planalign studio --no-browser --verbose
 ```
 
-- **API** (FastAPI): http://localhost:8000 — REST + WebSocket telemetry; docs at `/api/docs`
+- **API** (FastAPI): http://localhost:8000 — REST + WebSocket telemetry; docs at `/api/docs` (loopback without a token, or `PLANALIGN_API_DOCS_ENABLED=true`)
 - **Frontend** (React/Vite): http://localhost:5173 — scenario management, real-time progress, comparison tools, calibration panel
 - **Theme**: Settings offers System, Light, and Dark. Explicit choices are stored per browser origin; System follows live OS changes.
 

@@ -15,16 +15,23 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
+from planalign_api.trusted_hosts import LOOPBACK_HOSTS
+
+if TYPE_CHECKING:
+    from planalign_api.config import APISettings
+
 console = Console()
 
-_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+_LOOPBACK_HOSTS = LOOPBACK_HOSTS
 _WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]"}
-_MIN_API_TOKEN_LENGTH = 16
 
 
 def _repair_workspaces_on_startup() -> None:
@@ -280,23 +287,43 @@ def _url_host(bind_host: str) -> str:
     return bind_host
 
 
-def _validate_configured_api_token() -> None:
-    """Fail fast if PLANALIGN_API_TOKEN is set but blank or shorter than the minimum."""
-    token = os.environ.get("PLANALIGN_API_TOKEN")
-    if token is None:
-        return
-    if len(token.strip()) < _MIN_API_TOKEN_LENGTH:
-        console.print(
-            f"[red]Invalid PLANALIGN_API_TOKEN: must be at least "
-            f"{_MIN_API_TOKEN_LENGTH} non-whitespace characters "
-            "(unset it to disable token authentication).[/red]"
-        )
-        raise SystemExit(1)
+def _load_api_settings(bind_host: str, env_file: Path) -> "APISettings":
+    """Read the API settings as the API process will, or exit on invalid ones.
+
+    Uses the same environment and .env file, so the token check and the docs
+    rule match the API exactly.
+    """
+    try:
+        from planalign_api.config import APISettings
+
+        return APISettings(_env_file=env_file, host=bind_host)  # type: ignore[call-arg]
+    except ValidationError as exc:
+        for error in exc.errors():
+            console.print(f"[red]{escape(str(error['msg']))}[/red]")
+        raise SystemExit(1) from exc
 
 
-def _print_token_sign_in_notice(*, api_only: bool = False) -> None:
+def _frontend_env(bind_host: str, api_port: int, display_host: str) -> dict[str, str]:
+    """Environment for npm and the Vite dev server, without the API token."""
+    env = os.environ.copy()
+    # Vite proxies to the API and never authenticates itself.
+    env.pop("PLANALIGN_API_TOKEN", None)
+    env.pop("VITE_API_URL", None)
+    env.pop("VITE_WS_URL", None)
+    env["PLANALIGN_API_HOST"] = bind_host
+    env["PLANALIGN_API_PORT"] = str(api_port)
+    env.setdefault(
+        "PLANALIGN_STUDIO_ALLOWED_HOSTS",
+        f"localhost,127.0.0.1,::1,{display_host.strip('[]')}",
+    )
+    return env
+
+
+def _print_token_sign_in_notice(
+    settings: "APISettings", *, api_only: bool = False
+) -> None:
     """Inform the user that Studio prompts for the configured token on first load."""
-    if api_only or not (os.environ.get("PLANALIGN_API_TOKEN") or "").strip():
+    if api_only or settings.api_token is None:
         return
     console.print(
         "[dim]Authentication is enabled — Studio will prompt for the API token on first load.[/dim]"
@@ -341,12 +368,9 @@ def _print_allowed_origins(bind_host: str, cors_origins: str) -> None:
     console.print(f"[dim]  Allowed Studio origins: {cors_origins}[/dim]")
 
 
-def _warn_for_unsafe_bind(bind_host: str) -> None:
+def _warn_for_unsafe_bind(bind_host: str, settings: "APISettings") -> None:
     """Display a prominent warning for unauthenticated network exposure."""
-    if (
-        bind_host in _LOOPBACK_HOSTS
-        or (os.environ.get("PLANALIGN_API_TOKEN") or "").strip()
-    ):
+    if bind_host in _LOOPBACK_HOSTS or settings.api_token is not None:
         return
     console.print(
         Panel.fit(
@@ -381,12 +405,12 @@ def launch_studio(
         no_browser: Don't open browser automatically
         verbose: Show detailed output from both servers
     """
-    _validate_configured_api_token()
     bind_host = _resolve_bind_host(host)
     display_host = _url_host(bind_host)
     # studio.py is at planalign_cli/commands/studio.py
     # Go up 3 levels: commands/ -> planalign_cli/ -> project_root/
     project_root = Path(__file__).parent.parent.parent
+    api_settings = _load_api_settings(bind_host, project_root / ".env")
     api_dir = project_root / "planalign_api"
     frontend_dir = project_root / "planalign_studio"
 
@@ -406,7 +430,7 @@ def launch_studio(
     # Display startup info
     console.print()
 
-    _warn_for_unsafe_bind(bind_host)
+    _warn_for_unsafe_bind(bind_host, api_settings)
     console.print(
         Panel.fit(
             "[bold blue]PlanAlign Studio[/bold blue]\n"
@@ -517,9 +541,10 @@ def launch_studio(
                 raise SystemExit(1)
 
             console.print(f"[green]  API bound to {bind_host}:{api_port}[/green]")
-            console.print(
-                f"[dim]    Docs: http://{display_host}:{api_port}/api/docs[/dim]"
-            )
+            if api_settings.serves_docs:
+                console.print(
+                    f"[dim]    Docs: http://{display_host}:{api_port}/api/docs[/dim]"
+                )
 
         # Start frontend
         if not api_only:
@@ -539,6 +564,7 @@ def launch_studio(
                 install_result = subprocess.run(
                     [npm_cmd, "install"],
                     cwd=str(frontend_dir),
+                    env=_frontend_env(bind_host, api_port, display_host),
                     capture_output=not verbose,
                     shell=(
                         sys.platform == "win32"
@@ -554,15 +580,7 @@ def launch_studio(
             stdout = None if verbose else subprocess.DEVNULL
             stderr = None if verbose else subprocess.DEVNULL
 
-            frontend_env = os.environ.copy()
-            frontend_env.pop("VITE_API_URL", None)
-            frontend_env.pop("VITE_WS_URL", None)
-            frontend_env["PLANALIGN_API_HOST"] = bind_host
-            frontend_env["PLANALIGN_API_PORT"] = str(api_port)
-            frontend_env.setdefault(
-                "PLANALIGN_STUDIO_ALLOWED_HOSTS",
-                f"localhost,127.0.0.1,::1,{display_host.strip('[]')}",
-            )
+            frontend_env = _frontend_env(bind_host, api_port, display_host)
 
             npm_cmd = _get_npm_command()
             frontend_process = subprocess.Popen(
@@ -609,7 +627,7 @@ def launch_studio(
             table.add_row(service, url)
 
         console.print(table)
-        _print_token_sign_in_notice(api_only=api_only)
+        _print_token_sign_in_notice(api_settings, api_only=api_only)
         console.print()
 
         # Open browser

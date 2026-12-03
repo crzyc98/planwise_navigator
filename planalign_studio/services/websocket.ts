@@ -10,7 +10,9 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  AUTH_REQUIRED_EVENT,
   fetchRunTelemetrySnapshot,
+  getAuthSession,
   PerformanceSample,
   RunTelemetrySnapshot,
   RunTelemetryUpdate,
@@ -30,6 +32,40 @@ const WS_BASE = getWebSocketBase();
 
 function websocketUrl(path: string): string {
   return new URL(`${WS_BASE}${path}`).toString();
+}
+
+/** Close code the API sends when the socket's sign-in session has ended. */
+export const SESSION_ENDED_CLOSE_CODE = 4401;
+
+/** Wait before the second session check, so a sign-in in another tab can land. */
+export const SESSION_RECHECK_DELAY_MS = 1000;
+
+async function isSignedOut(): Promise<boolean> {
+  const session = await getAuthSession();
+  return session.auth_required && !session.authenticated;
+}
+
+/**
+ * Handle a close caused by the socket's session ending. The session may have
+ * been replaced by a sign-in in another tab, so ask the API first, and once
+ * more after SESSION_RECHECK_DELAY_MS: reconnect if this browser is signed
+ * in, otherwise show sign-in.
+ * Returns whether the close was a session end.
+ */
+export function handleSessionEndedClose(code: number, reconnect: () => void): boolean {
+  if (code !== SESSION_ENDED_CLOSE_CODE) return false;
+  const check = async (): Promise<void> => {
+    if (await isSignedOut()) {
+      await new Promise((resolve) => setTimeout(resolve, SESSION_RECHECK_DELAY_MS));
+      if (await isSignedOut()) {
+        window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
+        return;
+      }
+    }
+    reconnect();
+  };
+  void check().catch(() => reconnect());
+  return true;
 }
 
 // ============================================================================
@@ -123,6 +159,8 @@ export function useRunTelemetry(
     staleCheck: null,
   });
   const stateRef = useRef<ConnectionState>('idle');
+  // Bumped on cleanup so a session check that resolves later does nothing.
+  const generationRef = useRef(0);
 
   const setState = useCallback((next: ConnectionState) => {
     stateRef.current = next;
@@ -312,6 +350,11 @@ export function useRunTelemetry(
     ws.onclose = (event) => {
       wsRef.current = null;
       if (event.code === 1000 || terminalRef.current) return;
+      const generation = generationRef.current;
+      const reconnectIfCurrent = () => {
+        if (generationRef.current === generation) scheduleReconnect();
+      };
+      if (handleSessionEndedClose(event.code, reconnectIfCurrent)) return;
       if (stateRef.current === 'polling') return; // upgrade attempt failed; keep polling
       scheduleReconnect();
     };
@@ -357,6 +400,7 @@ export function useRunTelemetry(
     connectRef.current();
 
     return () => {
+      generationRef.current += 1;
       clearAllTimers();
       closeSocket();
     };
@@ -414,6 +458,8 @@ export function useBatchSocket(batchId: string | null): UseBatchSocketResult {
   const reconnectAttemptsRef = useRef(0);
   const maxReconnectAttempts = 5;
   const reconnectDelay = 2000;
+  // Bumped on disconnect so a session check that resolves later does nothing.
+  const generationRef = useRef(0);
 
   const connect = useCallback(() => {
     if (!batchId || wsRef.current?.readyState === WebSocket.OPEN) {
@@ -469,7 +515,10 @@ export function useBatchSocket(batchId: string | null): UseBatchSocketResult {
         isConnecting: false,
       }));
 
-      if (event.code !== 1000 && reconnectAttemptsRef.current < maxReconnectAttempts) {
+      const generation = generationRef.current;
+      const retry = () => {
+        if (generationRef.current !== generation) return;
+        if (reconnectAttemptsRef.current >= maxReconnectAttempts) return;
         const attempt = reconnectAttemptsRef.current;
         reconnectTimeoutRef.current = setTimeout(() => {
           reconnectAttemptsRef.current = attempt + 1;
@@ -479,11 +528,14 @@ export function useBatchSocket(batchId: string | null): UseBatchSocketResult {
           }));
           connect();
         }, reconnectDelay * Math.pow(2, attempt));
-      }
+      };
+      if (handleSessionEndedClose(event.code, retry)) return;
+      if (event.code !== 1000) retry();
     };
   }, [batchId]);
 
   const disconnect = useCallback(() => {
+    generationRef.current += 1;
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
       reconnectTimeoutRef.current = null;

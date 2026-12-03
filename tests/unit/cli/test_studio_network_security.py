@@ -25,33 +25,42 @@ def test_bind_host_uses_environment_and_explicit_override(monkeypatch) -> None:
     assert studio._resolve_bind_host("localhost") == "localhost"
 
 
+def _settings(tmp_path: Path, env_lines: tuple[str, ...] = ()):
+    env_file = tmp_path / ".env"
+    env_file.write_text("\n".join(env_lines) + "\n")
+    return studio._load_api_settings("127.0.0.1", env_file)
+
+
 def test_non_loopback_without_token_prints_security_warning(
-    monkeypatch, capsys
+    monkeypatch, capsys, tmp_path
 ) -> None:
     monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
 
-    studio._warn_for_unsafe_bind("0.0.0.0")
+    studio._warn_for_unsafe_bind("0.0.0.0", _settings(tmp_path))
 
     assert "SECURITY WARNING" in capsys.readouterr().out
 
 
-def test_loopback_and_authenticated_bindings_do_not_warn(monkeypatch, capsys) -> None:
+def test_loopback_and_authenticated_bindings_do_not_warn(
+    monkeypatch, capsys, tmp_path
+) -> None:
     monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
-    studio._warn_for_unsafe_bind("127.0.0.1")
-    monkeypatch.setenv("PLANALIGN_API_TOKEN", "test-studio-api-token")
-    studio._warn_for_unsafe_bind("0.0.0.0")
+    studio._warn_for_unsafe_bind("127.0.0.1", _settings(tmp_path))
+    # A token set only in .env counts, as it does for the API.
+    with_token = _settings(tmp_path, ("PLANALIGN_API_TOKEN=test-studio-api-token",))
+    studio._warn_for_unsafe_bind("0.0.0.0", with_token)
 
     assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("bad_token", ["", "   ", "too-short-tok"])
 def test_studio_rejects_invalid_api_token_before_launch(
-    monkeypatch, capsys, bad_token: str
+    monkeypatch, capsys, tmp_path, bad_token: str
 ) -> None:
     monkeypatch.setenv("PLANALIGN_API_TOKEN", bad_token)
 
     with pytest.raises(SystemExit) as exc_info:
-        studio._validate_configured_api_token()
+        studio._load_api_settings("127.0.0.1", tmp_path / ".env")
 
     assert exc_info.value.code == 1
     out = capsys.readouterr().out
@@ -61,12 +70,13 @@ def test_studio_rejects_invalid_api_token_before_launch(
         assert bad_token.strip() not in out
 
 
-def test_studio_accepts_unset_or_valid_api_token(monkeypatch) -> None:
+def test_studio_accepts_unset_or_valid_api_token(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
-    studio._validate_configured_api_token()
+    assert studio._load_api_settings("127.0.0.1", tmp_path / ".env").api_token is None
 
     monkeypatch.setenv("PLANALIGN_API_TOKEN", "test-studio-api-token")
-    studio._validate_configured_api_token()
+    settings = studio._load_api_settings("127.0.0.1", tmp_path / ".env")
+    assert settings.api_token == "test-studio-api-token"
 
 
 def test_vite_config_uses_safe_host_defaults_and_explicit_allowlist() -> None:
@@ -124,17 +134,17 @@ def test_studio_launcher_does_not_forward_token_to_vite_env() -> None:
 
 
 def test_token_sign_in_notice_printed_only_when_token_configured(
-    monkeypatch, capsys
+    monkeypatch, capsys, tmp_path
 ) -> None:
     monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
-    studio._print_token_sign_in_notice()
+    studio._print_token_sign_in_notice(_settings(tmp_path))
     assert capsys.readouterr().out == ""
 
-    monkeypatch.setenv("PLANALIGN_API_TOKEN", "test-studio-api-token")
-    studio._print_token_sign_in_notice(api_only=True)
+    with_token = _settings(tmp_path, ("PLANALIGN_API_TOKEN=test-studio-api-token",))
+    studio._print_token_sign_in_notice(with_token, api_only=True)
     assert capsys.readouterr().out == ""
 
-    studio._print_token_sign_in_notice()
+    studio._print_token_sign_in_notice(with_token)
     out = capsys.readouterr().out
     assert "prompt" in out.lower()
     assert "test-studio-api-token" not in out

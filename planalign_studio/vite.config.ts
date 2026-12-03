@@ -2,6 +2,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { dropForwardingHeaders, isApiDocsPath } from './devProxy';
 
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, '.', '');
@@ -33,8 +34,20 @@ export default defineConfig(({ mode }) => {
         proxy: {
           // changeOrigin sends the API its own address as Host, so the API's
           // Host allowlist never has to mirror allowedHosts above.
-          '/api': { target: `http://${proxyHost}:${apiPort}`, changeOrigin: true },
-          '/ws': { target: `ws://${proxyHost}:${apiPort}`, ws: true, changeOrigin: true },
+          '/api': {
+            target: `http://${proxyHost}:${apiPort}`,
+            changeOrigin: true,
+            configure: dropForwardingHeaders,
+            // The API cannot tell browsers behind this proxy from a browser on
+            // its own machine, so never serve its docs through the proxy.
+            bypass: (req) => (isApiDocsPath(req.url) ? false : undefined),
+          },
+          '/ws': {
+            target: `ws://${proxyHost}:${apiPort}`,
+            ws: true,
+            changeOrigin: true,
+            configure: dropForwardingHeaders,
+          },
         },
       },
       preview: {

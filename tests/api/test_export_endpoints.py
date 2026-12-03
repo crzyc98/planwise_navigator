@@ -303,16 +303,17 @@ class TestBulkExportEndpointIntegration:
         started = export_service.start_bulk_export(workspace_ids)
         export_service.execute_bulk_export(started.operation_id, workspace_ids)
 
-        # Get archive path
-        archive_path = export_service.get_export_archive_path(
+        opened = export_service.open_bulk_export_archive(
             started.operation_id, "test-workspace-123"
         )
 
-        assert archive_path is not None
-        assert archive_path.exists()
+        assert opened is not None
+        handle, filename = opened
+        with handle:
+            assert handle.read(2)
+        assert filename.endswith(".7z")
 
-        # Cleanup
-        export_service.cleanup_bulk_export(started.operation_id)
+        export_service.clear_bulk_exports()
 
 
 class TestBulkImportEndpointIntegration:

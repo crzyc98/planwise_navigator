@@ -11,24 +11,19 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from .origins import normalize_origin
-from .trusted_hosts import normalize_host
+from .token_policy import api_token_problem
+from .trusted_hosts import LOOPBACK_HOSTS, normalize_host
 
 logger = logging.getLogger(__name__)
 
-_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _WILDCARD_BIND_HOSTS = {"0.0.0.0", "::", "[::]", ""}
-MIN_API_TOKEN_LENGTH = 16
 
 
 def validate_api_token_value(value: str | None) -> str | None:
-    """Reject empty, whitespace-only, or short API tokens without echoing them."""
-    if value is None:
-        return None
-    if len(value.strip()) < MIN_API_TOKEN_LENGTH:
-        raise ValueError(
-            f"PLANALIGN_API_TOKEN must be at least {MIN_API_TOKEN_LENGTH} "
-            "non-whitespace characters (unset it to disable token authentication)."
-        )
+    """Reject short or easily guessed API tokens without echoing them."""
+    problem = api_token_problem(value)
+    if problem is not None:
+        raise ValueError(problem)
     return value
 
 
@@ -81,6 +76,9 @@ class APISettings(BaseSettings):
     # (PLANALIGN_API_TRUSTED_PROXIES, comma-separated or a JSON list of IPs or
     # CIDRs). Loopback peers are always trusted.
     trusted_proxies: Annotated[List[str], NoDecode] = []
+    # /api/docs, /api/redoc and /api/openapi.json (PLANALIGN_API_DOCS_ENABLED).
+    # Off by default unless the API runs on loopback without a token.
+    docs_enabled: bool = False
 
     # Storage
     workspaces_root: Path = Field(
@@ -252,6 +250,16 @@ class APISettings(BaseSettings):
         )
 
     @property
+    def serves_docs(self) -> bool:
+        """Whether the API docs pages and OpenAPI schema are registered.
+
+        Without PLANALIGN_API_DOCS_ENABLED they are also served only to
+        loopback clients (checked per request in main.py).
+        """
+        local_open = self.api_token is None and self.host in LOOPBACK_HOSTS
+        return self.docs_enabled or local_open
+
+    @property
     def trusted_hosts(self) -> List[str]:
         """Allowed Host values, plus the bind host when it is a specific address."""
         if self.host in _WILDCARD_BIND_HOSTS or self.host in self.allowed_hosts:
@@ -267,7 +275,7 @@ class APISettings(BaseSettings):
     @model_validator(mode="after")
     def validate_network_security(self) -> "APISettings":
         """Flag unauthenticated remote bindings."""
-        if self.host not in _LOOPBACK_HOSTS and not self.api_token:
+        if self.host not in LOOPBACK_HOSTS and not self.api_token:
             logger.warning(
                 "SECURITY WARNING: PlanAlign API is bound to non-loopback host %s "
                 "without PLANALIGN_API_TOKEN; all API routes are unauthenticated.",
