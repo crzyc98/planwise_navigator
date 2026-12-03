@@ -3,7 +3,7 @@ exclude: '(^|/)\.worktrees/'
 repos:
   # Basic syntax and formatting checks that don't require full environment
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.4.0
+    rev: f71fa2c1f9cf5cb705f73dffe4b21f7c61470ba9  # frozen: v4.4.0
     hooks:
       - id: check-yaml
         args: ['--unsafe']  # Allow custom YAML tags used by dbt
@@ -13,7 +13,7 @@ repos:
 
   # Python syntax validation
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.4.0
+    rev: f71fa2c1f9cf5cb705f73dffe4b21f7c61470ba9  # frozen: v4.4.0
     hooks:
       - id: check-ast  # Python syntax check
 
@@ -21,12 +21,12 @@ repos:
   # during commit. This keeps partially staged files safe; format explicitly
   # before staging when a check fails. Versions match pyproject/CI.
   - repo: https://github.com/psf/black
-    rev: 26.10.1
+    rev: 258e7dbf348bc23cb70b8cdf693481c04634ebcc  # frozen: 26.10.1
     hooks:
       - id: black
         args: ["--check"]
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.1
+    rev: 38bfb07c0c64c304f47eb52090f8288150c77730  # frozen: v0.17.1
     hooks:
       - id: ruff
 
