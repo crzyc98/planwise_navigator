@@ -17,14 +17,17 @@ import time
 from pathlib import Path
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
+
+from planalign_api.token_policy import api_token_problem
 
 console = Console()
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 _WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]"}
-_MIN_API_TOKEN_LENGTH = 16
+_TRUE_VALUES = {"1", "true", "yes", "on"}
 
 
 def _repair_workspaces_on_startup() -> None:
@@ -281,17 +284,37 @@ def _url_host(bind_host: str) -> str:
 
 
 def _validate_configured_api_token() -> None:
-    """Fail fast if PLANALIGN_API_TOKEN is set but blank or shorter than the minimum."""
-    token = os.environ.get("PLANALIGN_API_TOKEN")
-    if token is None:
+    """Fail fast if PLANALIGN_API_TOKEN is set but too short or easy to guess."""
+    problem = api_token_problem(os.environ.get("PLANALIGN_API_TOKEN"))
+    if problem is None:
         return
-    if len(token.strip()) < _MIN_API_TOKEN_LENGTH:
-        console.print(
-            f"[red]Invalid PLANALIGN_API_TOKEN: must be at least "
-            f"{_MIN_API_TOKEN_LENGTH} non-whitespace characters "
-            "(unset it to disable token authentication).[/red]"
-        )
-        raise SystemExit(1)
+    console.print(f"[red]{escape(problem)}[/red]")
+    raise SystemExit(1)
+
+
+def _api_docs_served(bind_host: str) -> bool:
+    """Mirror the API rule: docs are on locally without a token, or when enabled."""
+    enabled = os.environ.get("PLANALIGN_API_DOCS_ENABLED", "").strip().lower()
+    if enabled in _TRUE_VALUES:
+        return True
+    token_set = os.environ.get("PLANALIGN_API_TOKEN") is not None
+    return bind_host in _LOOPBACK_HOSTS and not token_set
+
+
+def _frontend_env(bind_host: str, api_port: int, display_host: str) -> dict[str, str]:
+    """Environment for npm and the Vite dev server, without the API token."""
+    env = os.environ.copy()
+    # Vite proxies to the API and never authenticates itself.
+    env.pop("PLANALIGN_API_TOKEN", None)
+    env.pop("VITE_API_URL", None)
+    env.pop("VITE_WS_URL", None)
+    env["PLANALIGN_API_HOST"] = bind_host
+    env["PLANALIGN_API_PORT"] = str(api_port)
+    env.setdefault(
+        "PLANALIGN_STUDIO_ALLOWED_HOSTS",
+        f"localhost,127.0.0.1,::1,{display_host.strip('[]')}",
+    )
+    return env
 
 
 def _print_token_sign_in_notice(*, api_only: bool = False) -> None:
@@ -517,9 +540,10 @@ def launch_studio(
                 raise SystemExit(1)
 
             console.print(f"[green]  API bound to {bind_host}:{api_port}[/green]")
-            console.print(
-                f"[dim]    Docs: http://{display_host}:{api_port}/api/docs[/dim]"
-            )
+            if _api_docs_served(bind_host):
+                console.print(
+                    f"[dim]    Docs: http://{display_host}:{api_port}/api/docs[/dim]"
+                )
 
         # Start frontend
         if not api_only:
@@ -539,6 +563,7 @@ def launch_studio(
                 install_result = subprocess.run(
                     [npm_cmd, "install"],
                     cwd=str(frontend_dir),
+                    env=_frontend_env(bind_host, api_port, display_host),
                     capture_output=not verbose,
                     shell=(
                         sys.platform == "win32"
@@ -554,15 +579,7 @@ def launch_studio(
             stdout = None if verbose else subprocess.DEVNULL
             stderr = None if verbose else subprocess.DEVNULL
 
-            frontend_env = os.environ.copy()
-            frontend_env.pop("VITE_API_URL", None)
-            frontend_env.pop("VITE_WS_URL", None)
-            frontend_env["PLANALIGN_API_HOST"] = bind_host
-            frontend_env["PLANALIGN_API_PORT"] = str(api_port)
-            frontend_env.setdefault(
-                "PLANALIGN_STUDIO_ALLOWED_HOSTS",
-                f"localhost,127.0.0.1,::1,{display_host.strip('[]')}",
-            )
+            frontend_env = _frontend_env(bind_host, api_port, display_host)
 
             npm_cmd = _get_npm_command()
             frontend_process = subprocess.Popen(

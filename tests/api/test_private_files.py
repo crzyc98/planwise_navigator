@@ -127,10 +127,10 @@ def test_export_workspace_direct_default_and_explicit_output_dir(
     assert explicit_archive.exists()
 
 
-def test_bulk_export_download_invokes_cleanup_and_removes_private_dir(
+def test_bulk_export_download_keeps_archives_until_deleted(
     client_factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Bulk export uses one private mkdtemp dir and invokes cleanup_bulk_export after download."""
+    """Bulk export uses one private mkdtemp dir; GET leaves it, DELETE removes it."""
     temp_root = tmp_path / "tmp_bulk"
     temp_root.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(temp_root))
@@ -138,15 +138,6 @@ def test_bulk_export_download_invokes_cleanup_and_removes_private_dir(
     client = client_factory(None)
     ws1 = _create_workspace(client, "Bulk One")
     ws2 = _create_workspace(client, "Bulk Two")
-
-    cleanup_calls: list[str] = []
-    original_cleanup = ExportService.cleanup_bulk_export
-
-    def _spy_cleanup(self, operation_id: str) -> None:
-        cleanup_calls.append(operation_id)
-        original_cleanup(self, operation_id)
-
-    monkeypatch.setattr(ExportService, "cleanup_bulk_export", _spy_cleanup)
 
     start_resp = client.post(
         "/api/workspaces/bulk-export", json={"workspace_ids": [ws1, ws2]}
@@ -166,26 +157,36 @@ def test_bulk_export_download_invokes_cleanup_and_removes_private_dir(
         assert stat.S_IMODE(bulk_dir.stat().st_mode) == 0o700
     assert not (temp_root / "planalign_exports").exists()
 
-    # Downloading first workspace removes its file but keeps second workspace available
-    dl1 = client.get(f"/api/workspaces/bulk-export/{op_id}/download/{ws1}")
-    assert dl1.status_code == 200
-    assert len(dl1.content) > 0
-    assert cleanup_calls == []
+    # Downloads change nothing: each archive can be fetched again.
+    for workspace_id in (ws1, ws2, ws1):
+        download = client.get(
+            f"/api/workspaces/bulk-export/{op_id}/download/{workspace_id}"
+        )
+        assert download.status_code == 200
+        assert len(download.content) > 0
     assert bulk_dir.exists()
+    assert client.get(f"/api/workspaces/bulk-export/{op_id}").status_code == 200
 
-    # Downloading final workspace triggers cleanup_bulk_export and deletes bulk_dir
-    dl2 = client.get(f"/api/workspaces/bulk-export/{op_id}/download/{ws2}")
-    assert dl2.status_code == 200
-    assert len(dl2.content) > 0
-    assert cleanup_calls == [op_id]
+    deleted = client.delete(
+        f"/api/workspaces/bulk-export/{op_id}",
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert deleted.status_code == 204
     assert not bulk_dir.exists()
     assert client.get(f"/api/workspaces/bulk-export/{op_id}").status_code == 404
+    assert (
+        client.delete(
+            f"/api/workspaces/bulk-export/{op_id}",
+            headers={"Origin": "http://localhost:5173"},
+        ).status_code
+        == 404
+    )
 
 
 def test_bulk_export_prunes_stale_undownloaded_directories_on_new_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Abandoning a bulk export without downloading still cleans up after 24 hours."""
+    """An abandoned bulk export is cleaned up once it expires."""
     temp_root = tmp_path / "tmp_stale_bulk"
     temp_root.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(temp_root))

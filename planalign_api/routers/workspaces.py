@@ -16,7 +16,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 
 from ..config import APISettings, get_settings
@@ -422,7 +422,8 @@ def download_bulk_export(
     """
     Download an individual archive from a bulk export operation.
 
-    Each workspace in a bulk export generates its own archive.
+    Each workspace in a bulk export generates its own archive. Archives can be
+    downloaded again until they expire (one hour) or the operation is deleted.
     """
     archive_path = export_service.get_export_archive_path(operation_id, workspace_id)
     if archive_path is None or not archive_path.exists():
@@ -435,10 +436,21 @@ def download_bulk_export(
         path=archive_path,
         filename=archive_path.name,
         media_type="application/x-7z-compressed",
-        background=BackgroundTask(
-            export_service.complete_bulk_export_download, operation_id, workspace_id
-        ),
     )
+
+
+@router.delete("/bulk-export/{operation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_bulk_export(
+    operation_id: str,
+    export_service: ExportService = Depends(get_export_service),
+) -> Response:
+    """Remove a finished bulk export's archives before they expire."""
+    if not export_service.delete_bulk_export(operation_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Operation {operation_id} not found",
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ==================== Import Endpoints ====================

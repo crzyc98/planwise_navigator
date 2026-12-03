@@ -153,17 +153,36 @@ async def require_api_token(request: Request) -> None:
     )
 
 
-async def require_websocket_api_token(websocket: WebSocket) -> bool:
-    """Authorize a WebSocket via Bearer header or session cookie before accept."""
+def _has_valid_websocket_bearer(websocket: WebSocket, expected_token: str) -> bool:
+    bearer_token = _extract_bearer_token(websocket.headers.get("authorization"))
+    return _tokens_match(bearer_token, expected_token)
+
+
+def is_websocket_authenticated(websocket: WebSocket) -> bool:
+    """Return whether the handshake credentials are valid right now.
+
+    Checked again while the socket is open, so a socket stops being
+    authenticated when its session signs out or expires, or the token changes.
+    """
     expected_token = get_settings().api_token
     if expected_token is None:
         return True
+    return _has_valid_websocket_bearer(
+        websocket, expected_token
+    ) or _has_valid_session_cookie(websocket.cookies, expected_token)
 
-    bearer_token = _extract_bearer_token(websocket.headers.get("authorization"))
-    if _tokens_match(bearer_token, expected_token):
-        return True
 
-    if _has_valid_session_cookie(websocket.cookies, expected_token):
+def websocket_session_id(websocket: WebSocket) -> str | None:
+    """Return the session a WebSocket relies on, or None (token-less or Bearer)."""
+    expected_token = get_settings().api_token
+    if expected_token is None or _has_valid_websocket_bearer(websocket, expected_token):
+        return None
+    return websocket.cookies.get(SESSION_COOKIE_NAME)
+
+
+async def require_websocket_api_token(websocket: WebSocket) -> bool:
+    """Authorize a WebSocket via Bearer header or session cookie before accept."""
+    if is_websocket_authenticated(websocket):
         return True
 
     await websocket.close(code=status.WS_1008_POLICY_VIOLATION)

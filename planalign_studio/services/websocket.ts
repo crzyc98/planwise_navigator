@@ -10,6 +10,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  AUTH_REQUIRED_EVENT,
   fetchRunTelemetrySnapshot,
   PerformanceSample,
   RunTelemetrySnapshot,
@@ -30,6 +31,19 @@ const WS_BASE = getWebSocketBase();
 
 function websocketUrl(path: string): string {
   return new URL(`${WS_BASE}${path}`).toString();
+}
+
+/** Close code the API sends when the socket's sign-in session has ended. */
+export const SESSION_ENDED_CLOSE_CODE = 4401;
+
+/**
+ * Show sign-in instead of reconnecting when the session has ended.
+ * Returns whether the close was a session end.
+ */
+export function handleSessionEndedClose(code: number): boolean {
+  if (code !== SESSION_ENDED_CLOSE_CODE) return false;
+  window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
+  return true;
 }
 
 // ============================================================================
@@ -312,6 +326,7 @@ export function useRunTelemetry(
     ws.onclose = (event) => {
       wsRef.current = null;
       if (event.code === 1000 || terminalRef.current) return;
+      if (handleSessionEndedClose(event.code)) return;
       if (stateRef.current === 'polling') return; // upgrade attempt failed; keep polling
       scheduleReconnect();
     };
@@ -469,6 +484,7 @@ export function useBatchSocket(batchId: string | null): UseBatchSocketResult {
         isConnecting: false,
       }));
 
+      if (handleSessionEndedClose(event.code)) return;
       if (event.code !== 1000 && reconnectAttemptsRef.current < maxReconnectAttempts) {
         const attempt = reconnectAttemptsRef.current;
         reconnectTimeoutRef.current = setTimeout(() => {

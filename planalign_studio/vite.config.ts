@@ -33,7 +33,21 @@ export default defineConfig(({ mode }) => {
         proxy: {
           // changeOrigin sends the API its own address as Host, so the API's
           // Host allowlist never has to mirror allowedHosts above.
-          '/api': { target: `http://${proxyHost}:${apiPort}`, changeOrigin: true },
+          '/api': {
+            target: `http://${proxyHost}:${apiPort}`,
+            changeOrigin: true,
+            // Append the browser's address to X-Forwarded-For so the API's
+            // per-address sign-in throttling sees each browser, not this proxy.
+            configure: (proxy) => {
+              proxy.on('proxyReq', (proxyReq, req) => {
+                const address = req.socket.remoteAddress;
+                if (!address) return;
+                const prior = req.headers['x-forwarded-for'];
+                const chain = Array.isArray(prior) ? prior.join(', ') : prior;
+                proxyReq.setHeader('X-Forwarded-For', chain ? `${chain}, ${address}` : address);
+              });
+            },
+          },
           '/ws': { target: `ws://${proxyHost}:${apiPort}`, ws: true, changeOrigin: true },
         },
       },

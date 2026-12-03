@@ -77,7 +77,7 @@ because those are compiled into the public frontend bundle.
 | Variable | Production value |
 |----------|------------------|
 | `PLANALIGN_API_HOST` | TODO: the address to bind. The default is `127.0.0.1`. |
-| `PLANALIGN_API_TOKEN` | Required beyond loopback. At least 16 characters. TODO: where the secret is stored. |
+| `PLANALIGN_API_TOKEN` | Required beyond loopback. At least 16 characters, at least 5 different characters and no repeated pattern; generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. TODO: where the secret is stored. |
 | `PLANALIGN_API_CORS_ORIGINS` | TODO: the exact URL users open Studio at, comma-separated if more than one. Never `*`. |
 | `PLANALIGN_API_ALLOWED_HOSTS` | TODO: the DNS names the API is reached by. |
 | `PLANALIGN_API_COOKIE_SECURE` | `true` when users reach Studio over HTTPS (required with more than one proxy in front). |
@@ -87,6 +87,7 @@ because those are compiled into the public frontend bundle.
 | `PLANALIGN_API_STORAGE_LIMIT_GB` | TODO. The default is `10`. Health warns above 90%. |
 | `PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS` | `1` unless the server has the memory for more. |
 | `PLANALIGN_API_OPTIMIZER_MAX_RUNS` | The most runs one optimizer search may ask for. The default is `200`; the highest allowed is `10000`. Each run is a full simulation. |
+| `PLANALIGN_API_DOCS_ENABLED` | Leave unset. `true` serves `/api/docs`, `/api/redoc` and `/api/openapi.json` (still behind the token); they are otherwise served only on loopback without a token. |
 | `PLANALIGN_API_ALLOW_PROJECT_DB_FALLBACK` | Leave unset. |
 
 Follow the hardening checklist in [SECURITY.md](../SECURITY.md#hardening-checklist-for-non-local-deployments).
@@ -116,7 +117,10 @@ corporate load balancer) in front to terminate TLS. The proxy must:
 
 The API starts uvicorn with proxy headers off, so `X-Forwarded-For` and
 `X-Forwarded-Proto` are not applied by uvicorn. Set
-`PLANALIGN_API_COOKIE_SECURE=true` behind HTTPS.
+`PLANALIGN_API_COOKIE_SECURE=true` behind HTTPS. Sign-in is limited per client
+address, read from `X-Forwarded-For` only past loopback and
+`PLANALIGN_API_TRUSTED_PROXIES`; if the proxy is not on loopback, list it there
+so users behind it are not counted as one address.
 
 TODO: proxy config, certificate source and renewal.
 

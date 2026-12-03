@@ -55,10 +55,13 @@ MAX_IMPORT_SIZE_BYTES = 1 * 1024 * 1024 * 1024
 # Current manifest schema version
 MANIFEST_VERSION = "1.0"
 
-# Private temporary directory prefixes and stale bulk-export retention window
+# Private temporary directory prefixes. Bulk-export archives stay available for
+# download until they expire or DELETE removes them; at most
+# BULK_EXPORT_MAX_RETAINED finished operations are kept at once.
 SINGLE_EXPORT_DIR_PREFIX = "planalign_export_"
 BULK_EXPORT_DIR_PREFIX = "planalign_bulk_export_"
-BULK_EXPORT_MAX_AGE_SECONDS = 24 * 3600
+BULK_EXPORT_MAX_AGE_SECONDS = 3600
+BULK_EXPORT_MAX_RETAINED = 10
 
 
 def normalize_extracted_permissions(root: Path) -> None:
@@ -873,19 +876,29 @@ class ExportService:
     # ==================== Bulk Operations ====================
 
     def _prune_expired_bulk_export_ops(self, cutoff: datetime) -> None:
-        """Clean up finished bulk-export operations created before ``cutoff``."""
-        for op_id, created_at in list(self._bulk_export_created_at.items()):
-            op = self._bulk_export_operations.get(op_id)
-            in_progress = (
-                op is not None and op.status == BulkOperationStatus.IN_PROGRESS
-            )
-            if created_at < cutoff and not in_progress:
+        """Clean up finished bulk-export operations created before ``cutoff``.
+
+        Beyond that, only the newest BULK_EXPORT_MAX_RETAINED finished
+        operations are kept, so repeated exports cannot fill the disk.
+        """
+        finished = sorted(
+            (created_at, op_id)
+            for op_id, created_at in self._bulk_export_created_at.items()
+            if not self._bulk_export_in_progress(op_id)
+        )
+        excess = len(finished) - BULK_EXPORT_MAX_RETAINED
+        for index, (created_at, op_id) in enumerate(finished):
+            if created_at < cutoff or index < excess:
                 self.cleanup_bulk_export(op_id)
+
+    def _bulk_export_in_progress(self, operation_id: str) -> bool:
+        op = self._bulk_export_operations.get(operation_id)
+        return op is not None and op.status == BulkOperationStatus.IN_PROGRESS
 
     def prune_stale_bulk_exports(
         self, max_age_seconds: float = BULK_EXPORT_MAX_AGE_SECONDS
     ) -> None:
-        """Remove never-downloaded bulk exports older than ``max_age_seconds``.
+        """Remove bulk exports older than ``max_age_seconds``, downloaded or not.
 
         Also removes leftover ``planalign_bulk_export_*`` directories in the
         system temp directory, e.g. from before a server restart.
@@ -1000,8 +1013,9 @@ class ExportService:
             operation_id: Operation ID to check
 
         Returns:
-            BulkExportStatus or None if not found
+            BulkExportStatus or None if not found or expired
         """
+        self.prune_stale_bulk_exports()
         return self._bulk_export_operations.get(operation_id)
 
     def get_export_archive_path(
@@ -1014,31 +1028,21 @@ class ExportService:
             workspace_id: Workspace ID within the operation
 
         Returns:
-            Path to archive file or None if not found
+            Path to archive file or None if not found or expired
         """
+        self.prune_stale_bulk_exports()
         operation_files = self._export_temp_files.get(operation_id)
         if operation_files:
             return operation_files.get(workspace_id)
         return None
 
-    def complete_bulk_export_download(
-        self, operation_id: str, workspace_id: str
-    ) -> None:
-        """Remove a downloaded bulk-export archive and clean up once all are served."""
-        operation_files = self._export_temp_files.get(operation_id)
-        if operation_files is not None:
-            archive_path = operation_files.pop(workspace_id, None)
-            if archive_path is not None:
-                try:
-                    archive_path.unlink(missing_ok=True)
-                except OSError:
-                    logger.warning(
-                        "Could not remove bulk export archive %s",
-                        archive_path,
-                        exc_info=True,
-                    )
-        if not operation_files:
-            self.cleanup_bulk_export(operation_id)
+    def delete_bulk_export(self, operation_id: str) -> bool:
+        """Remove a finished bulk export's archives; False if unknown or running."""
+        known = operation_id in self._bulk_export_operations
+        if not known or self._bulk_export_in_progress(operation_id):
+            return False
+        self.cleanup_bulk_export(operation_id)
+        return True
 
     def cleanup_bulk_export(self, operation_id: str) -> None:
         """Clean up temporary files and directory from bulk export.

@@ -10,7 +10,7 @@ provisioned, see [deployment.md](deployment.md).
 | Item | Value |
 |------|-------|
 | Studio frontend | port `5173` |
-| Studio API | port `8000`, docs at `/api/docs` |
+| Studio API | port `8000`, docs at `/api/docs` (loopback without a token, or `PLANALIGN_API_DOCS_ENABLED=true`) |
 | Liveness check | `GET /api/health` (no token needed) |
 | Detailed status | `GET /api/system/status` (needs the token when one is set) |
 | CLI health check | `planalign health` |
@@ -122,9 +122,10 @@ seed. Compare those before treating a difference as a bug.
 |---------|---------------|
 | HTTP `400` on every request | The `Host` header isn't allowed. Add the DNS name to `PLANALIGN_API_ALLOWED_HOSTS` (and `PLANALIGN_STUDIO_ALLOWED_HOSTS` for the frontend). |
 | HTTP `401` | A token is set. Sign in again in Studio, or send `Authorization: Bearer <token>` from scripts. Sessions last `PLANALIGN_API_SESSION_TTL_HOURS` (default 12). |
-| HTTP `429` | The simulation queue is full. Wait for runs to finish. Raise `PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS` only if the server has the memory for it. |
-| Live progress never updates | The WebSocket closed with code `1008`. The browser's origin must be listed in `PLANALIGN_API_CORS_ORIGINS`. |
-| API won't start: token error | `PLANALIGN_API_TOKEN` is shorter than 16 characters. Lengthen it, or unset it on a loopback-only install. |
+| HTTP `429` | The simulation queue is full. Wait for runs to finish. Raise `PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS` only if the server has the memory for it. On sign-in, `429` means 10 wrong tokens came from that address within 5 minutes; wait the `Retry-After` seconds (60). |
+| Live progress never updates | The WebSocket closed with code `1008`. The browser's origin must be listed in `PLANALIGN_API_CORS_ORIGINS`. Code `4401` means the session signed out or expired; sign in again. |
+| `/api/docs` returns `404` | Docs are served only on loopback without a token. Set `PLANALIGN_API_DOCS_ENABLED=true` to serve them behind the token. |
+| API won't start: token error | `PLANALIGN_API_TOKEN` is shorter than 16 characters, has fewer than 5 different characters, or is one block repeated. Generate a new one, or unset it on a loopback-only install. |
 | API won't start: CORS error | `PLANALIGN_API_CORS_ORIGINS` contains `*`. List the origins explicitly. |
 | Saving or running returns 403 "not an allowed origin" | The address Studio is open at is not in `PLANALIGN_API_CORS_ORIGINS`. Add it (comma-separated), or add the host to `PLANALIGN_STUDIO_ALLOWED_HOSTS` before `planalign studio`. Studio's dev server runs on port `5173` by default. |
 | Port already in use | Another copy is running. Find it with `lsof -i :8000` and stop it, or start on other ports. |

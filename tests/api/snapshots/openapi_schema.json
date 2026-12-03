@@ -22209,7 +22209,7 @@
     },
     "/api/auth/session": {
       "delete": {
-        "description": "Revoke the current session and clear the session cookie.",
+        "description": "Revoke the current session, close its WebSockets and clear the cookie.",
         "operationId": "delete_session_api_auth_session_delete",
         "responses": {
           "204": {
@@ -24888,6 +24888,40 @@
       }
     },
     "/api/workspaces/bulk-export/{operation_id}": {
+      "delete": {
+        "description": "Remove a finished bulk export's archives before they expire.",
+        "operationId": "delete_bulk_export_api_workspaces_bulk_export__operation_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "title": "Operation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Bulk Export",
+        "tags": [
+          "Workspaces"
+        ]
+      },
       "get": {
         "description": "Get status of a bulk export operation.\n\nReturns progress information including completed exports.",
         "operationId": "get_bulk_export_status_api_workspaces_bulk_export__operation_id__get",
@@ -24932,7 +24966,7 @@
     },
     "/api/workspaces/bulk-export/{operation_id}/download/{workspace_id}": {
       "get": {
-        "description": "Download an individual archive from a bulk export operation.\n\nEach workspace in a bulk export generates its own archive.",
+        "description": "Download an individual archive from a bulk export operation.\n\nEach workspace in a bulk export generates its own archive. Archives can be\ndownloaded again until they expire (one hour) or the operation is deleted.",
         "operationId": "download_bulk_export_api_workspaces_bulk_export__operation_id__download__workspace_id__get",
         "parameters": [
           {

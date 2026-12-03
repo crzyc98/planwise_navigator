@@ -77,6 +77,7 @@ from .routers.ensembles import router as ensembles_router
 from .routers.param_fits import router as param_fits_router
 from .routers.census_rollforward import router as census_rollforward_router
 from .routers.census_guide import router as census_guide_router
+from .session_sockets import run_while_authenticated
 from .websocket.handlers import simulation_websocket, batch_websocket
 from .services.current_result import CurrentResultIntegrityError
 from .services.path_guard import (
@@ -103,9 +104,10 @@ logging.getLogger("planalign_api").setLevel(logging.DEBUG)
 
 # /api/docs and /api/redoc render Swagger UI / ReDoc, which load their JS/CSS
 # from cdn.jsdelivr.net and (ReDoc) Google Fonts, plus an inline bootstrap
-# <script>/<style> FastAPI generates itself. Every other route only ever
-# returns JSON, so it gets a fully locked-down policy.
-_DOCS_PATHS = {"/api/docs", "/api/redoc"}
+# <script>/<style> FastAPI generates itself. They exist only when
+# settings.serves_docs; otherwise every route, those paths included, only ever
+# returns JSON and gets the fully locked-down policy.
+_DOCS_PATHS = frozenset({"/api/docs", "/api/redoc"})
 _DOCS_CSP = (
     "default-src 'none'; "
     "script-src https://cdn.jsdelivr.net 'unsafe-inline'; "
@@ -404,6 +406,8 @@ def create_app() -> FastAPI:
     # (403s, integrity 500s) therefore still get the security headers.
     _register_scenario_read_headers(app, settings.workspaces_root)
 
+    docs_paths = _DOCS_PATHS if settings.serves_docs else frozenset()
+
     app.add_middleware(  # type: ignore[call-arg, arg-type]
         CORSMiddleware,  # type: ignore[arg-type]
         allow_origins=settings.cors_origins,
@@ -441,7 +445,7 @@ def create_app() -> FastAPI:
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = (
-            _DOCS_CSP if request.url.path in _DOCS_PATHS else _API_CSP
+            _DOCS_CSP if request.url.path in docs_paths else _API_CSP
         )
         return response
 
@@ -651,7 +655,8 @@ def create_app() -> FastAPI:
     )
 
     _install_run_header_openapi(app)
-    _register_docs_routes(app)
+    if settings.serves_docs:
+        _register_docs_routes(app)
 
     # WebSocket endpoints use an explicit check because HTTP dependencies do not
     # apply to WebSocket routes.
@@ -662,7 +667,9 @@ def create_app() -> FastAPI:
             return
         if not await require_websocket_api_token(websocket):
             return
-        await simulation_websocket(websocket, run_id)
+        await run_while_authenticated(
+            websocket, simulation_websocket(websocket, run_id)
+        )
 
     @app.websocket("/ws/batch/{batch_id}")
     async def websocket_batch(websocket: WebSocket, batch_id: str):
@@ -671,7 +678,7 @@ def create_app() -> FastAPI:
             return
         if not await require_websocket_api_token(websocket):
             return
-        await batch_websocket(websocket, batch_id)
+        await run_while_authenticated(websocket, batch_websocket(websocket, batch_id))
 
     # Added last so it runs first: reject unknown Host headers before any
     # other middleware or route sees the request.
