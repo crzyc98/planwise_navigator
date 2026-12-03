@@ -159,7 +159,7 @@ git fetch --tags
 git checkout <release-tag>              # for example v3.6.0
 uv pip install -e ".[dev]"
 (cd dbt && dbt deps)
-(cd planalign_studio && npm install)
+(cd planalign_studio && npm ci)
 planalign health
 ```
 

@@ -6,10 +6,8 @@
 // so exceptions can't go stale silently.
 import { execFileSync } from 'node:child_process';
 
-const EXCEPTIONS = {
-  // picomatch ReDoS, no patched release. Build tooling only (vite, tinyglobby).
-  'GHSA-fc5q-39xc-vjpf': '2026-12-15',
-};
+// advisory id -> review-by date (YYYY-MM-DD). Empty: no exceptions are approved.
+const EXCEPTIONS = {};
 
 const BLOCKING = new Set(['high', 'critical']);
 const today = new Date().toISOString().slice(0, 10);
