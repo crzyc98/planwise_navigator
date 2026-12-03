@@ -502,12 +502,18 @@ class TestBuildCommand:
         runner = DbtRunner(threads=1)
         cmd = runner._build_command(
             ["run", "--select", "model"],
-            dbt_vars={"foo": "bar"},
+            dbt_vars={"scenario_id": "baseline"},
         )
         assert "--vars" in cmd
         idx = cmd.index("--vars")
-        assert "foo" in cmd[idx + 1]
-        assert "bar" in cmd[idx + 1]
+        assert "scenario_id" in cmd[idx + 1]
+        assert "baseline" in cmd[idx + 1]
+
+    @pytest.mark.fast
+    def test_unregistered_dbt_var_is_refused(self):
+        runner = DbtRunner(threads=1)
+        with pytest.raises(ConfigurationError, match="foo"):
+            runner._build_command(["run"], dbt_vars={"foo": "bar"})
 
     @pytest.mark.fast
     def test_merged_vars(self):
@@ -515,14 +521,14 @@ class TestBuildCommand:
         cmd = runner._build_command(
             ["run"],
             simulation_year=2026,
-            dbt_vars={"extra": 1},
+            dbt_vars={"shard_id": 1},
         )
         idx = cmd.index("--vars")
         import json
 
         vars_parsed = json.loads(cmd[idx + 1])
         assert vars_parsed["simulation_year"] == 2026
-        assert vars_parsed["extra"] == 1
+        assert vars_parsed["shard_id"] == 1
 
     @pytest.mark.fast
     def test_no_vars_omitted(self):
