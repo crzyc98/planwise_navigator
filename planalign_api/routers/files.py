@@ -30,8 +30,8 @@ from ..services.compensation_solver import CompensationSolver, WorkforceDynamics
 from ..services.census_activation import activate_census, prefill_as_of
 from ..services.census_as_of import suggest_census_as_of_date
 from ..services.file_service import FileService
-from ..models.imports import ParquetFile
 from ..services.import_service import ImportService
+from ..services.path_guard import resolve_workspace_file_path
 from ..services.sql_security import SQLSecurityError
 from ..storage.workspace_storage import WorkspaceStorage
 
@@ -192,22 +192,6 @@ def _suggested_as_of(census_path: str) -> Optional[date]:
         return suggest_census_as_of_date(conn, "census", "employee_hire_date")
 
 
-def _stored_census_path(
-    workspace_id: str, file_path: str, record: Optional[ParquetFile]
-) -> str:
-    """The census path to keep in the workspace config.
-
-    Imported Files lists paths relative to the workspace. A listed file is
-    stored by its location on disk, as it was before the list hid that.
-    """
-    if record is None:
-        return file_path
-    resolved = ImportService(
-        workspaces_root=get_settings().workspaces_root
-    ).resolve_parquet_path(workspace_id, record)
-    return str(resolved) if resolved is not None else file_path
-
-
 def _register_and_activate_upload(
     workspace_id: str, absolute_path: str, metadata: dict, filename: str
 ) -> tuple[Optional[str], Optional[date]]:
@@ -275,6 +259,28 @@ def validate_file_path(
     )
 
 
+def _validated_census(
+    service: FileService, workspace_id: str, file_path: str
+) -> tuple[dict, str]:
+    """The file's validation result and its resolved path in the workspace.
+
+    The census is stored by that resolved path (#1349).
+    """
+    try:
+        result = service.validate_path(workspace_id=workspace_id, file_path=file_path)
+        resolved = resolve_workspace_file_path(
+            service.workspaces_root, workspace_id, file_path
+        )
+    except SQLSecurityError as e:
+        raise _invalid_census_path_http_error(e) from e
+    if not result.get("valid"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=result.get("error_message", "Invalid or unreadable file path"),
+        )
+    return result, str(resolved)
+
+
 @router.post(
     "/{workspace_id}/set-census-path",
     response_model=SetCensusPathResponse,
@@ -293,27 +299,15 @@ def set_census_path(
             detail=f"Workspace {workspace_id} not found",
         )
     service = get_file_service()
-    try:
-        result = service.validate_path(
-            workspace_id=workspace_id, file_path=request.file_path
-        )
-    except SQLSecurityError as e:
-        raise _invalid_census_path_http_error(e) from e
-
-    if not result.get("valid"):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=result.get("error_message", "Invalid or unreadable file path"),
-        )
-
+    result, resolved = _validated_census(service, workspace_id, request.file_path)
     # The file's own as-of date, or none, so the old census's date never stays.
     record = ImportService(
-        workspaces_root=get_settings().workspaces_root
-    ).find_parquet_by_path(workspace_id, request.file_path)
+        workspaces_root=service.workspaces_root
+    ).find_parquet_by_path(workspace_id, resolved)
     activate_census(
         storage,
         workspace_id,
-        _stored_census_path(workspace_id, request.file_path, record),
+        resolved,
         record.census_as_of_date if record else None,
     )
 

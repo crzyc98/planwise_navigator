@@ -412,13 +412,13 @@ def test_studio_run_and_ensemble_fingerprints_match_until_the_match_changes(
 class _Workspace:
     def __init__(self, tmp_path: Path):
         self.storage = WorkspaceStorage(tmp_path / "workspaces")
-        census = self.storage.workspaces_root / "census.parquet"
-        census.parent.mkdir(parents=True, exist_ok=True)
-        census.write_bytes(b"stub census")
         base = yaml.safe_load(Path("config/simulation_config.yaml").read_text())
-        base["setup"]["census_parquet_path"] = str(census)
+        # A census is only read from its own workspace (#1349).
+        base["setup"]["census_parquet_path"] = "census.parquet"
         base["simulation"].update(start_year=2026, end_year=2027, random_seed=7)
         workspace = self.storage.create_workspace(WorkspaceCreate(name="W"), base)
+        census = self.storage._workspace_path(workspace.id) / "census.parquet"
+        census.write_bytes(b"stub census")
         self.workspace_id = workspace.id
         self.store = EnsembleJobStore(self.storage.workspaces_root)
 

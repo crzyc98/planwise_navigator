@@ -26,7 +26,13 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from ..config import get_settings
-from .sql_security import SQLSecurityError, validate_file_path
+from .path_guard import CensusOutsideWorkspaceError, PathGuardError
+from .sql_security import (
+    GLOB_CHARACTER_MESSAGE,
+    SQLSecurityError,
+    has_glob_character,
+    validate_file_path,
+)
 
 if TYPE_CHECKING:
     from ..models.scenario import Scenario
@@ -86,8 +92,9 @@ class WorkspacePaths:
     """Show a workspace's census path to clients, and take it back.
 
     The stored config keeps the census as the engine needs it (usually an
-    absolute path). Clients see it relative to the workspace; a census in
-    another workspace reads ``../<workspace id>/...``. Anything outside the
+    absolute path). Clients see it relative to the workspace. A path saved
+    before #1349 may still name another workspace and reads
+    ``../<workspace id>/...``; runs refuse it. Anything outside the
     workspaces root shows only its file name. A relative path in the stored
     config (``data/census.parquet`` from the defaults) is shown as stored.
     """
@@ -113,29 +120,36 @@ class WorkspacePaths:
         """The value to store for a census path a client sent.
 
         A path shown for one of the ``known`` stored values gets that value
-        back unchanged, so saving an untouched config leaves it as it was. An
-        absolute path is kept as sent (older clients). A relative one is
-        resolved under the workspace and must stay inside the workspaces root;
-        one that leaves it is kept as sent, so the run-time census check
-        refuses it as before. A blank path is kept as sent.
+        back unchanged, so saving an untouched config leaves it as it was. Any
+        other path, relative to the workspace or absolute (older clients),
+        must resolve inside the workspace folder and is stored resolved
+        (#1349). A blank path is kept as sent.
+
+        Raises:
+            CensusOutsideWorkspaceError: The path resolves outside the
+                workspace folder.
+            PathGuardError: The path holds a null byte, or a *, ? or [ below
+                the workspace folder.
         """
         if not sent.strip():
             return sent
         for stored in known:
             if self.census_for_client(stored) == sent:
                 return stored
-        if Path(sent).is_absolute():
-            return sent
+        if "\x00" in sent:
+            raise PathGuardError("The census path is not valid")
         try:
-            return str(
-                validate_file_path(self.workspace_dir / sent, self.workspaces_root)
-            )
-        except SQLSecurityError:
-            return sent
+            resolved = validate_file_path(self.workspace_dir / sent, self.workspace_dir)
+        except SQLSecurityError as exc:
+            raise CensusOutsideWorkspaceError() from exc
+        below = resolved.relative_to(_resolved(self.workspace_dir))
+        if has_glob_character(str(below)):
+            raise PathGuardError(f"Invalid census path: {GLOB_CHARACTER_MESSAGE}")
+        return str(resolved)
 
     def config_for_client(self, config: Mapping[str, Any]) -> dict[str, Any]:
         """``config`` with its census paths shown relative to the workspace."""
-        return _map_census_paths(config, self.census_for_client)
+        return map_census_paths(config, self.census_for_client)
 
     def config_from_client(
         self, config: Mapping[str, Any], *stored: Mapping[str, Any] | None
@@ -146,7 +160,7 @@ class WorkspacePaths:
         one first, then, for a scenario, the workspace's.
         """
         known = [path for saved in stored if saved for path in _census_paths(saved)]
-        return _map_census_paths(
+        return map_census_paths(
             config, lambda sent: self.census_from_client(sent, known)
         )
 
@@ -176,7 +190,7 @@ def _census_paths(config: Mapping[str, Any]) -> list[str]:
     return found
 
 
-def _map_census_paths(
+def map_census_paths(
     config: Mapping[str, Any], convert: Callable[[str], str]
 ) -> dict[str, Any]:
     """A copy of ``config`` with each census path passed through ``convert``."""

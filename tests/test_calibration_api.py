@@ -388,6 +388,8 @@ def test_workspace_config_flows_to_runner(
         census.write_bytes(b"replacement-census-after-source-run")
 
     class _Storage:
+        workspaces_root = tmp_path.parent
+
         def get_workspace(self, workspace_id):
             return _Workspace()
 

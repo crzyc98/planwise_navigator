@@ -71,7 +71,8 @@ def _write_csv(path: Path, rows: list[dict]) -> None:
 
 @pytest.mark.fast
 def test_compensation_solver_uses_shared_active_filter(tmp_path):
-    path = tmp_path / "census.csv"
+    path = tmp_path / "unused" / "census.csv"
+    path.parent.mkdir()
     _write_csv(
         path,
         [

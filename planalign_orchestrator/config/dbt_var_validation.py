@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -875,6 +876,13 @@ def _identifier_problem(value: Any) -> str | None:
 def _census_path_problem(value: Any) -> str | None:
     if not isinstance(value, str) or "'" in value:
         return "must be a path without a single quote"
+    if "\x00" in value:
+        return "must be a path without a null byte"
+    # DuckDB reads *, ? and [ as a pattern. Only the file the path names (after
+    # links) is checked: the folders above it are the install or workspace
+    # location, which the API checks separately.
+    if any(char in os.path.basename(os.path.realpath(value)) for char in "*?["):
+        return "must name a file without *, ? or [ (DuckDB reads them as a pattern)"
     return None
 
 

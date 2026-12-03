@@ -23,6 +23,11 @@ from typing import List, Optional, Tuple
 import duckdb
 
 from .census_schema import active_filter_sql
+from .path_guard import (
+    PathGuardError,
+    ProtectedPathError,
+    resolve_workspace_file_path,
+)
 from .sql_security import SQLSecurityError, validate_file_path_for_sql
 
 logger = logging.getLogger(__name__)
@@ -143,12 +148,9 @@ class CompensationSolver:
         if "\x00" in file_path:
             raise SQLSecurityError("Invalid census path: contains null byte")
 
-        # Resolve relative paths against the workspace and enforce root containment
-        candidate = Path(file_path)
-        full_path = (
-            candidate
-            if candidate.is_absolute()
-            else self.workspaces_root / workspace_id / candidate
+        # Resolve relative paths against the workspace and keep them inside it
+        full_path = resolve_workspace_file_path(
+            self.workspaces_root, workspace_id, file_path
         )
         safe_path = validate_file_path_for_sql(
             full_path, [self.workspaces_root], context="census"
@@ -598,7 +600,7 @@ class CompensationSolver:
             distributions, avg_comp, headcount = self.analyze_workforce_for_solver(
                 workspace_id, file_path
             )
-        except SQLSecurityError:
+        except (SQLSecurityError, PathGuardError, ProtectedPathError):
             raise
         except Exception as e:
             logger.warning(f"Could not analyze census: {e}. Using defaults.")

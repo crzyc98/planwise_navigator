@@ -851,10 +851,11 @@ def download_parquet_file(
     storage_path = service.resolve_parquet_path(workspace_id, pf)
     if storage_path is None:
         raise HTTPException(status_code=404, detail="Parquet file not found on disk")
+    # FileResponse writes the RFC 5987 form for names with quotes or non-ASCII.
     return FileResponse(
         path=str(storage_path),
         media_type="application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{storage_path.name}"'},
+        filename=storage_path.name,
     )
 
 
