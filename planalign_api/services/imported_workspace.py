@@ -29,6 +29,7 @@ from ..models.workspace import Workspace
 from .ensemble_jobs import store as ensemble_store
 from .param_fit import jobs as fit_store
 from .client_paths import map_census_paths
+from .file_service import FileService
 from .import_service import path_after_last_data_dir
 from .path_guard import is_safe_path_component
 
@@ -122,9 +123,10 @@ def _point_census_at_own_copy(
     A stored census path names the exporting workspace, on its machine and
     under its workspaces root. It is rewritten to the same file in
     ``destination``: the part after its last ``data`` folder, as imported
-    file records are re-rooted. Only a path that names the exporting
-    workspace (or is relative) is rewritten, and only when the archive holds
-    that file; anything else is left as it was, and runs refuse it.
+    file records are re-rooted. Only a relative ``data/...`` path, or one
+    whose folder before ``data`` is the exporting workspace's id, is
+    rewritten, and only when the archive holds that file with a census file
+    type; anything else is left as it was, and runs refuse it.
     """
     own = destination.parent.resolve() / destination.name
 
@@ -148,11 +150,12 @@ def _own_copy(
     if "\x00" in stored:
         return None
     tail = path_after_last_data_dir(stored)
-    if not tail or ".." in tail:
+    suffix = PurePosixPath(tail[-1]).suffix.lower() if tail else ""
+    if suffix not in FileService.SUPPORTED_EXTENSIONS:
         return None
     pure = PureWindowsPath(stored) if "\\" in stored else PurePosixPath(stored)
     before = pure.parts[: len(pure.parts) - len(tail) - 1]
-    if source_id is not None and before and before[-1] != source_id:
+    if ".." in pure.parts or not _names_exporting_workspace(pure, before, source_id):
         return None  # a census in some other workspace: not in this archive
     data = extracted / "data"
     copy = data.joinpath(*tail)
@@ -162,6 +165,21 @@ def _own_copy(
     except OSError:
         found = False
     return str(own.joinpath("data", *tail)) if found else None
+
+
+def _names_exporting_workspace(
+    pure: PurePosixPath | PureWindowsPath,
+    before: tuple[str, ...],
+    source_id: Optional[str],
+) -> bool:
+    """Whether the folders before ``data`` name the workspace that was exported.
+
+    A relative ``data/...`` path names it. Without the exporting workspace's
+    id nothing else can be told apart from a path into another workspace.
+    """
+    if not before:
+        return not pure.is_absolute()
+    return source_id is not None and before[-1] == source_id
 
 
 def _rewrite_yaml(path: Path, rewrite: Callable[[str], str]) -> None:

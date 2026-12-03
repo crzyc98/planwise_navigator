@@ -32,6 +32,7 @@ from planalign_api.services.export_service import ExportService
 from planalign_api.services.import_service import ImportService
 from planalign_api.services.imported_workspace import prepare_imported_workspace
 from planalign_api.services.path_guard import resolve_workspace_file_path
+from planalign_api.services.provenance import capture as capture_module
 from planalign_api.services.provenance.capture import initialize_manifest
 from planalign_api.services.simulation.run_execution import (
     resolve_census_path,
@@ -235,13 +236,13 @@ def test_import_from_another_workspaces_root(tmp_path: Path) -> None:
     _assert_points_at_own_copy(storage, result.workspace_id)
 
 
-def _extracted(tmp_path: Path, stored: str, source_id: str = "src-id") -> Path:
+def _extracted(tmp_path: Path, stored: str, source_id: str | None = "src-id") -> Path:
     extracted = tmp_path / "extracted"
     (extracted / "scenarios").mkdir(parents=True)
     _census(extracted / "data" / "census.parquet")
-    (extracted / "workspace.json").write_text(
-        json.dumps({"id": source_id, "name": "Source"})
-    )
+    (extracted / "data" / "notes.txt").write_text("not a census")
+    record = {"name": "Source"} if source_id is None else {"id": source_id}
+    (extracted / "workspace.json").write_text(json.dumps(record))
     (extracted / "base_config.yaml").write_text(
         yaml.dump({"setup": {"census_parquet_path": stored}})
     )
@@ -258,20 +259,51 @@ def _extracted(tmp_path: Path, stored: str, source_id: str = "src-id") -> Path:
         ("/srv/workspaces/other-id/data/census.parquet", False),
         # The archive has no such file.
         ("/srv/workspaces/src-id/data/missing.parquet", False),
+        # The archive has the file, but it is no census file type.
+        ("/srv/workspaces/src-id/data/notes.txt", False),
     ],
 )
 def test_import_rewrites_only_paths_to_the_archive_copy(
     tmp_path: Path, stored: str, rewritten: bool
 ) -> None:
-    extracted = _extracted(tmp_path, stored)
+    assert _imported_census(tmp_path, stored, "src-id") == (
+        _own_census(tmp_path) if rewritten else stored
+    )
+
+
+@pytest.mark.parametrize(
+    ("stored", "rewritten"),
+    [
+        ("data/census.parquet", True),
+        ("./data/census.parquet", True),
+        ("/srv/workspaces/third-id/data/census.parquet", False),
+        ("C:\\Users\\a\\workspaces\\third-id\\data\\census.parquet", False),
+        ("../third-id/data/census.parquet", False),
+        ("scenarios/../data/census.parquet", False),
+    ],
+)
+def test_import_without_a_source_id_rewrites_only_relative_paths(
+    tmp_path: Path, stored: str, rewritten: bool
+) -> None:
+    assert _imported_census(tmp_path, stored, None) == (
+        _own_census(tmp_path) if rewritten else stored
+    )
+
+
+def _imported_census(tmp_path: Path, stored: str, source_id: str | None) -> str:
+    extracted = _extracted(tmp_path, stored, source_id)
     destination = tmp_path / "workspaces" / "new-id"
     destination.parent.mkdir()
 
     prepare_imported_workspace(extracted, destination, "new-id", "Copy", [])
 
-    config = yaml.safe_load((extracted / "base_config.yaml").read_text())
-    own = destination.parent.resolve() / "new-id" / "data" / "census.parquet"
-    assert _setup(config) == (str(own) if rewritten else stored)
+    return _setup(yaml.safe_load((extracted / "base_config.yaml").read_text()))
+
+
+def _own_census(tmp_path: Path) -> str:
+    return str(
+        (tmp_path / "workspaces").resolve() / "new-id" / "data" / "census.parquet"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -389,6 +421,62 @@ def test_saving_a_census_outside_the_workspace_is_refused(
         assert str(tmp_path) not in chosen.text
 
 
+def test_creating_a_workspace_checks_its_census_path(
+    client: TestClient, tmp_path: Path
+) -> None:
+    a = _api_workspace(client, tmp_path, "A")
+    before = sorted(p.name for p in (tmp_path / "workspaces").iterdir())
+
+    refused = client.post(
+        "/api/workspaces",
+        json={
+            "name": "B",
+            "base_config": {
+                "setup": {"census_parquet_path": f"../{a}/data/census.parquet"}
+            },
+        },
+    )
+    created = client.post(
+        "/api/workspaces",
+        json={
+            "name": "C",
+            "base_config": {"setup": {"census_parquet_path": "data/census.parquet"}},
+        },
+    )
+
+    assert refused.status_code == 400
+    assert refused.json()["detail"].startswith(OUTSIDE)
+    assert created.status_code == 201
+    c = created.json()["id"]
+    assert sorted(p.name for p in (tmp_path / "workspaces").iterdir()) == sorted(
+        [*before, c]
+    )
+    stored = _setup(_base(WorkspaceStorage(tmp_path / "workspaces"), c))
+    assert stored == str(
+        (tmp_path / "workspaces").resolve() / c / "data/census.parquet"
+    )
+    assert _setup(created.json()["base_config"]) == "data/census.parquet"
+
+
+@pytest.mark.parametrize("name", ["census*.parquet", "c[1].parquet", "c?.parquet"])
+def test_saving_a_census_name_duckdb_reads_as_a_pattern_is_refused(
+    client: TestClient, tmp_path: Path, name: str
+) -> None:
+    ws = _api_workspace(client, tmp_path, "W")
+    config = {"setup": {"census_parquet_path": f"data/{name}"}}
+
+    saved = client.put(f"/api/workspaces/{ws}", json={"base_config": config})
+    previewed = client.post(
+        f"/api/workspaces/{ws}/config-preview",
+        json={"target": "workspace", "config": config},
+    )
+
+    assert saved.status_code == 400
+    assert "*, ? and [" in saved.json()["detail"]
+    assert previewed.status_code == 422
+    assert "*, ? and [" in previewed.json()["detail"]
+
+
 def test_set_census_path_stores_own_path_and_keeps_as_of_date(
     client: TestClient, tmp_path: Path
 ) -> None:
@@ -435,9 +523,13 @@ def test_compensation_solver_answers_like_other_analyses(
     )
 
     assert other.status_code == 400
-    # Was 200 with default figures; now the same answer the analyses give.
-    assert refused.status_code == analysed.status_code
+    # Was 200 with default figures; now an error, as the analyses give.
+    assert refused.status_code >= 400
+    assert analysed.status_code >= 400
     assert "Total headcount" not in refused.text
+    for response in (other, refused):
+        assert str(tmp_path) not in response.text
+        assert str(tmp_path.resolve()) not in response.text
 
 
 def test_refusals_name_no_server_path(client: TestClient, tmp_path: Path) -> None:
@@ -469,7 +561,19 @@ def test_refusals_name_no_server_path(client: TestClient, tmp_path: Path) -> Non
             assert str(tmp_path) not in shown
 
 
-def test_provenance_capture_redacts_server_paths(tmp_path: Path) -> None:
+def test_provenance_capture_redacts_server_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A workspaces root outside the home and temp folders, so only its own
+    # label can hide it.
+    root = Path("/srv/planalign-1349/workspaces")
+    census = root / "ws" / "data" / "census.parquet"
+    monkeypatch.setattr(api_config.settings, "workspaces_root", root)
+
+    def unreadable(path: Path, logical_name: str) -> None:
+        raise OSError(f"[Errno 13] Permission denied: '{path}'")
+
+    monkeypatch.setattr(capture_module, "fingerprint_input", unreadable)
     seeds = tmp_path / "seeds"
     seeds.mkdir()
     run_id = "6f1c3f5e-8f3b-4a59-9d2a-3d2b1c0e4f5a"
@@ -480,15 +584,19 @@ def test_provenance_capture_redacts_server_paths(tmp_path: Path) -> None:
         scenario_id="scenario",
         config={
             "simulation": {"start_year": 2025, "end_year": 2025},
-            "setup": {"census_parquet_path": str(tmp_path / "gone.parquet")},
+            "setup": {"census_parquet_path": str(census)},
         },
         seed_root=seeds,
         project_root=tmp_path,
     )
 
-    findings = recorder.read().capture_findings
-    assert any(item.field_path == "census_input" for item in findings)
-    assert str(tmp_path) not in recorder.read().model_dump_json()
+    [finding] = [
+        item
+        for item in recorder.read().capture_findings
+        if item.field_path == "census_input"
+    ]
+    assert "<workspaces>/ws/data/census.parquet" in finding.reason
+    assert str(root) not in finding.reason
 
 
 # ---------------------------------------------------------------------------
@@ -507,6 +615,13 @@ def test_glob_characters_are_refused_in_census_file_names(
 
     assert [problem["field"] for problem in problems] == ["census_parquet_path"]
     assert "*, ? or [" in problems[0]["message"]
+
+
+def test_engine_refuses_a_census_path_with_a_null_byte() -> None:
+    problems = validate_dbt_vars({"census_parquet_path": "data/census\x00.parquet"})
+
+    assert [problem["field"] for problem in problems] == ["census_parquet_path"]
+    assert "null byte" in problems[0]["message"]
 
 
 def _api_and_engine_agree(path: Path, root: Path) -> bool:

@@ -27,7 +27,12 @@ from typing import TYPE_CHECKING, Any
 
 from ..config import get_settings
 from .path_guard import CensusOutsideWorkspaceError, PathGuardError
-from .sql_security import SQLSecurityError, validate_file_path
+from .sql_security import (
+    GLOB_CHARACTER_MESSAGE,
+    SQLSecurityError,
+    has_glob_character,
+    validate_file_path,
+)
 
 if TYPE_CHECKING:
     from ..models.scenario import Scenario
@@ -123,7 +128,8 @@ class WorkspacePaths:
         Raises:
             CensusOutsideWorkspaceError: The path resolves outside the
                 workspace folder.
-            PathGuardError: The path holds a null byte.
+            PathGuardError: The path holds a null byte, or a *, ? or [ below
+                the workspace folder.
         """
         if not sent.strip():
             return sent
@@ -133,11 +139,13 @@ class WorkspacePaths:
         if "\x00" in sent:
             raise PathGuardError("The census path is not valid")
         try:
-            return str(
-                validate_file_path(self.workspace_dir / sent, self.workspace_dir)
-            )
+            resolved = validate_file_path(self.workspace_dir / sent, self.workspace_dir)
         except SQLSecurityError as exc:
             raise CensusOutsideWorkspaceError() from exc
+        below = resolved.relative_to(_resolved(self.workspace_dir))
+        if has_glob_character(str(below)):
+            raise PathGuardError(f"Invalid census path: {GLOB_CHARACTER_MESSAGE}")
+        return str(resolved)
 
     def config_for_client(self, config: Mapping[str, Any]) -> dict[str, Any]:
         """``config`` with its census paths shown relative to the workspace."""

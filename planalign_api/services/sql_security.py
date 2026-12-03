@@ -94,6 +94,10 @@ def validate_file_path(
 
 # DuckDB reads a file path holding any of these as a pattern (glob).
 GLOB_CHARACTERS = ("*", "?", "[")
+GLOB_CHARACTER_MESSAGE = (
+    "the characters *, ? and [ are not allowed in a file or folder name, "
+    "because DuckDB reads them as a pattern"
+)
 _DANGEROUS_PATTERNS = ("'", '"', ";", "--", "/*", "*/", "\\x00", "{", "}", "%")
 
 
@@ -139,10 +143,7 @@ def validate_file_path_for_sql(
                 f"Invalid {context} path: contains potentially dangerous character '{pattern}'"
             )
     if has_glob_character(str(below_root)):
-        raise SQLSecurityError(
-            f"Invalid {context} path: the characters *, ? and [ are not allowed "
-            "in a file or folder name, because DuckDB reads them as a pattern"
-        )
+        raise SQLSecurityError(f"Invalid {context} path: {GLOB_CHARACTER_MESSAGE}")
     return path_str
 
 
