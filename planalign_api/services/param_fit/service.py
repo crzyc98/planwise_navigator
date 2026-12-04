@@ -26,10 +26,12 @@ from ...models.param_fit import (
     ThresholdsModel,
 )
 from ...models.scenario import Scenario, ScenarioCreate
+from ...models.studio_config import validate_studio_config
 from ...storage.workspace_storage import WorkspaceStorage
 from ..provenance.capture import config_fingerprint
 from ..seed_config_validator import validate_seed_configs
-from ..simulation.run_execution import scenario_pack_seeds, write_seeds
+from ..scenario_pack import ScenarioPackError, apply_scenario_pack
+from ..simulation.run_execution import write_seeds
 from ..simulation.run_slots import queue_capacity_exceeded
 from . import apply as pack_apply
 from .history import HistoryError, HistoryStore, UploadedFile, safe_upload_names
@@ -66,6 +68,27 @@ class ParamFitError(Exception):
         self.status = status
         self.detail = detail
         self.extra = extra
+
+
+def _check_fit_config(merged: dict[str, Any]) -> None:
+    """Refuse a config the full Studio model or the seed validator rejects."""
+    try:
+        validate_studio_config(merged)
+    except ValueError as exc:
+        raise ParamFitError(422, str(exc)) from exc
+    seed_errors = validate_seed_configs(merged)
+    if seed_errors:
+        details = "; ".join(
+            f"{err.section}.{err.field}: {err.message}" for err in seed_errors
+        )
+        raise ParamFitError(
+            422,
+            f"Invalid seed configuration: {details}",
+            errors=[
+                {"section": err.section, "field": err.field, "message": err.message}
+                for err in seed_errors
+            ],
+        )
 
 
 class ParamFitService:
@@ -381,23 +404,12 @@ class ParamFitService:
         self, job: ParamFitJob, merged: dict[str, Any], scenario: Scenario
     ) -> JobPaths:
         """Snapshot the base scenario's effective config and seeds for the CLI."""
-        seed_errors = validate_seed_configs(merged)
-        if seed_errors:
-            details = "; ".join(
-                f"{err.section}.{err.field}: {err.message}" for err in seed_errors
-            )
-            raise ParamFitError(
-                422,
-                f"Invalid seed configuration: {details}",
-                errors=[
-                    {
-                        "section": err.section,
-                        "field": err.field,
-                        "message": err.message,
-                    }
-                    for err in seed_errors
-                ],
-            )
+        _check_fit_config(merged)
+        scenario_dir = self.storage._scenario_path(job.workspace_id, scenario.id)
+        try:
+            pack_seeds = apply_scenario_pack(merged, scenario_dir)
+        except ScenarioPackError as exc:
+            raise ParamFitError(422, str(exc)) from exc
         inputs = self.jobs.inputs_dir(job.workspace_id, job.job_id)
         inputs.mkdir(parents=True, exist_ok=True)
         base_config = inputs / "base_config.yaml"
@@ -405,8 +417,7 @@ class ParamFitService:
             yaml.safe_dump(merged, default_flow_style=False, sort_keys=False),
             encoding="utf-8",
         )
-        scenario_dir = self.storage._scenario_path(job.workspace_id, scenario.id)
-        write_seeds(merged, inputs, scenario_pack_seeds(scenario_dir))
+        write_seeds(merged, inputs, pack_seeds)
         return JobPaths(
             history_files=self.history.files_dir(
                 job.workspace_id, job.inputs.history_id

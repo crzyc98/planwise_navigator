@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from planalign_api.services.scenario_pack import apply_scenario_pack
 from planalign_api.services.simulation.run_execution import (
-    scenario_pack_seeds,
     write_seeds,
 )
 from planalign_fit import load_pack
@@ -137,7 +137,7 @@ def test_new_scenario_carries_the_pack_into_its_runs(harness, completed, tmp_pat
 
     merged = harness.storage.get_merged_config(harness.workspace_id, scenario_id)
     scenario_dir = harness.storage._scenario_path(harness.workspace_id, scenario_id)
-    write_seeds(merged, tmp_path / "run", scenario_pack_seeds(scenario_dir))
+    write_seeds(merged, tmp_path / "run", apply_scenario_pack(merged, scenario_dir))
 
     assert merged["param_pack"]["fingerprint"] == pack.manifest.fingerprint
     seeds = tmp_path / "run" / "seeds"
@@ -187,7 +187,7 @@ def test_later_studio_edits_win_over_the_pack(harness, completed, tmp_path):
 
     merged = harness.storage.get_merged_config(harness.workspace_id, scenario["id"])
     scenario_dir = harness.storage._scenario_path(harness.workspace_id, scenario["id"])
-    write_seeds(merged, tmp_path / "run", scenario_pack_seeds(scenario_dir))
+    write_seeds(merged, tmp_path / "run", apply_scenario_pack(merged, scenario_dir))
 
     promotion = tmp_path / "run" / "seeds" / "config_promotion_hazard_base.csv"
     assert "0.0123" in promotion.read_text()

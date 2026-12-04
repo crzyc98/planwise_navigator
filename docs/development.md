@@ -12,6 +12,8 @@ planalign health          # verify system readiness
 
 Python 3.12 is required. After recreating the venv, import the package once
 (`planalign health` suffices) to auto-install the sqlparse token-limit fix.
+Outside a virtualenv or conda environment nothing is installed on import; run
+`python scripts/install_sqlparse_fix.py` instead.
 
 ## Everyday commands
 
@@ -99,8 +101,10 @@ Studio workspaces live in `workspaces/` (configurable via `planalign_api` settin
   packaging, re-run `uv pip install -e .`.
 - **`Conflicting lock is held`** — close IDE/DBeaver connections to the DuckDB file;
   `planalign health` detects locks.
-- **Multi-year run fails on Year 2+ with sqlparse token error** — the fix
-  auto-installs on first import of `planalign_orchestrator`; just re-run.
+- **Multi-year run fails on Year 2+ with sqlparse token error** — in a
+  virtualenv or conda env the fix auto-installs on first import of
+  `planalign_orchestrator`; just re-run. Otherwise run
+  `python scripts/install_sqlparse_fix.py`.
 
 ## Code standards (enforced by CI)
 

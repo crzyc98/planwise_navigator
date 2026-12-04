@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
 
 import yaml
+from pydantic import ValidationError
 
 if TYPE_CHECKING:
     from git import GitCommandError, InvalidGitRepositoryError, Remote, Repo
@@ -29,6 +30,7 @@ except ImportError:
     GitCommandError = Exception  # type: ignore[assignment,misc]
     InvalidGitRepositoryError = Exception  # type: ignore[assignment,misc]
 
+from .git_refs import validate_branch_name
 from .remote_policy import RemotePolicyError, redact_remote_url, validate_remote_url
 from ..config import get_settings
 from ..models.sync import (
@@ -148,6 +150,32 @@ class SyncValidationError(SyncError):
     pass
 
 
+def _check_branch(branch: str) -> None:
+    try:
+        validate_branch_name(branch)
+    except ValueError as exc:
+        raise SyncValidationError(str(exc)) from exc
+
+
+def _load_sync_config(data: Dict[str, Any]) -> SyncConfig:
+    """Read a stored sync config; a branch git would refuse asks for a new init."""
+    try:
+        return SyncConfig(**data)
+    except ValidationError as exc:
+        branch_errors = [e for e in exc.errors() if e["loc"] == ("branch",)]
+        if not branch_errors:
+            raise
+        error = branch_errors[0].get("ctx", {}).get("error")
+        message = (
+            str(error)
+            if isinstance(error, ValueError)
+            else "Invalid branch name: it must be text"
+        )
+        raise SyncValidationError(
+            f"{message}. Set up sync again with a valid branch name."
+        ) from exc
+
+
 class SyncService:
     """Service for Git-based workspace synchronization."""
 
@@ -210,7 +238,7 @@ class SyncService:
         if not data:
             return SyncConfig()
         raw_remote = data.get("remote") if isinstance(data, dict) else None
-        config = SyncConfig(**data)
+        config = _load_sync_config(data)
         if isinstance(raw_remote, str) and raw_remote != config.remote:
             self.save_sync_config(config)
         return config
@@ -469,6 +497,7 @@ class SyncService:
                 normalized_url = validate_remote_url(remote_url, get_settings())
             except RemotePolicyError as e:
                 raise SyncValidationError(f"Remote URL rejected: {e}") from e
+            _check_branch(branch)
 
             if not self.is_initialized():
                 self._repo = Repo.init(self.workspaces_root)
@@ -1016,6 +1045,18 @@ class SyncService:
             logger.warning("Failed to inspect unmerged blobs: %s", exc)
         return conflicts
 
+    def _config_for_disconnect(self) -> SyncConfig:
+        """The stored config, or the defaults when its branch is invalid.
+
+        Disconnecting is one way out of an invalid stored branch, so it must
+        not need that branch.
+        """
+        try:
+            return self.get_sync_config()
+        except SyncValidationError as exc:
+            logger.warning("Resetting sync config on disconnect: %s", exc)
+            return SyncConfig()
+
     def disconnect(self) -> bool:
         """Disconnect sync (remove remote, keep local files).
 
@@ -1036,7 +1077,7 @@ class SyncService:
                 )
             self._protect_git_config(repo)
 
-            config = self.get_sync_config()
+            config = self._config_for_disconnect()
             config.enabled = False
             config.remote = None
             self.save_sync_config(config)

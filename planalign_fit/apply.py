@@ -106,7 +106,9 @@ def _current_backtest(pack: ParameterPack, pack_dir: Path) -> dict[str, Any] | N
         return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict):
         return None
     provenance = payload.get("provenance")
     current_fingerprint = _fingerprint(
@@ -119,7 +121,8 @@ def _current_backtest(pack: ParameterPack, pack_dir: Path) -> dict[str, Any] | N
         return None
     fingerprint = payload.get("scorecard_fingerprint")
     verdict = payload.get("verdict")
-    holdout = (payload.get("split") or {}).get("holdout_years")
+    split = payload.get("split")
+    holdout = split.get("holdout_years") if isinstance(split, dict) else None
     if not isinstance(fingerprint, str) or verdict not in {"pass", "warn", "fail"}:
         return None
     return {

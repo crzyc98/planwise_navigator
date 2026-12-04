@@ -378,12 +378,17 @@ class TestPackSeedLayering:
     )
     PACK_PROMOTION = "base_rate,level_dampener_factor\n0.77,0.15\n"
 
-    def _pack(self, root: Path) -> Path:
-        seeds = root / "param_pack" / "seeds"
-        seeds.mkdir(parents=True)
-        (seeds / "config_termination_hazard_base.csv").write_text(self.PACK_TERMINATION)
-        (seeds / "config_promotion_hazard_base.csv").write_text(self.PACK_PROMOTION)
-        return seeds
+    def _pack(self, root: Path, *, recorded: bool = True) -> Path:
+        from tests.fixtures.scenario_pack import write_scenario_pack
+
+        return write_scenario_pack(
+            root,
+            {
+                "config_termination_hazard_base.csv": self.PACK_TERMINATION,
+                "config_promotion_hazard_base.csv": self.PACK_PROMOTION,
+            },
+            recorded=recorded,
+        )
 
     def test_pack_seeds_replace_the_defaults(self, tmp_path):
         from planalign_api.services.simulation.run_execution import write_seeds
@@ -414,13 +419,17 @@ class TestPackSeedLayering:
         assert "0.77" not in promotion.read_text()
 
     def test_scenario_pack_seeds_are_found_only_when_present(self, tmp_path):
-        from planalign_api.services.simulation.run_execution import (
-            scenario_pack_seeds,
-        )
+        from planalign_api.services.scenario_pack import apply_scenario_pack
 
-        assert scenario_pack_seeds(tmp_path) is None
+        assert apply_scenario_pack({}, tmp_path) is None
         seeds = self._pack(tmp_path)
-        assert scenario_pack_seeds(tmp_path) == seeds
+        assert apply_scenario_pack({}, tmp_path) == seeds
+
+    def test_pack_seeds_without_an_apply_record_are_ignored(self, tmp_path):
+        from planalign_api.services.scenario_pack import apply_scenario_pack
+
+        self._pack(tmp_path, recorded=False)
+        assert apply_scenario_pack({}, tmp_path) is None
 
     def test_prepare_simulation_layers_the_scenario_pack(self, tmp_path):
         scenario = tmp_path / "scenario"

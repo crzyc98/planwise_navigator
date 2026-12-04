@@ -13,7 +13,7 @@ from planalign_api.routers import simulations
 
 
 @pytest.fixture
-def simulation_start(monkeypatch):
+def simulation_start(monkeypatch, tmp_path):
     """Set up a startable scenario and synchronous endpoint dependencies."""
     scenario = SimpleNamespace(id="scenario-123", status="not_run")
     workspace = SimpleNamespace(id="workspace-123")
@@ -22,6 +22,7 @@ def simulation_start(monkeypatch):
         "simulation": {"start_year": 2025, "end_year": 2027}
     }
     storage.get_scenario.return_value = scenario
+    storage._scenario_path.return_value = tmp_path / "scenario-123"
     monkeypatch.setattr(simulations, "_active_runs", {})
     monkeypatch.setattr(
         simulations,

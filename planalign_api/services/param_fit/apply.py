@@ -36,10 +36,8 @@ from ...models.comparison import ConfigDelta
 from ...models.scenario import Scenario, ScenarioCreate
 from ...storage.workspace_storage import WorkspaceStorage
 from ..config_diff_service import diff_configs
+from ..scenario_pack import PACK_DIRNAME, PROVENANCE_KEY
 from .results import PackState
-
-PACK_DIRNAME = "param_pack"
-PROVENANCE_KEY = "param_pack"
 
 
 def promotion_hazard_from_pack(

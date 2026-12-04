@@ -35,7 +35,8 @@ from ..services.path_guard import is_safe_path_component
 from ..storage.workspace_storage import WorkspaceStorage
 from ..models.run_health import RunHealthReport
 from ..models.scenario import Scenario
-from ..models.studio_config import validate_studio_config_values
+from ..models.studio_config import validate_studio_config
+from ..services.scenario_pack import resolve_scenario_pack
 from ..models.workspace import Workspace
 from ..models.census_tie_out import CensusTieOut
 from ..services.census_tie_out import CensusTieOutService
@@ -223,13 +224,7 @@ def start_simulation(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to load scenario configuration",
         )
-    try:
-        validate_studio_config_values(config)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
+    _check_run_config(config, storage._scenario_path(workspace_id, scenario_id))
 
     # Create run record
     run_id = str(uuid.uuid4())
@@ -1279,3 +1274,22 @@ def download_artifact(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"Artifact {artifact_path} not found",
     )
+
+
+def _check_run_config(config: Dict[str, Any], scenario_path: Path) -> None:
+    """422 for a config or applied pack the run would refuse.
+
+    A missing pack only warns, and the run reports that itself.
+    """
+    try:
+        validate_studio_config(config)
+        resolve_scenario_pack(scenario_path, warn=_ignore)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+
+def _ignore(_message: str) -> None:
+    """Drop a message the run itself reports."""

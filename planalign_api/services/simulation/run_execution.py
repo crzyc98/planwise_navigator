@@ -10,18 +10,19 @@ import sys
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 import psutil
 import yaml
 
 from planalign_core.constants import DATABASE_FILENAME
 
-from ...models.studio_config import validate_studio_config_values
+from ...models.studio_config import validate_studio_config
 from ...storage.workspace_storage import WorkspaceStorage
 from ..child_env import build_child_env
 from ..client_paths import workspace_paths
 from ..path_guard import CensusOutsideWorkspaceError
+from ..scenario_pack import ScenarioPackError, apply_scenario_pack
 from ..process_groups import (
     IS_POSIX,
     stop_group_async,
@@ -313,9 +314,9 @@ def _census_error(
 def validate_run_config(
     config: Dict[str, Any], scenario_id: str, workspace_id: str
 ) -> None:
-    """Validate identifiers and bounded options before writing a run config."""
+    """Validate a run config with the full Studio model before writing it."""
     try:
-        validate_studio_config_values(config)
+        validate_studio_config(config)
     except ValueError as exc:
         raise _census_error(
             str(exc), scenario_id, {"workspace_id": workspace_id}
@@ -403,32 +404,32 @@ def write_seeds(
     write_all_seed_csvs(config, seeds_dir)
 
 
-def scenario_pack_seeds(scenario_path: Path) -> Optional[Path]:
-    """The seeds of the parameter pack applied to a scenario, if any (#588)."""
-    seeds = scenario_path / "param_pack" / "seeds"
-    return seeds if seeds.is_dir() else None
-
-
-def stamp_pack_provenance(config: Dict[str, Any], scenario_path: Path) -> None:
-    """Record the applied pack in the run config whenever its seeds are used.
-
-    The ``param_pack`` block normally rides in the scenario's overrides, but a
-    Config Studio save rebuilds overrides from the form and drops it while the
-    pack's seeds keep layering in. Stamping from the pack on disk guarantees a
-    run that uses fitted seeds always records which pack they came from.
-    """
-    from planalign_fit.apply import provenance_block
-    from planalign_fit.pack import PackError, load_pack
-
-    pack_dir = scenario_path / "param_pack"
-    if not (pack_dir / "manifest.json").is_file():
-        return
+def apply_run_pack(
+    config: Dict[str, Any],
+    scenario_path: Path,
+    scenario_id: str,
+    workspace_id: str,
+    warn: Optional[Callable[[str], None]] = None,
+) -> Optional[Path]:
+    """Resolve the scenario's applied pack for a run; see ``scenario_pack``."""
     try:
-        pack = load_pack(pack_dir)
-    except PackError as exc:
-        logger.warning("Could not read parameter pack for %s: %s", scenario_path, exc)
-        return
-    config["param_pack"] = provenance_block(pack.manifest, pack=pack, pack_dir=pack_dir)
+        return apply_scenario_pack(config, scenario_path, warn)
+    except ScenarioPackError as exc:
+        raise _census_error(
+            str(exc), scenario_id, {"workspace_id": workspace_id}
+        ) from exc
+
+
+def run_warning(run_id: Optional[str]) -> Optional[Callable[[str], None]]:
+    """Send a warning to the run's activity feed, and to the log."""
+    if run_id is None:
+        return None
+
+    def warn(message: str) -> None:
+        logger.warning("Run %s: %s", run_id, message)
+        get_telemetry_service().add_log_milestone(run_id, "warning", message)
+
+    return warn
 
 
 def prepare_dbt_project(run_dir: Path) -> Path:

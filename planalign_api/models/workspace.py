@@ -6,9 +6,19 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import Field, field_validator
 from .base import APIModel
-from .studio_config import validate_studio_config_values
+from .studio_config import validate_studio_config
 
 WorkspaceLifecycle = Literal["active", "archived"]
+
+# Checked by the workspaces router's seed validator, whose 422 names each field.
+_SEED_SECTIONS = frozenset({"promotion_hazard", "age_bands", "tenure_bands"})
+
+
+def _validate_base_config_value(value: Dict[str, Any]) -> None:
+    """Full Studio model check for a saved base config, seed sections aside."""
+    validate_studio_config(
+        {key: item for key, item in value.items() if key not in _SEED_SECTIONS}
+    )
 
 
 class WorkspaceCreate(APIModel):
@@ -28,7 +38,7 @@ class WorkspaceCreate(APIModel):
         cls, value: Optional[Dict[str, Any]]
     ) -> Optional[Dict[str, Any]]:
         if value is not None:
-            validate_studio_config_values(value)
+            _validate_base_config_value(value)
         return value
 
 
@@ -46,7 +56,7 @@ class WorkspaceUpdate(APIModel):
         cls, value: Optional[Dict[str, Any]]
     ) -> Optional[Dict[str, Any]]:
         if value is not None:
-            validate_studio_config_values(value)
+            _validate_base_config_value(value)
         return value
 
 

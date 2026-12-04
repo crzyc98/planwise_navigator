@@ -296,10 +296,10 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           uv pip install --system -r requirements.txt
           uv pip install --system -r requirements-dev.txt
-          # Trigger the sqlparse MAX_GROUPING_TOKENS auto-patch (see
-          # planalign_orchestrator.sqlparse_config) so dbt subprocesses spawned
-          # by integration tests don't hit sqlparse's 10,000-token limit.
-          python -c "import planalign_orchestrator"
+          # Install the sqlparse MAX_GROUPING_TOKENS fix so dbt subprocesses
+          # don't hit sqlparse's 10,000-token limit. The system interpreter is
+          # not a virtualenv, so importing planalign_orchestrator won't install it.
+          python scripts/install_sqlparse_fix.py
 
       - name: Install dbt packages
         run: |
@@ -466,10 +466,10 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           uv pip install --system -r requirements.txt
           uv pip install --system -r requirements-dev.txt
-          # Trigger the sqlparse MAX_GROUPING_TOKENS auto-patch (see
-          # planalign_orchestrator.sqlparse_config) so dbt subprocesses in
-          # this job don't hit sqlparse's 10,000-token DoS-protection limit.
-          python -c "import planalign_orchestrator"
+          # Install the sqlparse MAX_GROUPING_TOKENS fix so dbt subprocesses
+          # don't hit sqlparse's 10,000-token limit. The system interpreter is
+          # not a virtualenv, so importing planalign_orchestrator won't install it.
+          python scripts/install_sqlparse_fix.py
 
       - name: Install dbt packages
         run: |
@@ -530,10 +530,10 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           uv pip install --system -e .
           python scripts/check_dbt_versions.py
-          # Trigger the sqlparse MAX_GROUPING_TOKENS auto-patch (see
-          # planalign_orchestrator.sqlparse_config) so dbt subprocesses in
-          # this job don't hit sqlparse's 10,000-token DoS-protection limit.
-          python -c "import planalign_orchestrator"
+          # Install the sqlparse MAX_GROUPING_TOKENS fix so dbt subprocesses
+          # don't hit sqlparse's 10,000-token limit. The system interpreter is
+          # not a virtualenv, so importing planalign_orchestrator won't install it.
+          python scripts/install_sqlparse_fix.py
 
       # Editable installs hide packaging gaps; install the built wheel into a
       # clean venv and import every shipped package from outside the checkout.

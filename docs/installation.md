@@ -110,8 +110,10 @@ DATABASE_PATH=/absolute/path/to/setup-check.duckdb \
   dbt debug --profiles-dir "$HOME/.dbt"
 ```
 
-The first `import planalign_orchestrator` (which `planalign health` does)
-installs a small `.pth` fix for sqlparse's token limit. Don't patch sqlparse by
+In a virtualenv or conda environment, the first `import planalign_orchestrator`
+(which `planalign health` does) installs a small `.pth` fix for sqlparse's token
+limit. Outside one, nothing is installed on import and a warning is logged; run
+`python scripts/install_sqlparse_fix.py` to install it. Don't patch sqlparse by
 hand.
 
 ## 5. Start Studio

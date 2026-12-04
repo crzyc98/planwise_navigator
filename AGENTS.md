@@ -60,7 +60,7 @@ Don't add the `full-ci` label by default. PRs run lint, Studio, fast tests, the 
 ## Gotchas
 
 - **"Conflicting lock is held":** an IDE or DBeaver has the DB open (`planalign health` detects this).
-- **sqlparse token limit:** fixed automatically on `import planalign_orchestrator`. Don't hand-patch sqlparse.
+- **sqlparse token limit:** in a virtualenv or conda env, the first `import planalign_orchestrator` installs a `.pth` fix. Elsewhere (e.g. `uv pip install --system`) run `python scripts/install_sqlparse_fix.py`. Don't hand-patch sqlparse.
 - **Frontend:** Tailwind is bundled via `@tailwindcss/vite`. No CDN scripts or external stylesheets in `planalign_studio/index.html`.
 - **API security:** the API binds to loopback by default, and `PLANALIGN_API_TOKEN` gates non-local access (see `SECURITY.md`). Don't weaken these defaults.
 - **PII:** `data/`, `var/`, and `*.duckdb` are git-ignored census/output artifacts. Never commit them or expose their contents.

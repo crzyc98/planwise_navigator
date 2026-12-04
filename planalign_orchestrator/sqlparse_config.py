@@ -6,8 +6,10 @@ limit. sqlparse 0.5.4+ introduced DoS protection that limits token processing to
 can exceed this limit in Year 2+ simulations.
 
 The configuration is applied at import time to ensure sqlparse is configured before
-any SQL parsing occurs. This module also auto-installs the .pth file on first import
-to ensure subprocess dbt execution is configured.
+any SQL parsing occurs. Inside a virtualenv or conda environment, this module also
+auto-installs the .pth file on first import so subprocess dbt execution is
+configured. Outside one it changes only the current process, writes nothing,
+and logs a warning; run scripts/install_sqlparse_fix.py to install the fix there.
 
 See: https://discourse.getdbt.com/t/dbt-run-error-maximum-number-of-tokens-exceeded/20495
 """
@@ -104,6 +106,33 @@ def is_configured() -> bool:
     return current is not None and current >= DEFAULT_MAX_GROUPING_TOKENS
 
 
+def in_isolated_environment() -> bool:
+    """Whether this interpreter runs in a virtualenv or a conda environment."""
+    return sys.prefix != sys.base_prefix or (Path(sys.prefix) / "conda-meta").is_dir()
+
+
+_warned_outside_isolated_environment = False
+
+
+def _outside_isolated_environment(silent: bool) -> bool:
+    """True when site-packages belongs to a shared interpreter and is not written.
+
+    Logs a warning once per process: without the fix, dbt subprocesses fail on
+    models over sqlparse's default token limit.
+    """
+    global _warned_outside_isolated_environment
+    if in_isolated_environment():
+        return False
+    if not silent and not _warned_outside_isolated_environment:
+        _warned_outside_isolated_environment = True
+        logger.warning(
+            "No virtualenv or conda environment is active, so the sqlparse "
+            "token limit is set for this process only. Run "
+            "scripts/install_sqlparse_fix.py to configure dbt subprocesses."
+        )
+    return True
+
+
 def is_pth_installed() -> bool:
     """Check if the .pth file is installed in site-packages.
 
@@ -146,10 +175,14 @@ def ensure_sitecustomize_installed(silent: bool = False) -> bool:
         silent: If True, don't print any messages.
 
     Returns:
-        True if fix is installed (or was just installed), False if installation failed.
+        True if fix is installed (or was just installed), False if installation
+        failed or no virtualenv or conda environment is active (nothing
+        is written outside one; scripts/install_sqlparse_fix.py does that).
     """
     if is_sitecustomize_configured():
         return True
+    if _outside_isolated_environment(silent):
+        return False
 
     for sp in site.getsitepackages():
         sp_path = Path(sp)
@@ -189,10 +222,14 @@ def ensure_pth_installed(silent: bool = False) -> bool:
         silent: If True, don't print any messages.
 
     Returns:
-        True if .pth is installed (or was just installed), False if installation failed.
+        True if .pth is installed (or was just installed), False if installation
+        failed or no virtualenv or conda environment is active (nothing
+        is written outside one; scripts/install_sqlparse_fix.py does that).
     """
     if is_pth_installed():
         return True
+    if _outside_isolated_environment(silent):
+        return False
 
     # Try to install to site-packages
     for sp in site.getsitepackages():

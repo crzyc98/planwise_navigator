@@ -137,9 +137,10 @@ The virtual environment isn't active, or the install is incomplete. Activate
 
 ### `Maximum number of tokens exceeded` from sqlparse
 
-The `.pth` fix wasn't installed in this environment. Run `planalign health`
-once, which imports the orchestrator and installs it. Don't patch sqlparse by
-hand.
+The `.pth` fix wasn't installed in this environment. In a virtualenv or conda
+environment, run `planalign health` once, which imports the orchestrator and
+installs it. Outside one, run `python scripts/install_sqlparse_fix.py`. Don't
+patch sqlparse by hand.
 
 ## Backups
 

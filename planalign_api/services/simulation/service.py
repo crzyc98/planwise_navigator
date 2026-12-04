@@ -35,8 +35,8 @@ from .run_execution import (
     validate_census,
     validate_run_config,
     write_config,
-    scenario_pack_seeds,
-    stamp_pack_provenance,
+    apply_run_pack,
+    run_warning,
     write_seeds,
 )
 from ..provenance.capture import ProvenanceRecorder, initialize_manifest
@@ -129,7 +129,7 @@ class SimulationService:
 
             # Prepare simulation resources
             scenario_path, start_year, end_year, total_years = self._prepare_simulation(
-                workspace_id, scenario_id, config, run_dir
+                workspace_id, scenario_id, config, run_dir, run_id
             )
 
             log_writer = SimulationLogWriter(run_dir)
@@ -198,9 +198,11 @@ class SimulationService:
         scenario_id: str,
         config: Dict[str, Any],
         run_dir: Path,
+        run_id: Optional[str] = None,
     ) -> "tuple[Path, int, int, int]":
         """Prepare scenario directory, config, seeds, and year range.
 
+        Pack warnings go to the run's activity feed when ``run_id`` is given.
         Returns (scenario_path, start_year, end_year, total_years).
         """
         sim_config = config.get("simulation", {})
@@ -217,9 +219,11 @@ class SimulationService:
 
         validate_run_config(config, scenario_id, workspace_id)
         validate_census(self.storage, config, scenario_id, workspace_id)
-        stamp_pack_provenance(config, scenario_path)
+        pack_seeds = apply_run_pack(
+            config, scenario_path, scenario_id, workspace_id, run_warning(run_id)
+        )
         write_config(config, config_path)
-        write_seeds(config, run_dir, scenario_pack_seeds(scenario_path))
+        write_seeds(config, run_dir, pack_seeds)
 
         return scenario_path, start_year, end_year, total_years
 

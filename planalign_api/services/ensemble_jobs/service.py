@@ -37,10 +37,9 @@ from ..database_path_resolver import (
 )
 from ..path_guard import PathGuardError, require_canonical_uuid
 from ..run_trust import read_run_trust
+from ..scenario_pack import apply_scenario_pack
 from ..simulation.run_execution import (
     prepare_dbt_project,
-    scenario_pack_seeds,
-    stamp_pack_provenance,
     validate_census,
     write_config,
     write_seeds,
@@ -267,19 +266,20 @@ class EnsembleJobService:
         work.mkdir(parents=True, exist_ok=True)
         scenario_path = self.storage._scenario_path(job.workspace_id, scenario.id)
         try:
-            from ...models.studio_config import validate_studio_config_values
+            from ...models.studio_config import validate_studio_config
 
-            validate_studio_config_values(config)
+            validate_studio_config(config)
             validate_census(self.storage, config, scenario.id, job.workspace_id)
+            # ScenarioPackError is a ValueError: a changed pack is refused here.
+            pack_seeds = apply_scenario_pack(config, scenario_path)
         except ValueError as exc:
             raise EnsembleJobError(422, str(exc)) from exc
         except ConfigurationError as exc:
             raise EnsembleJobError(422, exc.message) from exc
-        stamp_pack_provenance(config, scenario_path)
         # The CLI names the ensemble's scenario after the config file's stem.
         config_path = work / f"{scenario.id}.yaml"
         write_config(config, config_path)
-        write_seeds(config, work, scenario_pack_seeds(scenario_path))
+        write_seeds(config, work, pack_seeds)
         return JobPaths(
             work_dir=work,
             config=config_path,

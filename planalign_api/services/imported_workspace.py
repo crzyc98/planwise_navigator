@@ -25,6 +25,7 @@ from ..models.ensemble_job import EnsembleJob
 from ..models.param_fit import TERMINAL_STATUSES as FIT_TERMINAL
 from ..models.param_fit import ParamFitJob
 from ..models.scenario import Scenario
+from ..models.studio_config import validate_studio_config
 from ..models.workspace import Workspace
 from .ensemble_jobs import store as ensemble_store
 from .param_fit import jobs as fit_store
@@ -239,6 +240,12 @@ def _check_base_config(path: Path) -> None:
         raise ValueError("Archive contains an unreadable base_config.yaml") from exc
     if not isinstance(config, dict):
         raise ValueError("Archive contains an invalid base_config.yaml")
+    try:
+        validate_studio_config(config)
+    except ValueError as exc:
+        raise ValueError(
+            f"Archive contains an invalid base_config.yaml: {exc}"
+        ) from exc
 
 
 def _repair_workspace_json(
