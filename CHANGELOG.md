@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.1] - 2026-12-04
+
 ### Security
 
 - Imported workspaces no longer carry job runtime state, and stored job ids are validated. Importing keeps run results, finished fits and fit history but drops unfinished jobs, repairs missing or unreadable workspace and scenario fields, and gives imported scenarios the new workspace's id. Replacing a workspace on import removes the old one only after the new one is in place; if the old one cannot be fully removed, the import is kept and the leftover is renamed and named in a warning. Workspaces, scenarios and jobs are always read under their own folder's id, and one damaged `workspace.json` no longer stops the workspace list from loading.
