@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 50
+          persist-credentials: false
 
       - name: Pick tonight's area
         id: area
@@ -86,6 +87,9 @@ jobs:
                what happens vs. what should, and the fix direction in one sentence. End with
                "Found by the nightly review of `AREA`."
             6. If nothing survives, open nothing.
+          # No git rules here on purpose: Claude Code already allows read-only
+          # git diff/log/show/blame and refuses flags like --output. A
+          # `Bash(git diff:*)` rule would allow those flags too.
           claude_args: |
             --model opus
-            --allowedTools "Agent,Task,Bash(gh issue list:*),Bash(gh issue create:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*)"
+            --allowedTools "Agent,Task,Bash(gh issue list:*),Bash(gh issue create:*)"
