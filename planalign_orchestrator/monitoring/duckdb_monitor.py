@@ -467,14 +467,14 @@ class DuckDBPerformanceMonitor:
 
     def _get_disk_usage(self) -> int:
         """Get disk usage for database directory"""
-        try:
-            return sum(
-                f.stat().st_size
-                for f in self.database_path.parent.rglob("*")
-                if f.is_file()
-            )
-        except Exception:
-            return 0
+        total = 0
+        for f in self.database_path.parent.rglob("*"):
+            try:
+                if f.is_file():
+                    total += f.stat().st_size
+            except OSError:
+                continue  # Removed during the walk, e.g. a DuckDB spill file.
+        return total
 
     def _get_database_size(self) -> int:
         """Get current database file size"""

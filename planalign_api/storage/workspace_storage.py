@@ -27,6 +27,10 @@ from ..services.path_guard import (
     resolve_child_path,
 )
 from ..services.storage_usage import directory_bytes, iter_workspace_dirs
+from ..services.workspace_files import (
+    duckdb_spill_directory,
+    iter_workspace_files,
+)
 
 if TYPE_CHECKING:
     from ..services.current_result import ResolvedScenarioReadContext
@@ -41,6 +45,25 @@ _TEMPLATE_TO_FORMULA = {
     "safe_harbor": "safe_harbor_basic",
     "qaca": "qaca_safe_harbor",
 }
+
+
+def _delete_database_files(directory: Path) -> bool:
+    """Delete the database, its WAL and its DuckDB spill folder in ``directory``.
+
+    The spill folder is removed only when it is a real folder, never through a
+    symlink. Returns whether anything was deleted.
+    """
+    database = directory / DATABASE_FILENAME
+    deleted = False
+    for db_file in (database, directory / f"{DATABASE_FILENAME}.wal"):
+        if db_file.exists():
+            db_file.unlink()
+            deleted = True
+    spill = duckdb_spill_directory(database)
+    if spill.is_dir() and not spill.is_symlink():
+        shutil.rmtree(spill)
+        deleted = True
+    return deleted
 
 
 class WorkspaceStorage:
@@ -656,12 +679,7 @@ class WorkspaceStorage:
 
         scenario_path = self._resolve_scenario_for_deletion(workspace_id, scenario_id)
 
-        deleted = False
-        for suffix in (DATABASE_FILENAME, f"{DATABASE_FILENAME}.wal"):
-            db_file = scenario_path / suffix
-            if db_file.exists():
-                db_file.unlink()
-                deleted = True
+        deleted = _delete_database_files(scenario_path)
 
         # Explicit all-result deletion invalidates the latest-success pointer first.
         pointer_path = scenario_path / "current_result.json"
@@ -687,11 +705,7 @@ class WorkspaceStorage:
                 except ProtectedPathError:
                     # Ignore stray/legacy run entries; never delete through them.
                     continue
-                for suffix in (DATABASE_FILENAME, f"{DATABASE_FILENAME}.wal"):
-                    db_file = contained_run / suffix
-                    if db_file.exists():
-                        db_file.unlink()
-                        deleted = True
+                deleted = _delete_database_files(contained_run) or deleted
 
         return deleted
 
@@ -1418,7 +1432,7 @@ class WorkspaceStorage:
             workspace_id: UUID of the workspace
 
         Returns:
-            List of Path objects for all files in the workspace directory
+            The workspace's files, leaving out DuckDB spill folders
 
         Raises:
             ValueError: If workspace does not exist
@@ -1427,12 +1441,7 @@ class WorkspaceStorage:
         if not workspace_path.exists():
             raise ValueError(f"Workspace not found: {workspace_id}")
 
-        files = []
-        for file_path in workspace_path.rglob("*"):
-            if file_path.is_file():
-                files.append(file_path)
-
-        return files
+        return list(iter_workspace_files(workspace_path))
 
     def is_simulation_running(self, workspace_id: str) -> bool:
         """Check if any simulation is currently running for a workspace.

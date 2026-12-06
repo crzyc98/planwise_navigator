@@ -453,3 +453,28 @@ class TestBackwardCompatibility:
         )
 
         assert DM_Old is DM_New
+
+
+@pytest.mark.fast
+def test_disk_usage_skips_files_removed_during_the_walk(tmp_path, temp_reports_dir):
+    """A file that disappears mid-walk is skipped, not a reason to report 0."""
+    database = tmp_path / "run.duckdb"
+    database.write_bytes(b"d" * 100)
+    spill = tmp_path / "run.duckdb.tmp"
+    spill.mkdir()
+    gone = spill / "duckdb_temp_storage_DEFAULT-0.tmp"
+    gone.write_bytes(b"s" * 50)
+    monitor = DuckDBPerformanceMonitor(database, reports_dir=temp_reports_dir)
+
+    real_stat = Path.stat
+
+    def stat(self, *args, **kwargs):
+        if self == gone:
+            raise FileNotFoundError(self)
+        return real_stat(self, *args, **kwargs)
+
+    with (
+        patch.object(Path, "stat", stat),
+        patch.object(Path, "is_file", lambda self: self in (database, gone)),
+    ):
+        assert monitor._get_disk_usage() == 100

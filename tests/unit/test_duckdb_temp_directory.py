@@ -25,17 +25,22 @@ PROJECT = ROOT / "dbt/dbt_project.yml"
 
 
 def _render(dbt_vars: dict[str, Any]) -> str:
-    template = Environment().from_string(
-        MACRO.read_text() + "{{ duckdb_temp_directory() }}"
-    )
-    return template.render(
-        var=lambda key, default=None: dbt_vars.get(key, default)
-    ).strip()
+    # Strip only the macro source so the macro's own whitespace control is tested.
+    source = MACRO.read_text(encoding="utf-8").strip()
+    template = Environment().from_string(source + "{{ duckdb_temp_directory() }}")
+    return template.render(var=lambda key, default=None: dbt_vars.get(key, default))
 
 
-def test_hook_is_empty_without_the_var() -> None:
-    assert _render({}) == ""
-    assert _render({"temp_directory": ""}) == ""
+def _temp_directory_setting(connection: duckdb.DuckDBPyConnection) -> Path:
+    row = connection.execute("SELECT current_setting('temp_directory')").fetchone()
+    assert row is not None
+    return Path(row[0])
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", "\t"])
+def test_hook_is_empty_when_the_var_is_unset_or_blank(value: str | None) -> None:
+    dbt_vars = {} if value is None else {"temp_directory": value}
+    assert _render(dbt_vars) == ""
 
 
 def test_hook_sets_the_given_directory(tmp_path: Path) -> None:
@@ -43,10 +48,7 @@ def test_hook_sets_the_given_directory(tmp_path: Path) -> None:
     sql = _render({"temp_directory": str(spill)})
     with duckdb.connect(str(tmp_path / "run.duckdb")) as connection:
         connection.execute(sql)
-        (setting,) = connection.execute(
-            "SELECT current_setting('temp_directory')"
-        ).fetchone()
-    assert setting == str(spill)
+        assert _temp_directory_setting(connection) == spill
 
 
 def test_hook_quotes_the_directory_for_sql(tmp_path: Path) -> None:
@@ -55,19 +57,17 @@ def test_hook_quotes_the_directory_for_sql(tmp_path: Path) -> None:
     assert "o''brien''s spill" in sql
     with duckdb.connect(str(tmp_path / "run.duckdb")) as connection:
         connection.execute(sql)
-        (setting,) = connection.execute(
-            "SELECT current_setting('temp_directory')"
-        ).fetchone()
-    assert setting == str(spill)
+        assert _temp_directory_setting(connection) == spill
 
 
 def test_project_has_no_fixed_spill_or_profile_paths() -> None:
-    project = yaml.safe_load(PROJECT.read_text())
+    text = PROJECT.read_text(encoding="utf-8")
+    project = yaml.safe_load(text)
     assert "temp_directory" not in project["vars"]
     assert "profile_output_dir" not in project["vars"]
     spill_hooks = [h for h in project["on-run-start"] if "temp_directory" in h]
     assert spill_hooks == ["{{ duckdb_temp_directory() }}"]
-    assert "/tmp/" not in PROJECT.read_text()
+    assert "/tmp/" not in text
 
 
 def test_unused_profile_output_dir_var_is_not_accepted() -> None:
@@ -79,18 +79,18 @@ def test_duckdb_default_spills_beside_the_database_and_cleans_up(
     tmp_path: Path,
 ) -> None:
     database = tmp_path / "run.duckdb"
+    spill = database.with_name("run.duckdb.tmp")
     connection = duckdb.connect(str(database))
     try:
-        (setting,) = connection.execute(
-            "SELECT current_setting('temp_directory')"
-        ).fetchone()
-        assert setting == f"{database}.tmp"
-        connection.execute("SET memory_limit = '32MB'; SET threads = 1")
+        assert _temp_directory_setting(connection) == spill
+        connection.execute("SET memory_limit = '16MB'; SET threads = 1")
         connection.execute(
-            "CREATE TABLE t AS SELECT md5(range::VARCHAR) AS s FROM range(2000000)"
+            "CREATE TABLE t AS SELECT md5(range::VARCHAR) AS s FROM range(500000)"
         )
-        connection.execute("SELECT s, count(*) FROM t GROUP BY s").fetchall()
-        assert Path(setting).is_dir()
+        connection.execute(
+            "SELECT count(*) FROM (SELECT s, count(*) FROM t GROUP BY s)"
+        ).fetchone()
+        assert spill.is_dir()
     finally:
         connection.close()
-    assert not Path(setting).exists()
+    assert not spill.exists()
