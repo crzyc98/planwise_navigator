@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,6 +44,7 @@ def _macros(variables: dict[str, Any]) -> Any:
             "return": _raise_return,
             "var": lambda name, default=None: variables.get(name, default),
             "exceptions": SimpleNamespace(raise_compiler_error=_raise_compile_error),
+            "modules": SimpleNamespace(re=re),
         }
     )
     utils = DBT_ROOT / "macros" / "utils"
@@ -66,10 +68,33 @@ def test_require_number_returns_the_value_unchanged(value: float) -> None:
     assert result == value and type(result) is type(value)
 
 
-@pytest.mark.parametrize("value", ["0.03", True, None, [1]])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "0.03",
+        "1e-05x",
+        "e-05",
+        "1.0e",
+        "+1e-05",
+        True,
+        None,
+        [1],
+        math.nan,
+        math.inf,
+        -math.inf,
+    ],
+)
 def test_require_number_stops_the_compile_for_other_values(value: object) -> None:
-    with pytest.raises(_CompileError, match="merit_budget must be a number"):
+    with pytest.raises(_CompileError, match="merit_budget must be a finite number"):
         _call(_macros({}).require_number, value, "merit_budget")
+
+
+@pytest.mark.parametrize(
+    "value", ["1e-05", "5e-05", "-1e-06", "1E+16", "1.5e+17", "2.e-7"]
+)
+def test_require_number_returns_exponent_text_unchanged(value: str) -> None:
+    """dbt reads --vars as YAML 1.1, which keeps 1e-05 as text."""
+    assert _call(_macros({}).require_number, value, "cola_rate") == value
 
 
 def test_require_number_allows_none_when_asked() -> None:
@@ -120,3 +145,11 @@ def test_every_checked_var_is_type_checked_in_python(name: str) -> None:
 )
 def test_other_numeric_vars_reject_text(name: str) -> None:
     assert validate_dbt_vars({name: "1"}), name
+
+
+@pytest.mark.parametrize(
+    "variables",
+    [{"cola_rate": 10**400}, {"promotion_max_cap_amount": 10**400}],
+)
+def test_ints_beyond_the_float_range_are_rejected(variables: dict[str, Any]) -> None:
+    assert validate_dbt_vars(variables)

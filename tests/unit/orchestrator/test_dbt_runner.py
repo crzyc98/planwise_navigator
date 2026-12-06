@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 import logging
 
 import pytest
+import yaml
 
 import json
 
@@ -1291,3 +1292,48 @@ class TestDbtRunnerVarValidation:
                 runner.execute_command(["run"], dbt_vars=bad_vars)
             mock_popen.assert_not_called()
             mock_run.assert_not_called()
+
+
+FLOAT_TABLE = [
+    1e-6,
+    5e-05,
+    0.0001,
+    0.00012345,
+    1e16,
+    1.5e17,
+    123456.789,
+    0.1,
+    0.0,
+    2.5e-300,
+    1.7976931348623157e308,
+]
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    "value", [*FLOAT_TABLE, *[-v for v in FLOAT_TABLE], 7, -3, 10**17]
+)
+def test_vars_json_numbers_reach_dbt_as_the_same_number(value: float) -> None:
+    """dbt parses --vars with PyYAML (YAML 1.1); every number must stay a number."""
+    from planalign_orchestrator.dbt_runner import dbt_vars_json
+
+    text = dbt_vars_json({"cola_rate": value, "rows": [{"rate": value}]})
+    for parsed in (yaml.safe_load(text), json.loads(text)):
+        assert parsed == {"cola_rate": value, "rows": [{"rate": value}]}
+        assert isinstance(parsed["cola_rate"], (int, float))
+        assert type(parsed["cola_rate"]) is type(value)
+
+
+@pytest.mark.fast
+def test_vars_json_leaves_text_and_other_values_alone() -> None:
+    from planalign_orchestrator.dbt_runner import dbt_vars_json
+
+    values = {"a": "1e-05", "b": True, "c": None, "d": 'q"uote', "e": [1, "x"]}
+    assert dbt_vars_json(values) == json.dumps(values)
+
+
+@pytest.mark.fast
+def test_build_command_sends_small_rates_as_numbers() -> None:
+    runner = DbtRunner(threads=1)
+    cmd = runner._build_command(["run"], dbt_vars={"cola_rate": 1e-6})
+    assert yaml.safe_load(cmd[cmd.index("--vars") + 1])["cola_rate"] == 1e-6

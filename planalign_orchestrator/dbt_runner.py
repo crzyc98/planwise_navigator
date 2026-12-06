@@ -12,6 +12,7 @@ Provides a `DbtRunner` with:
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import secrets
@@ -25,6 +26,7 @@ from typing import (
     Callable,
     Dict,
     List,
+    Mapping,
     Optional,
     Sequence,
     TYPE_CHECKING,
@@ -112,6 +114,31 @@ _TRANSIENT_DB_ERROR_MARKERS = (
     "transactioncontext error: conflict",
     "conflict on update",
 )
+
+
+def _vars_json_value(value: Any) -> str:
+    """One value as JSON; floats in exponent form keep a decimal point."""
+    if isinstance(value, Mapping):
+        items = (
+            f"{json.dumps(key)}: {_vars_json_value(item)}"
+            for key, item in value.items()
+        )
+        return "{" + ", ".join(items) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_vars_json_value(item) for item in value) + "]"
+    if isinstance(value, float) and math.isfinite(value):
+        text = repr(value)
+        mantissa, marker, exponent = text.partition("e")
+        if marker and "." not in mantissa:
+            # dbt reads --vars as YAML 1.1, where 1e-05 is text but 1.0e-05 a number.
+            return f"{mantissa}.0e{exponent}"
+        return text
+    return json.dumps(value)
+
+
+def dbt_vars_json(variables: Mapping[str, Any]) -> str:
+    """``variables`` as the JSON text dbt's ``--vars`` reads back unchanged."""
+    return _vars_json_value(variables)
 
 
 def extract_dbt_output_failure_detail(stdout: str, stderr: str) -> str:
@@ -430,7 +457,7 @@ class DbtRunner:
                     f"{error['field']}: {error['message']}" for error in var_errors
                 )
                 raise ConfigurationError(f"Invalid dbt variables: {details}")
-            vars_json = json.dumps(vars_dict)
+            vars_json = dbt_vars_json(vars_dict)
             cmd.extend(["--vars", vars_json])
         # Attach threads if supported and not already present
         if "--threads" not in cmd and self.executable == "dbt":
