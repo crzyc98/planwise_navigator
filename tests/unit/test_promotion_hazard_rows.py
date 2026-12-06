@@ -109,3 +109,10 @@ def test_workspace_save_rejects_duplicate_band_with_422(tmp_path: Path) -> None:
     assert resp.status_code == 422
     errors = resp.json()["detail"]["errors"]
     assert [e["field"] for e in errors] == ["age_multipliers[1].age_band"]
+
+
+def test_numbers_beyond_the_float_range_are_rejected() -> None:
+    config = _hazard()
+    config["base_rate"] = 10**400
+    config["age_multipliers"][0]["multiplier"] = -(10**400)
+    assert _fields(config) == ["base_rate", "age_multipliers[0].multiplier"]

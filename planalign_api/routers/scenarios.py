@@ -28,7 +28,10 @@ from ..services.database_path_resolver import (
 )
 from ..services.current_result import CurrentResultIntegrityError
 from ..services.run_trust import engine_version_gap, read_engine_version
-from ..services.seed_config_validator import validate_seed_configs
+from ..services.seed_config_validator import (
+    seed_errors_for_client,
+    validate_seed_configs,
+)
 from ..services.path_guard import PathGuardError, ProtectedPathError
 from ..storage.workspace_storage import WorkspaceStorage
 from ..services.simulation.result_handlers import find_results_export
@@ -66,6 +69,19 @@ def _with_result_selection(storage: WorkspaceStorage, scenario: Scenario) -> Sce
             "result_engine_version_gap": engine_version_gap(engine_version),
         }
     )
+
+
+def _require_valid_seed_configs(config: Dict[str, Any]) -> None:
+    """Answer 422, naming each field, when a seed section is invalid."""
+    errors = validate_seed_configs(config)
+    if errors:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "message": "Validation failed",
+                "errors": seed_errors_for_client(errors),
+            },
+        )
 
 
 def get_storage(settings: APISettings = Depends(get_settings)) -> WorkspaceStorage:
@@ -111,6 +127,7 @@ def create_scenario(
     The scenario will inherit the workspace's base configuration,
     with config_overrides applied on top.
     """
+    _require_valid_seed_configs(data.config_overrides)
     overrides = _overrides_from_client(storage, workspace_id, data.config_overrides)
     data = data.model_copy(update={"config_overrides": overrides})
     scenario = storage.create_scenario(workspace_id, data)
@@ -180,12 +197,7 @@ def preview_configuration(
         )
         if config is None:
             raise HTTPException(status_code=404, detail="Workspace not found")
-        errors = validate_seed_configs(config)
-        if errors:
-            raise HTTPException(
-                status_code=422,
-                detail={"message": "Invalid seed configuration", "errors": errors},
-            )
+        _require_valid_seed_configs(config)
         resolved = SimulationConfig(**config)
         variables = to_dbt_vars(resolved)
         var_errors = validate_dbt_vars(variables)
@@ -232,18 +244,7 @@ def update_scenario(
     """
     # Validate seed config sections in config_overrides if present
     if data.config_overrides:
-        errors = validate_seed_configs(data.config_overrides)
-        if errors:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={
-                    "message": "Validation failed",
-                    "errors": [
-                        {"section": e.section, "field": e.field, "message": e.message}
-                        for e in errors
-                    ],
-                },
-            )
+        _require_valid_seed_configs(data.config_overrides)
 
     scenario = storage.update_scenario(
         workspace_id,

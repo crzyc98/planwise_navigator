@@ -16,7 +16,7 @@ Usage:
 
 import math
 from dataclasses import dataclass
-from typing import List, Optional, Set, TypeGuard
+from typing import Dict, List, Optional, Set, TypeGuard
 
 MAX_BAND_LABEL_LENGTH = 50
 # Bands have no fixed count; this bounds one multiplier list.
@@ -40,12 +40,13 @@ _SECTION = "promotion_hazard"
 
 
 def _is_number(value: object) -> TypeGuard[int | float]:
-    """A finite int or float; booleans are not numbers here."""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """A finite int or float that fits in a float; booleans are not numbers."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int beyond the float range
+        return False
 
 
 def band_label_problem(label: object) -> Optional[str]:
@@ -307,6 +308,20 @@ def validate_bands(bands: list, band_type: str) -> List[SeedConfigValidationErro
             )
 
     return errors
+
+
+def seed_errors_for_client(
+    errors: List[SeedConfigValidationError],
+) -> List[Dict[str, str]]:
+    """Errors as plain dicts, ready for a JSON response."""
+    return [
+        {"section": e.section, "field": e.field, "message": e.message} for e in errors
+    ]
+
+
+def describe_seed_errors(errors: List[SeedConfigValidationError]) -> str:
+    """Errors as one line, ``section.field: message`` joined by semicolons."""
+    return "; ".join(f"{e.section}.{e.field}: {e.message}" for e in errors)
 
 
 def validate_seed_configs(config_overrides: dict) -> List[SeedConfigValidationError]:
