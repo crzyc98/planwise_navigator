@@ -37,6 +37,10 @@ from ..models.run_health import RunHealthReport
 from ..models.scenario import Scenario
 from ..models.studio_config import validate_studio_config
 from ..services.scenario_pack import resolve_scenario_pack
+from ..services.seed_config_validator import (
+    describe_seed_errors,
+    validate_seed_configs,
+)
 from ..models.workspace import Workspace
 from ..models.census_tie_out import CensusTieOut
 from ..services.census_tie_out import CensusTieOutService
@@ -1289,6 +1293,13 @@ def _check_run_config(config: Dict[str, Any], scenario_path: Path) -> None:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
         ) from exc
+    seed_errors = validate_seed_configs(config)
+    if seed_errors:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid promotion hazard or band settings: "
+            + describe_seed_errors(seed_errors),
+        )
 
 
 def _ignore(_message: str) -> None:

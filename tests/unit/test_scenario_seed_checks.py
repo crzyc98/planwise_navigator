@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from planalign_api.models.workspace import WorkspaceCreate
 from planalign_api.routers import scenarios as scenarios_router
+from planalign_api.routers.simulations import _check_run_config
 from planalign_api.services.simulation.run_execution import write_seeds
 from planalign_api.storage.workspace_storage import WorkspaceStorage
 from planalign_orchestrator.exceptions import ConfigurationError
@@ -150,3 +151,12 @@ def test_run_seeds_write_valid_rows(tmp_path: Path) -> None:
         "< 25,1.6",
         "25-34,1",
     ]
+
+
+def test_run_start_answers_422_naming_the_band_field(tmp_path: Path) -> None:
+    band = {"band_id": 1, "band_label": "18+", "min_value": 18, "max_value": 999}
+    config = {"age_bands": [{**band, "display_order": 1}]}
+    with pytest.raises(HTTPException) as raised:
+        _check_run_config(config, tmp_path)
+    assert raised.value.status_code == 422
+    assert "age_bands.band[0].min_value" in str(raised.value.detail)

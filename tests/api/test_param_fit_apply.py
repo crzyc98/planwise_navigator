@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from planalign_api.models.scenario import ScenarioCreate
 from planalign_api.services.scenario_pack import apply_scenario_pack
 from planalign_api.services.simulation.run_execution import (
     write_seeds,
@@ -203,6 +204,26 @@ def test_missing_acknowledgements_are_refused(harness, completed):
     assert set(response.json()["missing_acknowledgements"]) == set(
         preview["required_acknowledgements"]
     )
+    assert len(harness.storage.list_scenarios(harness.workspace_id)) == count
+
+
+def test_invalid_band_settings_are_refused_by_name(harness, completed):
+    band = {"band_id": 1, "band_label": "18+", "min_value": 18, "max_value": 999}
+    source = harness.storage.create_scenario(
+        harness.workspace_id,
+        ScenarioCreate(
+            name="Bands",
+            config_overrides={"age_bands": [{**band, "display_order": 1}]},
+        ),
+    )
+    assert source is not None
+    preview = _preview(harness, completed["job_id"], source.id).json()
+    count = len(harness.storage.list_scenarios(harness.workspace_id))
+
+    response = _apply(harness, completed["job_id"], preview)
+
+    assert response.status_code == 422, response.text
+    assert "age_bands.band[0].min_value" in response.json()["detail"]
     assert len(harness.storage.list_scenarios(harness.workspace_id)) == count
 
 
