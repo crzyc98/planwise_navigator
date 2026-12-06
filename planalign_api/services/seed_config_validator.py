@@ -14,10 +14,13 @@ Usage:
             print(f"{err.section}.{err.field}: {err.message}")
 """
 
+import math
 from dataclasses import dataclass
-from typing import List
+from typing import List, Optional, Set, TypeGuard
 
 MAX_BAND_LABEL_LENGTH = 50
+# Bands have no fixed count; this bounds one multiplier list.
+MAX_MULTIPLIER_ROWS = 50
 
 
 def _has_control_chars(value: str) -> bool:
@@ -33,6 +36,100 @@ class SeedConfigValidationError:
     message: str  # Human-readable error message
 
 
+_SECTION = "promotion_hazard"
+
+
+def _is_number(value: object) -> TypeGuard[int | float]:
+    """A finite int or float; booleans are not numbers here."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def band_label_problem(label: object) -> Optional[str]:
+    """Why ``label`` can't be a band label, or None when it can."""
+    if not isinstance(label, str) or "'" in label:
+        return "must be text without single quotes"
+    if _has_control_chars(label):
+        return "must not contain control characters"
+    if len(label) > MAX_BAND_LABEL_LENGTH:
+        return f"must be at most {MAX_BAND_LABEL_LENGTH} characters"
+    return None
+
+
+def _ph_error(field: str, message: str) -> SeedConfigValidationError:
+    return SeedConfigValidationError(section=_SECTION, field=field, message=message)
+
+
+def _validate_rate(config: dict, field: str) -> List[SeedConfigValidationError]:
+    value = config.get(field)
+    if value is None:
+        return [_ph_error(field, f"{field} is required")]
+    if not _is_number(value):
+        return [_ph_error(field, f"{field} must be a number")]
+    if not 0.0 <= value <= 1.0:
+        return [_ph_error(field, f"{field} must be between 0.0 and 1.0, got {value}")]
+    return []
+
+
+def _multiplier_value_errors(
+    value: object, field: str
+) -> List[SeedConfigValidationError]:
+    if value is None:
+        return [_ph_error(field, "multiplier is required")]
+    if not _is_number(value):
+        return [_ph_error(field, "multiplier must be a number")]
+    if value < 0:
+        return [_ph_error(field, f"multiplier must be >= 0, got {value}")]
+    return []
+
+
+def _multiplier_row_errors(
+    row: dict, field: str, label_key: str, seen: Set[str]
+) -> List[SeedConfigValidationError]:
+    errors = _multiplier_value_errors(row.get("multiplier"), f"{field}.multiplier")
+    label_field = f"{field}.{label_key}"
+    if label_key not in row:
+        return [*errors, _ph_error(label_field, f"{label_key} is required")]
+    label = row[label_key]
+    problem = band_label_problem(label)
+    if problem:
+        errors.append(_ph_error(label_field, f"{label_key} {problem}"))
+    elif label in seen:
+        errors.append(_ph_error(label_field, f"{label_key} '{label}' is listed twice"))
+    else:
+        seen.add(label)
+    return errors
+
+
+def _validate_multipliers(
+    config: dict, list_field: str, label_key: str
+) -> List[SeedConfigValidationError]:
+    """Check one multiplier list: shape, row count, labels and values."""
+    rows = config.get(list_field)
+    if rows is None:
+        return [_ph_error(list_field, f"{list_field} is required")]
+    if not isinstance(rows, list):
+        return [_ph_error(list_field, f"{list_field} must be a list")]
+    if len(rows) > MAX_MULTIPLIER_ROWS:
+        return [
+            _ph_error(
+                list_field, f"{list_field} must have at most {MAX_MULTIPLIER_ROWS} rows"
+            )
+        ]
+    errors: List[SeedConfigValidationError] = []
+    seen: Set[str] = set()
+    for idx, row in enumerate(rows):
+        field = f"{list_field}[{idx}]"
+        if not isinstance(row, dict):
+            errors.append(_ph_error(field, f"Each {list_field[:-1]} must be a dict"))
+            continue
+        errors.extend(_multiplier_row_errors(row, field, label_key, seen))
+    return errors
+
+
 def validate_promotion_hazard(config: dict) -> List[SeedConfigValidationError]:
     """
     Validate promotion hazard configuration.
@@ -44,198 +141,18 @@ def validate_promotion_hazard(config: dict) -> List[SeedConfigValidationError]:
             - age_multipliers: list of {age_band: str, multiplier: float}
             - tenure_multipliers: list of {tenure_band: str, multiplier: float}
 
+    Band labels follow the band label rules and appear once per list; each
+    list holds at most ``MAX_MULTIPLIER_ROWS`` rows. Numbers must be finite.
+
     Returns:
         List of validation errors (empty if valid)
     """
-    errors = []
-
-    # Validate base_rate
-    base_rate = config.get("base_rate")
-    if base_rate is None:
-        errors.append(
-            SeedConfigValidationError(
-                section="promotion_hazard",
-                field="base_rate",
-                message="base_rate is required",
-            )
-        )
-    elif not isinstance(base_rate, (int, float)):
-        errors.append(
-            SeedConfigValidationError(
-                section="promotion_hazard",
-                field="base_rate",
-                message="base_rate must be a number",
-            )
-        )
-    elif not (0.0 <= base_rate <= 1.0):
-        errors.append(
-            SeedConfigValidationError(
-                section="promotion_hazard",
-                field="base_rate",
-                message=f"base_rate must be between 0.0 and 1.0, got {base_rate}",
-            )
-        )
-
-    # Validate level_dampener_factor
-    level_dampener = config.get("level_dampener_factor")
-    if level_dampener is None:
-        errors.append(
-            SeedConfigValidationError(
-                section="promotion_hazard",
-                field="level_dampener_factor",
-                message="level_dampener_factor is required",
-            )
-        )
-    elif not isinstance(level_dampener, (int, float)):
-        errors.append(
-            SeedConfigValidationError(
-                section="promotion_hazard",
-                field="level_dampener_factor",
-                message="level_dampener_factor must be a number",
-            )
-        )
-    elif not (0.0 <= level_dampener <= 1.0):
-        errors.append(
-            SeedConfigValidationError(
-                section="promotion_hazard",
-                field="level_dampener_factor",
-                message=f"level_dampener_factor must be between 0.0 and 1.0, got {level_dampener}",
-            )
-        )
-
-    # Validate age_multipliers
-    age_multipliers = config.get("age_multipliers")
-    if age_multipliers is None:
-        errors.append(
-            SeedConfigValidationError(
-                section="promotion_hazard",
-                field="age_multipliers",
-                message="age_multipliers is required",
-            )
-        )
-        age_multipliers = []
-    elif not isinstance(age_multipliers, list):
-        errors.append(
-            SeedConfigValidationError(
-                section="promotion_hazard",
-                field="age_multipliers",
-                message="age_multipliers must be a list",
-            )
-        )
-    else:
-        for idx, mult in enumerate(age_multipliers):
-            if not isinstance(mult, dict):
-                errors.append(
-                    SeedConfigValidationError(
-                        section="promotion_hazard",
-                        field=f"age_multipliers[{idx}]",
-                        message="Each age_multiplier must be a dict",
-                    )
-                )
-                continue
-
-            multiplier_val = mult.get("multiplier")
-            if multiplier_val is None:
-                errors.append(
-                    SeedConfigValidationError(
-                        section="promotion_hazard",
-                        field=f"age_multipliers[{idx}].multiplier",
-                        message="multiplier is required",
-                    )
-                )
-            elif not isinstance(multiplier_val, (int, float)):
-                errors.append(
-                    SeedConfigValidationError(
-                        section="promotion_hazard",
-                        field=f"age_multipliers[{idx}].multiplier",
-                        message="multiplier must be a number",
-                    )
-                )
-            elif multiplier_val < 0:
-                errors.append(
-                    SeedConfigValidationError(
-                        section="promotion_hazard",
-                        field=f"age_multipliers[{idx}].multiplier",
-                        message=f"multiplier must be >= 0, got {multiplier_val}",
-                    )
-                )
-
-            if "age_band" not in mult:
-                errors.append(
-                    SeedConfigValidationError(
-                        section="promotion_hazard",
-                        field=f"age_multipliers[{idx}].age_band",
-                        message="age_band is required",
-                    )
-                )
-
-    # Validate tenure_multipliers
-    tenure_multipliers = config.get("tenure_multipliers")
-    if tenure_multipliers is None:
-        errors.append(
-            SeedConfigValidationError(
-                section="promotion_hazard",
-                field="tenure_multipliers",
-                message="tenure_multipliers is required",
-            )
-        )
-        tenure_multipliers = []
-    elif not isinstance(tenure_multipliers, list):
-        errors.append(
-            SeedConfigValidationError(
-                section="promotion_hazard",
-                field="tenure_multipliers",
-                message="tenure_multipliers must be a list",
-            )
-        )
-    else:
-        for idx, mult in enumerate(tenure_multipliers):
-            if not isinstance(mult, dict):
-                errors.append(
-                    SeedConfigValidationError(
-                        section="promotion_hazard",
-                        field=f"tenure_multipliers[{idx}]",
-                        message="Each tenure_multiplier must be a dict",
-                    )
-                )
-                continue
-
-            multiplier_val = mult.get("multiplier")
-            if multiplier_val is None:
-                errors.append(
-                    SeedConfigValidationError(
-                        section="promotion_hazard",
-                        field=f"tenure_multipliers[{idx}].multiplier",
-                        message="multiplier is required",
-                    )
-                )
-            elif not isinstance(multiplier_val, (int, float)):
-                errors.append(
-                    SeedConfigValidationError(
-                        section="promotion_hazard",
-                        field=f"tenure_multipliers[{idx}].multiplier",
-                        message="multiplier must be a number",
-                    )
-                )
-            elif multiplier_val < 0:
-                errors.append(
-                    SeedConfigValidationError(
-                        section="promotion_hazard",
-                        field=f"tenure_multipliers[{idx}].multiplier",
-                        message=f"multiplier must be >= 0, got {multiplier_val}",
-                    )
-                )
-
-            if "tenure_band" not in mult:
-                errors.append(
-                    SeedConfigValidationError(
-                        section="promotion_hazard",
-                        field=f"tenure_multipliers[{idx}].tenure_band",
-                        message="tenure_band is required",
-                    )
-                )
-
-    return errors
+    return [
+        *_validate_rate(config, "base_rate"),
+        *_validate_rate(config, "level_dampener_factor"),
+        *_validate_multipliers(config, "age_multipliers", "age_band"),
+        *_validate_multipliers(config, "tenure_multipliers", "tenure_band"),
+    ]
 
 
 def validate_bands(bands: list, band_type: str) -> List[SeedConfigValidationError]:
@@ -305,31 +222,13 @@ def validate_bands(bands: list, band_type: str) -> List[SeedConfigValidationErro
                     )
                 )
 
-        label = band.get("band_label", "")
-        if not isinstance(label, str) or "'" in label:
+        label_problem = band_label_problem(band.get("band_label", ""))
+        if label_problem:
             errors.append(
                 SeedConfigValidationError(
                     section=section,
                     field=f"band[{idx}].band_label",
-                    message="band_label must be text without single quotes",
-                )
-            )
-        elif _has_control_chars(label):
-            errors.append(
-                SeedConfigValidationError(
-                    section=section,
-                    field=f"band[{idx}].band_label",
-                    message="band_label must not contain control characters",
-                )
-            )
-        elif len(label) > MAX_BAND_LABEL_LENGTH:
-            errors.append(
-                SeedConfigValidationError(
-                    section=section,
-                    field=f"band[{idx}].band_label",
-                    message=(
-                        f"band_label must be at most {MAX_BAND_LABEL_LENGTH} characters"
-                    ),
+                    message=f"band_label {label_problem}",
                 )
             )
 

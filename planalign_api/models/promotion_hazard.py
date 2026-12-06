@@ -42,11 +42,3 @@ class PromotionHazardConfig(APIModel):
     base: PromotionHazardBase
     age_multipliers: List[PromotionHazardAgeMultiplier]
     tenure_multipliers: List[PromotionHazardTenureMultiplier]
-
-
-class PromotionHazardSaveResponse(APIModel):
-    """Response after saving promotion hazard configuration."""
-
-    success: bool
-    errors: List[str] = Field(default_factory=list)
-    message: str
