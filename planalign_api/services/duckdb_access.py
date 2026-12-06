@@ -1,6 +1,6 @@
 """Open result databases with DuckDB file and network access turned off.
 
-Result databases can come from workspace archives and synced repositories, so
+Result databases can come from workspace archives and copied folders, so
 the API treats their contents as untrusted. The implementation lives in
 :mod:`planalign_core.duckdb_access` so the ensemble, evidence and optimizer
 readers the API calls in-process share it; this module re-exports it.

@@ -18,8 +18,6 @@ flowchart LR
         census[("data/<br/>census inputs")]
     end
 
-    git[(Workspace sync remote<br/>Git, optional)]
-
     user -->|HTTP| studio
     studio -->|REST + live telemetry| api
     cli --> clicmd
@@ -29,12 +27,10 @@ flowchart LR
     dbt -->|reads and writes| ws
     dbt -->|reads and writes| var
     census --> orch
-    api -->|config files only| git
 ```
 
-Nothing leaves the host except optional workspace sync, which pushes
-configuration files only, never databases or census data (see
-[SECURITY.md](../SECURITY.md)).
+Nothing leaves the host. Teams share a workspace by exporting it from Studio
+as an archive and importing it elsewhere (see [SECURITY.md](../SECURITY.md)).
 
 ## Per-year data flow
 

@@ -1,4 +1,4 @@
-"""Job records and workspace files that arrive by import or sync are not trusted.
+"""Job records and workspace files that arrive by import are not trusted.
 
 Stores only act on records stored under their own folder, cleanup only
 removes scratch the API created, orphan termination matches exactly, and an
@@ -99,7 +99,7 @@ def _ensemble(job_id: str, workspace_id: str = WS, status: str = "completed"):
 
 
 def _plant(job_dir: Path, record: ParamFitJob | EnsembleJob) -> None:
-    """Write ``record`` into ``job_dir`` as an archive or sync pull would."""
+    """Write ``record`` into ``job_dir`` as an archive import would."""
     job_dir.mkdir(parents=True, exist_ok=True)
     (job_dir / "job.json").write_text(record.model_dump_json(), encoding="utf-8")
 

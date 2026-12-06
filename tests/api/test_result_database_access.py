@@ -1,6 +1,6 @@
 """Result databases are read with DuckDB file and network access turned off.
 
-A result database can arrive inside a workspace archive or a synced repo. These
+A result database can arrive inside a workspace archive or a copied folder. These
 tests build one whose expected tables are views over ``read_text`` of a local
 file and check that the API refuses them without returning the file's content.
 """

@@ -20,7 +20,7 @@ Plan sponsors and their advisors use it to estimate the multi-year financial imp
 - **Scenario isolation** — one DuckDB database per scenario for batch and Studio runs
 - **Batch processing** — multi-scenario runs with Excel export, comparison reports, and traceability metadata (git SHA, seed, config)
 - **PlanAlign Studio** — web-based scenario management with real-time simulation telemetry
-- **Workspace cloud sync** — Git-based workspace synchronization across devices (`planalign sync`)
+- **Workspace export/import** — share a workspace as a `.7z` archive from Studio's workspace manager
 - **Configurable everything** — age/tenure bands, hazard multipliers, match formulas (including tenure-graded multi-tier), new-hire demographics, IRS limits — all via seeds, YAML, or the Studio UI
 - **On-premises only** — zero cloud dependencies; see [SECURITY.md](SECURITY.md)
 
@@ -36,7 +36,6 @@ Plan sponsors and their advisors use it to estimate the multi-year financial imp
 | **Web Studio** | FastAPI + React/Vite | 3.8.0 | Web-based scenario management |
 | **Frontend Styling** | Tailwind CSS | 4.x | Bundled via `@tailwindcss/vite` — never CDN |
 | **Configuration** | Pydantic | 2.x | Type-safe parameter management |
-| **Git Sync** | GitPython | 3.x | Workspace cloud synchronization |
 | **Python** | CPython | 3.12 | Version CI tests against |
 
 The table gives each dependency's major version. The exact pins are in
@@ -167,15 +166,6 @@ planalign batch --export-format excel --clean     # Excel export with metadata
 planalign analyze                                 # Results analysis in the terminal
 planalign validate                                # Validate configuration
 planalign studio                                  # Launch web interface
-
-# Workspace cloud sync (Git-based)
-planalign sync init git@github.com:user/planalign-workspaces.git
-planalign sync push -m "Added Q4 projections"
-planalign sync pull
-planalign sync status
-```
-
-> Sync remotes are policy-checked before any Git transport is created: only `https` and `ssh` URLs to public hosts are accepted by default (`file://`, local paths, and helper transports are rejected). See SECURITY.md ("Git remote trust boundary") for allowlist and private-network opt-ins.
 ```
 
 ### PlanAlign Studio (web interface)

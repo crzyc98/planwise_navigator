@@ -2,7 +2,7 @@
 
 A read-only connection still runs table functions such as ``read_text`` or
 ``read_csv`` when a view in the database calls them. Readers of databases that
-may come from outside this process (workspace archives, synced repositories,
+may come from outside this process (workspace archives, copied folders,
 client-selected files) open them with external access off, no extension
 loading, and the configuration locked so SQL cannot turn access back on.
 

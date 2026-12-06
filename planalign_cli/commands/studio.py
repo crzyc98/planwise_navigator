@@ -39,7 +39,7 @@ def _repair_workspaces_on_startup() -> None:
     Run workspace repair on startup to fix any corrupted JSON files.
 
     This ensures the studio can start even if workspaces were corrupted
-    by crashes, sync issues, or other problems.
+    by crashes or other problems.
     """
     try:
         from planalign_api.storage.workspace_storage import WorkspaceStorage
@@ -299,7 +299,8 @@ def _load_api_settings(bind_host: str, env_file: Path) -> "APISettings":
         return APISettings(_env_file=env_file, host=bind_host)  # type: ignore[call-arg]
     except ValidationError as exc:
         for error in exc.errors():
-            console.print(f"[red]{escape(str(error['msg']))}[/red]")
+            name = ".".join(str(part) for part in error["loc"]) or "settings"
+            console.print(f"[red]{escape(name)}: {escape(str(error['msg']))}[/red]")
         raise SystemExit(1) from exc
 
 
