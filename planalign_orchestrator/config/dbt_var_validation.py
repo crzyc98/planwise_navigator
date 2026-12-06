@@ -37,6 +37,8 @@ _NON_NEG_INT_KEY_RE = re.compile(r"^\d+$", re.ASCII)
 _HEX_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 # Model names and selectors such as `staging.*`; no quotes, braces or controls.
 _EXECUTION_ID_RE = re.compile(r"[^'\"\\{}\x00-\x1f\x7f]{1,512}")
+# A directory path for DuckDB spill files; no quotes or control characters.
+_DIRECTORY_PATH_RE = re.compile(r"[^'\"\x00-\x1f\x7f]{1,4096}")
 
 
 class DbtVarProblem(TypedDict):
@@ -1021,6 +1023,11 @@ _SPECIAL_VALIDATORS: dict[str, _FieldCheck] = {
         _pattern_problem,
         _EXECUTION_ID_RE,
         "must not contain quotes, backslashes, braces or control characters",
+    ),
+    "temp_directory": partial(
+        _pattern_problem,
+        _DIRECTORY_PATH_RE,
+        "must be a directory path without quotes or control characters",
     ),
 }
 
