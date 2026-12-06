@@ -82,6 +82,8 @@ def test_require_number_returns_the_value_unchanged(value: float) -> None:
         math.nan,
         math.inf,
         -math.inf,
+        "1e999",
+        "-1e999",
     ],
 )
 def test_require_number_stops_the_compile_for_other_values(value: object) -> None:
