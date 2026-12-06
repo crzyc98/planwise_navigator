@@ -28,7 +28,7 @@ from ..models.param_fit import (
 from ..models.scenario import Scenario
 from ..services.client_paths import scenario_for_client
 from ..services.param_fit import ParamFitError, ParamFitService, UploadedFile
-from ..services.upload_stream import stream_upload_to_tempfile
+from ..services.upload_stream import UPLOAD_TEMP_PREFIX, stream_upload_to_tempfile
 from ..storage.workspace_storage import WorkspaceStorage
 from .files import MAX_UPLOAD_SIZE
 
@@ -70,11 +70,11 @@ async def upload_fit_history(
     uploads: list[UploadedFile] = []
     try:
         # Count, type and workspace checks come before any upload is read.
-        service.check_history_upload(
+        directory = service.check_history_upload(
             workspace_id, [upload.filename or "" for upload in files]
         )
         for upload in files:
-            uploads.append(await _read_upload(upload))
+            uploads.append(await _read_upload(upload, directory))
         return service.create_history(workspace_id, uploads)
     except ParamFitError as exc:
         return _error(exc)
@@ -240,14 +240,18 @@ def apply_param_pack(
     return scenario_for_client(service.storage, scenario)
 
 
-async def _read_upload(upload: UploadFile) -> UploadedFile:
-    """Stream one upload to a temporary file, refusing anything over the limit."""
+async def _read_upload(upload: UploadFile, directory: Path) -> UploadedFile:
+    """Stream one upload into ``directory``, refusing anything over the limit."""
     if upload.size and upload.size > MAX_UPLOAD_SIZE:
         raise _too_large()
     filename = upload.filename or ""
     try:
         path, _ = await stream_upload_to_tempfile(
-            upload, suffix=Path(filename).suffix, max_file_bytes=MAX_UPLOAD_SIZE
+            upload,
+            suffix=Path(filename).suffix,
+            max_file_bytes=MAX_UPLOAD_SIZE,
+            directory=directory,
+            prefix=UPLOAD_TEMP_PREFIX,
         )
     except HTTPException as exc:
         if exc.status_code == status.HTTP_413_REQUEST_ENTITY_TOO_LARGE:

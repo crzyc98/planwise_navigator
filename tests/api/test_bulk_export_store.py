@@ -401,3 +401,64 @@ def test_service_prunes_expired_exports(private_tmp, tmp_path) -> None:
 
     assert service.get_bulk_export_status(started.operation_id) is None
     assert not list(private_tmp.glob(f"{BULK_EXPORT_DIR_PREFIX}*"))
+
+
+def _one_slot_service(tmp_path: Path) -> tuple[ExportService, str]:
+    storage = WorkspaceStorage(tmp_path / "workspaces")
+    workspace = storage.create_workspace(
+        SimpleNamespace(name="Slots", description="", base_config={}),  # type: ignore[arg-type]
+        {},
+    )
+    settings = api_config.APISettings(
+        workspaces_root=tmp_path / "workspaces", max_concurrent_bulk_exports=1
+    )
+    return ExportService(storage, settings), workspace.id
+
+
+def test_failure_before_the_directory_exists_frees_the_slot(
+    private_tmp, tmp_path, monkeypatch
+) -> None:
+    service, workspace_id = _one_slot_service(tmp_path)
+
+    def no_space() -> Path:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(store_module, "_new_export_dir", no_space)
+    started = service.start_bulk_export([workspace_id])
+    with pytest.raises(OSError):
+        service.execute_bulk_export(started.operation_id, [workspace_id])
+
+    status = service.get_bulk_export_status(started.operation_id)
+    assert status is not None and status.status.value == "failed"
+    assert service.start_bulk_export([workspace_id]).status.value == "pending"
+
+
+def test_failure_while_recording_a_result_frees_the_slot(
+    private_tmp, tmp_path, monkeypatch
+) -> None:
+    service, workspace_id = _one_slot_service(tmp_path)
+
+    def broken(*_args: object) -> None:
+        raise RuntimeError("recording failed")
+
+    monkeypatch.setattr(service.bulk_exports, "add_result", broken)
+    started = service.start_bulk_export([workspace_id])
+    with pytest.raises(RuntimeError):
+        service.execute_bulk_export(started.operation_id, [workspace_id])
+
+    assert not list(private_tmp.glob(f"{BULK_EXPORT_DIR_PREFIX}*"))
+    assert service.start_bulk_export([workspace_id]).status.value == "pending"
+
+
+def test_missing_archive_is_recorded_without_a_download(private_tmp) -> None:
+    store = BulkExportStore()
+    store.start("op", 1)
+    export_dir = store.begin("op")
+    result = ExportResult(
+        workspace_id="ws", workspace_name="WS", status=ExportStatus.SUCCESS
+    )
+
+    store.add_result("op", result, export_dir / "never-written.7z")
+
+    assert store.open_archive("op", "ws") is None
+    assert store._exports["op"].archive_bytes == 0

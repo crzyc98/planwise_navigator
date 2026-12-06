@@ -6,8 +6,8 @@ import io
 import logging
 import re
 import shutil
-import zipfile
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import quote
 
 import duckdb
@@ -53,6 +53,7 @@ from ..services.upload_shape import (
     too_many_columns_error,
 )
 from ..services.upload_stream import stream_upload_to_tempfile
+from ..services.xlsx_archive import check_xlsx_archive
 from ..storage.workspace_storage import WorkspaceStorage
 
 logger = logging.getLogger(__name__)
@@ -145,26 +146,16 @@ def _pandas_source(source: bytes | Path) -> Path | io.BytesIO:
 
 
 def _check_xlsx_archive(source: bytes | Path) -> None:
-    """Reject workbooks whose archive is too large or has too many parts.
-
-    The sizes summed here bound what the workbook unpacks to: openpyxl reads
-    each part through ``zipfile``, which stops at the part's declared size and
-    rejects a part whose content does not match its declared checksum.
-    """
+    """Reject workbooks that unpack too large or have too many parts."""
     limit = get_settings().import_xlsx_max_unpacked_bytes
-    try:
-        with zipfile.ZipFile(_pandas_source(source)) as archive:
-            members = archive.infolist()
-    except zipfile.BadZipFile as exc:
-        raise UploadShapeError("The file is not a valid .xlsx workbook.") from exc
-    if len(members) > XLSX_MAX_MEMBERS:
-        raise UploadShapeError(
-            f"The workbook has more than {XLSX_MAX_MEMBERS} internal parts."
+    with _open_source(source) as handle:
+        check_xlsx_archive(
+            handle, max_unpacked_bytes=limit, max_members=XLSX_MAX_MEMBERS
         )
-    if sum(member.file_size for member in members) > limit:
-        raise UploadShapeError(
-            f"The workbook is larger than {limit // (1024 * 1024)} MiB once unpacked."
-        )
+
+
+def _open_source(source: bytes | Path) -> BinaryIO:
+    return source.open("rb") if isinstance(source, Path) else io.BytesIO(source)
 
 
 def _check_frame_shape(df: pd.DataFrame) -> None:
@@ -188,7 +179,6 @@ def _parse_excel(
 ) -> tuple[pd.DataFrame, list[str]]:
     """Read one sheet, listing the sheets too when none was chosen."""
     _check_xlsx_archive(source)
-    # openpyxl reads through zipfile, which honours the sizes checked above.
     with pd.ExcelFile(_pandas_source(source), engine="openpyxl") as workbook:
         sheets = (
             [str(name) for name in workbook.sheet_names] if sheet_name is None else []

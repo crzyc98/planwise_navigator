@@ -47,6 +47,11 @@ from .census_schema import (
 from .client_paths import redact_server_paths
 from .mapping_engine import MAX_EXAMPLE_ROWS, row_numbers
 from .path_guard import resolve_child_path, resolve_workspace_file_path
+from .upload_stream import (
+    UPLOAD_TEMP_PREFIX,
+    remove_stale_upload_files,
+    upload_suffix,
+)
 from .upload_shape import (
     MAX_IMPORT_COLUMNS,
     UploadShapeError,
@@ -60,8 +65,6 @@ logger = logging.getLogger(__name__)
 # small fraction of this; a file with thousands of columns runs out instead of
 # using gigabytes (about 34 KB per column).
 CSV_SNIFF_MEMORY_LIMIT = "256MB"
-# Uploads and their converted output use this prefix until they are saved.
-UPLOAD_TEMP_PREFIX = "_temp_upload"
 _CSV_READ_OPTIONS = "header=true, auto_detect=true, all_varchar=true"
 
 
@@ -300,8 +303,13 @@ class FileService:
         return data_dir
 
     def upload_directory(self, workspace_id: str) -> Path:
-        """Where an upload is written before ``save_uploaded_path`` reads it."""
-        return self._get_data_directory(workspace_id)
+        """Where an upload is written before ``save_uploaded_path`` reads it.
+
+        Leftovers from interrupted uploads are removed here first.
+        """
+        data_dir = self._get_data_directory(workspace_id)
+        remove_stale_upload_files(data_dir)
+        return data_dir
 
     def save_uploaded_file(
         self,
@@ -312,15 +320,16 @@ class FileService:
     ) -> Tuple[str, Dict, str]:
         """``save_uploaded_path`` for an upload already held in memory."""
         suffix = self._checked_suffix(filename)
-        with tempfile.NamedTemporaryFile(
+        self._check_size(len(file_content))
+        descriptor, name = tempfile.mkstemp(
             dir=self.upload_directory(workspace_id),
             prefix=UPLOAD_TEMP_PREFIX,
             suffix=suffix,
-            delete=False,
-        ) as handle:
-            handle.write(file_content)
-            source = Path(handle.name)
+        )
+        source = Path(name)
         try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(file_content)
             return self.save_uploaded_path(
                 workspace_id, source, filename, date_formats=date_formats
             )
@@ -353,24 +362,23 @@ class FileService:
             ValueError: If file is invalid or missing required columns
         """
         suffix = self._checked_suffix(filename)
-        if source.stat().st_size > self.MAX_FILE_SIZE_BYTES:
-            raise ValueError(
-                f"File exceeds maximum size of {self.MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB"
-            )
+        self._check_size(source.stat().st_size)
 
-        # Normalize columns and save as canonical parquet
+        # Normalize into a staged file of this upload's own, validate it, and
+        # only then replace census.parquet, so a rejected upload changes
+        # nothing and uploads running at once never share a file.
         data_dir = self.upload_directory(workspace_id)
-        canonical_path, column_renames = self._normalize_and_save_census(
-            data_dir, source, suffix, date_formats=date_formats
-        )
-
+        canonical_path = data_dir / "census.parquet"
+        staged_path = data_dir / f"{UPLOAD_TEMP_PREFIX}{uuid4().hex}.parquet"
         try:
-            # Parse and validate the normalized file
-            metadata = self._parse_and_validate_file(canonical_path)
-        except Exception as e:
-            # Clean up file if validation fails
-            canonical_path.unlink(missing_ok=True)
-            raise ValueError(f"Failed to parse file: {redact_server_paths(str(e))}")
+            column_renames = self._normalize_census(
+                data_dir, source, suffix, staged_path, date_formats=date_formats
+            )
+            metadata = self._validated_metadata(staged_path)
+            os.replace(staged_path, canonical_path)
+        finally:
+            staged_path.unlink(missing_ok=True)
+        logger.info(f"Saved normalized census to {canonical_path}")
 
         # Add normalization info to metadata
         metadata["column_renames"] = column_renames
@@ -397,91 +405,93 @@ class FileService:
 
         return relative_path, metadata, absolute_path
 
-    def _normalize_and_save_census(
+    def _validated_metadata(self, staged_path: Path) -> Dict:
+        """Parse and validate a normalized census before it is used."""
+        try:
+            return self._parse_and_validate_file(staged_path)
+        except Exception as e:
+            raise ValueError(f"Failed to parse file: {redact_server_paths(str(e))}")
+
+    def _normalize_census(
         self,
         data_dir: Path,
         source: Path,
         suffix: str,
+        staged_path: Path,
         date_formats: Optional[Dict[str, str]] = None,
-    ) -> Tuple[Path, List[Dict[str, str]]]:
+    ) -> List[Dict[str, str]]:
         """
-        Normalize column names and save as canonical parquet.
+        Normalize column names and write the census to ``staged_path``.
 
         Reads the upload into DuckDB, renames alias columns to canonical
-        names, and exports as ``data/census.parquet``.
+        names, normalizes values, and exports parquet.
 
         Args:
             data_dir: Workspace data directory
             source: The uploaded file, inside ``data_dir``
             suffix: The upload's file type (``.csv`` or ``.parquet``)
+            staged_path: Where to write the normalized parquet
 
         Returns:
-            Tuple of (canonical_path, list_of_renames) where each rename is
-            ``{"original": alias, "canonical": canonical_name}``
+            The renames, each ``{"original": alias, "canonical": canonical_name}``
         """
-        canonical_path = data_dir / "census.parquet"
-        # Each upload exports to its own file, then replaces census.parquet in
-        # one rename, so uploads running at once never share a file.
-        staged_path = data_dir / f"{UPLOAD_TEMP_PREFIX}{uuid4().hex}.parquet"
-
+        conn = duckdb.connect(":memory:")
         try:
-            conn = duckdb.connect(":memory:")
-            try:
-                # Validate upload path for SQL safety
-                try:
-                    safe_temp_path = validate_file_path_for_sql(
-                        source, [data_dir.parent], context="census upload"
-                    )
-                except SQLSecurityError as e:
-                    raise ValueError(str(e))
-
-                columns = _load_census_table(conn, suffix, str(safe_temp_path))
-
-                # Detect and rename alias columns
-                renames: List[Dict[str, str]] = []
-                for alias, canonical in self.COLUMN_ALIASES.items():
-                    if alias in columns and canonical not in columns:
-                        safe_alias = validate_column_name_from_set(
-                            alias, set(ALL_CENSUS_COLUMNS), "census alias column"
-                        )
-                        safe_canonical = validate_column_name_from_set(
-                            canonical,
-                            set(ALL_CENSUS_COLUMNS),
-                            "census canonical column",
-                        )
-                        conn.execute(
-                            f'ALTER TABLE census RENAME COLUMN "{safe_alias}" TO "{safe_canonical}"'
-                        )
-                        columns.remove(alias)
-                        columns.add(canonical)
-                        renames.append({"original": alias, "canonical": canonical})
-                        logger.info(f"Auto-renamed column '{alias}' to '{canonical}'")
-
-                self._normalize_employee_ids(conn, columns)
-                self._normalize_boolean_columns(conn, columns)
-                self._normalize_date_columns(conn, columns, date_formats or {})
-                self._normalize_decimal_columns(conn, columns)
-
-                # Export as canonical parquet
-                try:
-                    safe_staged_path = validate_file_path_for_sql(
-                        staged_path, [data_dir.parent], context="census output"
-                    )
-                except SQLSecurityError as e:
-                    raise ValueError(str(e))
-
-                conn.execute(f"COPY census TO '{safe_staged_path}' (FORMAT PARQUET)")
-            finally:
-                conn.close()
-            os.replace(staged_path, canonical_path)
-            logger.info(f"Saved normalized census to {canonical_path}")
-            return canonical_path, renames
+            safe_source = self._sql_safe_path(source, data_dir, "census upload")
+            columns = _load_census_table(conn, suffix, safe_source)
+            renames = self._rename_alias_columns(conn, columns)
+            self._normalize_employee_ids(conn, columns)
+            self._normalize_boolean_columns(conn, columns)
+            self._normalize_date_columns(conn, columns, date_formats or {})
+            self._normalize_decimal_columns(conn, columns)
+            safe_staged = self._sql_safe_path(staged_path, data_dir, "census output")
+            conn.execute(f"COPY census TO '{safe_staged}' (FORMAT PARQUET)")
+            return renames
         finally:
-            staged_path.unlink(missing_ok=True)
+            conn.close()
+
+    @staticmethod
+    def _sql_safe_path(path: Path, data_dir: Path, context: str) -> str:
+        try:
+            return str(
+                validate_file_path_for_sql(path, [data_dir.parent], context=context)
+            )
+        except SQLSecurityError as e:
+            raise ValueError(str(e))
+
+    def _rename_alias_columns(
+        self, conn: duckdb.DuckDBPyConnection, columns: set[str]
+    ) -> List[Dict[str, str]]:
+        """Rename alias columns to their canonical names, in place."""
+        renames: List[Dict[str, str]] = []
+        for alias, canonical in self.COLUMN_ALIASES.items():
+            if alias in columns and canonical not in columns:
+                safe_alias = validate_column_name_from_set(
+                    alias, set(ALL_CENSUS_COLUMNS), "census alias column"
+                )
+                safe_canonical = validate_column_name_from_set(
+                    canonical,
+                    set(ALL_CENSUS_COLUMNS),
+                    "census canonical column",
+                )
+                conn.execute(
+                    f'ALTER TABLE census RENAME COLUMN "{safe_alias}" TO "{safe_canonical}"'
+                )
+                columns.remove(alias)
+                columns.add(canonical)
+                renames.append({"original": alias, "canonical": canonical})
+                logger.info(f"Auto-renamed column '{alias}' to '{canonical}'")
+        return renames
+
+    def _check_size(self, size: int) -> None:
+        if size > self.MAX_FILE_SIZE_BYTES:
+            raise ValueError(
+                f"File exceeds maximum size of {self.MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB"
+            )
 
     def _checked_suffix(self, filename: str) -> str:
         """The upload's lower-case suffix; ValueError if it is not supported."""
-        suffix = Path(filename).suffix.lower()
+        suffix = upload_suffix(filename)
         if suffix not in self.SUPPORTED_EXTENSIONS:
             raise ValueError(
                 f"Unsupported file type: {suffix}. "

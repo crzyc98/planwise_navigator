@@ -27,6 +27,7 @@ from ..services.path_guard import (
     resolve_child_path,
 )
 from ..services.storage_usage import directory_bytes, iter_workspace_dirs
+from ..services.upload_stream import is_upload_temp_file
 
 if TYPE_CHECKING:
     from ..services.current_result import ResolvedScenarioReadContext
@@ -1429,7 +1430,7 @@ class WorkspaceStorage:
 
         files = []
         for file_path in workspace_path.rglob("*"):
-            if file_path.is_file():
+            if file_path.is_file() and not is_upload_temp_file(file_path):
                 files.append(file_path)
 
         return files

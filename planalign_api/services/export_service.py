@@ -44,6 +44,7 @@ from .bulk_export_store import (
 from .import_service import sanitize_parquet_index
 from .imported_workspace import prepare_imported_workspace
 from .path_guard import PathGuardError, ProtectedPathError
+from .upload_stream import is_upload_temp_file
 from ..storage.workspace_storage import WorkspaceStorage
 
 logger = logging.getLogger(__name__)
@@ -313,7 +314,7 @@ class ExportService:
 
         # Count files and calculate total size
         for file_path in workspace_path.rglob("*"):
-            if file_path.is_file():
+            if file_path.is_file() and not is_upload_temp_file(file_path):
                 file_count += 1
                 total_size += file_path.stat().st_size
 
@@ -376,7 +377,7 @@ class ExportService:
 
                 # Add all workspace files
                 for file_path in workspace_path.rglob("*"):
-                    if file_path.is_file():
+                    if file_path.is_file() and not is_upload_temp_file(file_path):
                         # Calculate relative path from workspace root
                         rel_path = file_path.relative_to(workspace_path)
                         archive.write(file_path, str(rel_path))
@@ -894,20 +895,22 @@ class ExportService:
         """Export each workspace into the operation's private directory.
 
         Returns None when the export was removed while it ran (shutdown).
+        The export is always marked finished, so it never keeps a slot.
         """
-        export_dir = self.bulk_exports.begin(operation_id)
-        succeeded = True
-        for workspace_id in workspace_ids:
-            result, archive = self._export_for_bulk(
-                operation_id, workspace_id, export_dir
-            )
-            succeeded = succeeded and result.status == ExportStatus.SUCCESS
-            self.bulk_exports.add_result(operation_id, result, archive)
-        return self.bulk_exports.finish(
-            operation_id,
-            succeeded,
-            max_retained_bytes=self.settings.bulk_export_max_retained_bytes,
-        )
+        cap = self.settings.bulk_export_max_retained_bytes
+        try:
+            export_dir = self.bulk_exports.begin(operation_id)
+            succeeded = True
+            for workspace_id in workspace_ids:
+                result, archive = self._export_for_bulk(
+                    operation_id, workspace_id, export_dir
+                )
+                succeeded = succeeded and result.status == ExportStatus.SUCCESS
+                self.bulk_exports.add_result(operation_id, result, archive)
+        except BaseException:
+            self.bulk_exports.finish(operation_id, False, max_retained_bytes=cap)
+            raise
+        return self.bulk_exports.finish(operation_id, succeeded, max_retained_bytes=cap)
 
     def _export_for_bulk(
         self, operation_id: str, workspace_id: str, export_dir: Path

@@ -177,14 +177,16 @@ def _database_lock(database_path: str | None) -> Iterator[threading.Lock | None]
         return
     key = str(Path(database_path).resolve())
     with _store_lock:
-        entry = _db_locks.setdefault(key, _DatabaseLock())
+        entry = _db_locks.get(key)
+        if entry is None:
+            entry = _db_locks[key] = _DatabaseLock()
         entry.users += 1
     try:
         yield entry.lock
     finally:
         with _store_lock:
             entry.users -= 1
-            if entry.users == 0:
+            if entry.users == 0 and _db_locks.get(key) is entry:
                 del _db_locks[key]
 
 

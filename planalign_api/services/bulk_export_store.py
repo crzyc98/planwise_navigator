@@ -120,13 +120,13 @@ class BulkExportStore:
             return status.model_copy(deep=True)
 
     def begin(self, operation_id: str) -> Path:
-        """Mark an export running and give it a private directory."""
+        """Give an export a private directory, then mark it running."""
         with self._lock:
             export = self._exports.get(operation_id)
             if export is None:
                 raise ValueError(f"Operation not found: {operation_id}")
-            export.status.status = BulkOperationStatus.IN_PROGRESS
             export.export_dir = _new_export_dir()
+            export.status.status = BulkOperationStatus.IN_PROGRESS
             return export.export_dir
 
     def set_current(self, operation_id: str, workspace_name: str | None) -> None:
@@ -140,7 +140,13 @@ class BulkExportStore:
         self, operation_id: str, result: ExportResult, archive: Path | None
     ) -> None:
         """Record one workspace's result and, on success, its archive."""
-        size = archive.stat().st_size if archive is not None else 0
+        size = 0
+        if archive is not None:
+            try:
+                size = archive.stat().st_size
+            except OSError:
+                logger.warning("Bulk export archive is missing: %s", archive)
+                archive = None
         with self._lock:
             export = self._exports.get(operation_id)
             if export is None:

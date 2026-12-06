@@ -255,3 +255,13 @@ def test_finished_jobs_are_forgotten_by_age_and_count(monkeypatch) -> None:
         jobs._prune_finished_locked()
 
     assert set(jobs._jobs) == {"old-running", "old-queued", "newer", "newest"}
+
+
+@pytest.mark.parametrize("ttl", [float("inf"), float("nan"), 31 * 24 * 3600.0])
+def test_rollforward_job_ttl_must_be_a_finite_sane_value(ttl: float) -> None:
+    from pydantic import ValidationError
+
+    import planalign_api.config as api_config
+
+    with pytest.raises(ValidationError):
+        api_config.APISettings(census_rollforward_job_ttl_seconds=ttl)

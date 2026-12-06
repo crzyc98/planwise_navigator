@@ -6,6 +6,7 @@ import logging
 import shutil
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional, Sequence
 from uuid import uuid4
 
@@ -123,13 +124,17 @@ class ParamFitService:
         except HistoryError as exc:
             raise ParamFitError(422, str(exc)) from exc
 
-    def check_history_upload(self, workspace_id: str, filenames: list[str]) -> None:
-        """Refuse an upload by workspace, file count and type before reading it."""
+    def check_history_upload(self, workspace_id: str, filenames: list[str]) -> Path:
+        """Refuse an upload by workspace, file count and type before reading it.
+
+        Returns the folder to stream the upload's files into.
+        """
         self._require_workspace(workspace_id)
         try:
             safe_upload_names(filenames)
         except HistoryError as exc:
             raise ParamFitError(422, str(exc)) from exc
+        return self.history.upload_dir(workspace_id)
 
     def list_history(self, workspace_id: str) -> list[HistorySet]:
         self._require_workspace(workspace_id)

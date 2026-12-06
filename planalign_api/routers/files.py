@@ -30,11 +30,15 @@ from ..models.files import (
 from ..services.compensation_solver import CompensationSolver, WorkforceDynamics
 from ..services.census_activation import activate_census, prefill_as_of
 from ..services.census_as_of import suggest_census_as_of_date
-from ..services.file_service import UPLOAD_TEMP_PREFIX, FileService
+from ..services.file_service import FileService
 from ..services.import_service import ImportService
 from ..services.path_guard import resolve_workspace_file_path
 from ..services.sql_security import SQLSecurityError
-from ..services.upload_stream import stream_upload_to_tempfile
+from ..services.upload_stream import (
+    UPLOAD_TEMP_PREFIX,
+    stream_upload_to_tempfile,
+    upload_suffix,
+)
 from ..storage.workspace_storage import WorkspaceStorage
 
 logger = logging.getLogger(__name__)
@@ -101,11 +105,11 @@ async def upload_census_file(
             detail="No filename provided",
         )
 
-    suffix = file.filename.split(".")[-1].lower() if "." in file.filename else ""
-    if f".{suffix}" not in service.SUPPORTED_EXTENSIONS:
+    suffix = upload_suffix(file.filename)
+    if suffix not in service.SUPPORTED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"File must be .parquet or .csv, got: .{suffix}",
+            detail=f"File must be .parquet or .csv, got: {suffix or 'no extension'}",
         )
 
     # Fast-reject via Content-Length header (can be missing or spoofed)
@@ -150,7 +154,7 @@ async def upload_census_file(
 
 async def _stream_census_upload(file: UploadFile, directory: Path) -> Path:
     """Stream an upload to a uniquely named file in the workspace data folder."""
-    suffix = Path(file.filename or "").suffix.lower()
+    suffix = upload_suffix(file.filename or "")
     try:
         path, _ = await stream_upload_to_tempfile(
             file,

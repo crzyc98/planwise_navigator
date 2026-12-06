@@ -142,7 +142,9 @@ class APISettings(BaseSettings):
     bulk_import_operation_ttl_seconds: float = Field(default=3600.0, gt=0)
     bulk_import_operation_max_entries: int = Field(default=100, gt=0)
     # Finished census roll-forward jobs (PLANALIGN_API_CENSUS_ROLLFORWARD_JOB_*).
-    census_rollforward_job_ttl_seconds: float = Field(default=3600.0, gt=0)
+    census_rollforward_job_ttl_seconds: float = Field(
+        default=3600.0, gt=0, le=30 * 24 * 3600, allow_inf_nan=False
+    )
     census_rollforward_job_max_entries: int = Field(default=100, gt=0)
     # Finished parameter fit/backtest jobs kept per workspace (#588). Running
     # jobs are never pruned.

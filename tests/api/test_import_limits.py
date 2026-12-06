@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 import struct
+import tracemalloc
 import zipfile
-import zlib
 from pathlib import Path
 
 import pandas as pd
@@ -269,31 +270,157 @@ def test_xlsx_over_unpacked_limit_is_rejected(
     assert "once unpacked" in str(result["body"])
 
 
-def _understate_part(data: bytes, name: str, declared: int) -> bytes:
-    """Declare a smaller size (with a matching checksum) for one archive part."""
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        real = archive.read(name)
+def _archive(*parts: tuple[str, bytes, int]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, content, method in parts:
+            archive.writestr(name, content, compress_type=method)
+    return buffer.getvalue()
+
+
+def _central_entry(data: bytes, name: str) -> int:
+    entry = data.index(b"PK\x01\x02")
+    while data[entry + 46 : entry + 46 + len(name)] != name.encode():
+        entry = data.index(b"PK\x01\x02", entry + 4)
+    return entry
+
+
+def _declare_size(data: bytes, name: str, size: int) -> bytes:
+    """Rewrite one part's declared unpacked size in the central directory."""
     patched = bytearray(data)
-    entry = patched.index(b"PK\x01\x02")
-    while bytes(patched[entry + 46 : entry + 46 + len(name)]) != name.encode():
-        entry = patched.index(b"PK\x01\x02", entry + 4)
-    struct.pack_into("<I", patched, entry + 16, zlib.crc32(real[:declared]))
-    struct.pack_into("<I", patched, entry + 24, declared)
+    struct.pack_into("<I", patched, _central_entry(data, name) + 24, size)
     return bytes(patched)
 
 
-def test_xlsx_part_never_unpacks_past_its_declared_size(
-    client: TestClient, workspace_id: str
+def _checked_peak(data: bytes) -> tuple[Exception | None, int]:
+    """Run the archive check on ``data``; return its error and peak memory."""
+    from planalign_api.routers.imports import _check_xlsx_archive
+
+    tracemalloc.start()
+    try:
+        _check_xlsx_archive(data)
+        error: Exception | None = None
+    except Exception as exc:  # noqa: BLE001 - returned to the caller to assert on
+        error = exc
+    finally:
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+    return error, peak
+
+
+ZEROS = b"0" * (8 * 1024 * 1024)
+LOW_PEAK_BYTES = 4 * 1024 * 1024
+
+
+@functools.cache
+def _rejected_archives() -> dict[str, bytes]:
+    deflated = _archive(("[Content_Types].xml", ZEROS, zipfile.ZIP_DEFLATED))
+    renamed = bytearray(_archive(("xl/a.xml", b"<a/>", zipfile.ZIP_DEFLATED)))
+    renamed[30] = ord("b")  # first byte of the local header's name
+    with pytest.warns(UserWarning, match="Duplicate name"):
+        duplicated = _archive(
+            ("xl/a.xml", b"<a/>", zipfile.ZIP_DEFLATED),
+            ("xl/a.xml", b"<b/>", zipfile.ZIP_DEFLATED),
+        )
+    return {
+        "understated deflate": _declare_size(deflated, "[Content_Types].xml", 64),
+        "bzip2": _declare_size(
+            _archive(("[Content_Types].xml", ZEROS, zipfile.ZIP_BZIP2)),
+            "[Content_Types].xml",
+            64,
+        ),
+        "lzma": _declare_size(
+            _archive(("[Content_Types].xml", ZEROS, zipfile.ZIP_LZMA)),
+            "[Content_Types].xml",
+            64,
+        ),
+        "local name differs": bytes(renamed),
+        "duplicate names": duplicated,
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "understated deflate",
+        "bzip2",
+        "lzma",
+        "local name differs",
+        "duplicate names",
+    ],
+)
+def test_xlsx_archive_is_refused_with_low_memory(
+    client: TestClient, workspace_id: str, case: str
 ) -> None:
-    sheet = "xl/worksheets/sheet1.xml"
-    df = pd.DataFrame({"ID": [f"E{i}" for i in range(5_000)]})
-    data = _understate_part(_xlsx_bytes(df), sheet, 64)
-    with zipfile.ZipFile(io.BytesIO(data)) as archive, archive.open(sheet) as part:
-        assert len(part.read()) == 64
+    from planalign_api.services.upload_shape import UploadShapeError
 
-    result = _upload(client, workspace_id, "short.xlsx", data)
+    data = _rejected_archives()[case]
+    error, peak = _checked_peak(data)
 
-    assert result["status"] == 422
+    assert isinstance(error, UploadShapeError)
+    assert peak < LOW_PEAK_BYTES
+    assert _upload(client, workspace_id, "case.xlsx", data)["status"] == 422
+
+
+def test_xlsx_archive_check_streams_a_large_honest_part() -> None:
+    from planalign_api.services.xlsx_archive import check_xlsx_archive
+
+    data = _archive(("xl/big.xml", ZEROS, zipfile.ZIP_DEFLATED))
+    tracemalloc.start()
+    try:
+        check_xlsx_archive(
+            io.BytesIO(data), max_unpacked_bytes=len(ZEROS), max_members=10
+        )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < LOW_PEAK_BYTES
+
+
+def _written_unseekable(force_zip64: bool) -> bytes:
+    """An archive written to a stream that cannot seek, so it uses data
+    descriptors (sizes only in the central directory)."""
+
+    class Unseekable(io.RawIOBase):
+        def __init__(self) -> None:
+            self.data = bytearray()
+
+        def writable(self) -> bool:
+            return True
+
+        def write(self, chunk) -> int:  # type: ignore[no-untyped-def]
+            self.data += chunk
+            return len(chunk)
+
+    sink = Unseekable()
+    with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as archive:
+        with archive.open("xl/a.xml", "w", force_zip64=force_zip64) as part:
+            part.write(b"<a/>" * 1000)
+        archive.writestr("xl/b.xml", b"<b/>")
+    return bytes(sink.data)
+
+
+@pytest.mark.parametrize("force_zip64", [False, True])
+def test_xlsx_archive_with_data_descriptors_is_accepted(force_zip64: bool) -> None:
+    from planalign_api.services.xlsx_archive import check_xlsx_archive
+
+    data = _written_unseekable(force_zip64)
+    assert zipfile.ZipFile(io.BytesIO(data)).infolist()[0].flag_bits & 0x8
+    check_xlsx_archive(io.BytesIO(data), max_unpacked_bytes=1 << 20, max_members=10)
+
+
+def test_xlsx_archive_with_extra_compressed_data_is_refused() -> None:
+    from planalign_api.services.upload_shape import UploadShapeError
+    from planalign_api.services.xlsx_archive import check_xlsx_archive
+
+    data = bytearray(_archive(("xl/a.xml", b"<a/>" * 100, zipfile.ZIP_DEFLATED)))
+    entry = _central_entry(bytes(data), "xl/a.xml")
+    real = struct.unpack_from("<I", data, entry + 20)[0]
+    struct.pack_into("<I", data, entry + 20, real + 1)  # claims one byte more
+    with pytest.raises(UploadShapeError):
+        check_xlsx_archive(
+            io.BytesIO(bytes(data)), max_unpacked_bytes=1 << 20, max_members=10
+        )
 
 
 def test_small_xlsx_still_uploads(client: TestClient, workspace_id: str) -> None:
