@@ -1,0 +1,23 @@
+{
+  "_comment": "Shared cases for neutralize_formula (planalign_core/spreadsheet_safety.py) and neutralizeFormula (planalign_studio/services/spreadsheetSafety.ts). Both test suites read this file so the helpers stay in step.",
+  "cases": [
+    {"name": "plain text", "input": "Baseline", "expected": "Baseline"},
+    {"name": "plain text with an inner equals sign", "input": "a=b", "expected": "a=b"},
+    {"name": "percentage label", "input": "100%", "expected": "100%"},
+    {"name": "leading spaces then plain text", "input": "  Baseline", "expected": "  Baseline"},
+    {"name": "empty string", "input": "", "expected": ""},
+    {"name": "starts with equals", "input": "=1+1", "expected": "'=1+1"},
+    {"name": "starts with plus", "input": "+SUM(A1:A2)", "expected": "'+SUM(A1:A2)"},
+    {"name": "starts with minus", "input": "-1+1", "expected": "'-1+1"},
+    {"name": "starts with at sign", "input": "@SUM(A1)", "expected": "'@SUM(A1)"},
+    {"name": "leading spaces then equals", "input": "  =1+1", "expected": "'  =1+1"},
+    {"name": "leading space then plus", "input": " +1", "expected": "' +1"},
+    {"name": "leading spaces then minus", "input": "   -1", "expected": "'   -1"},
+    {"name": "leading space then at sign", "input": " @A1", "expected": "' @A1"},
+    {"name": "leading newline", "input": "\n=1+1", "expected": "'\n=1+1"},
+    {"name": "leading newline then plain text", "input": "\nBaseline", "expected": "'\nBaseline"},
+    {"name": "leading tab", "input": "\t=1+1", "expected": "'\t=1+1"},
+    {"name": "leading carriage return", "input": "\r=1+1", "expected": "'\r=1+1"},
+    {"name": "negative number given as text", "input": "-5", "expected": "'-5"}
+  ]
+}

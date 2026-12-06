@@ -42,6 +42,7 @@ const VALID_POPULATIONS: DCPlanPopulation[] = [
 import { MAX_SCENARIO_SELECTION } from '../constants';
 import { useChartTheme } from '../hooks/useChartTheme';
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
+import { tsvCell } from '../services/spreadsheetSafety';
 
 const formatCurrency = (value: number): string => {
   if (value >= 1000000) {
@@ -465,7 +466,7 @@ export default function DCPlanAnalytics() {
       ? rates.reduce((sum, rate) => sum + rate, 0) / rates.length
       : null;
     const lines = [
-      ...copyMetadataRows().map(row => row.join('\t')),
+      ...copyMetadataRows().map(row => row.map(tsvCell).join('\t')),
       ['Year', 'Enrolled employees', 'Eligible employees', 'Participation rate'].join('\t'),
       ...trendData.map(row => [
         row.year,
@@ -493,7 +494,7 @@ export default function DCPlanAnalytics() {
     const formatRate = (rate: number | null) =>
       rate === null ? 'No eligible compensation' : `${rate.toFixed(2)}%`;
     const lines = [
-      ...copyMetadataRows().map(row => row.join('\t')),
+      ...copyMetadataRows().map(row => row.map(tsvCell).join('\t')),
       [
         'Year',
         'Employee deferral rate',

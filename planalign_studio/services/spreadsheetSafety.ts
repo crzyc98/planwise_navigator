@@ -3,7 +3,11 @@
  * otherwise evaluate as formulas when exported to CSV or pasted as TSV.
  */
 
-const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+// Spreadsheet apps read text as a formula when it starts with a tab, carriage
+// return or newline, or when its first non-space character is =, +, - or @.
+// Mirrors _FORMULA_START in
+// planalign_core/spreadsheet_safety.py; keep the two in step.
+const FORMULA_PREFIX_RE = /^(?:[\t\r\n]| *[=+\-@])/;
 
 /** Prefix formula-triggering strings with an apostrophe so they stay text. */
 export function neutralizeFormula(value: string): string {
