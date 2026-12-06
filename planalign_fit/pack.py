@@ -103,7 +103,10 @@ class PackManifest:
         try:
             require_path_id(self.pack_id, label="Pack id")
         except PathIdError as exc:
-            raise PackError(str(exc)) from exc
+            raise PackError(
+                f"{exc} Re-run `planalign fit` to make a new pack, optionally "
+                "with a --pack-id that follows this rule."
+            ) from exc
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -473,8 +476,19 @@ def _render_fragment(pack: ParameterPack) -> str:
 
 
 def load_pack(pack_dir: Path | str) -> ParameterPack:
-    """Read a pack written by :func:`write_pack`."""
+    """Read a pack written by :func:`write_pack`.
+
+    Every problem reading the pack raises :class:`PackError`.
+    """
     root = Path(pack_dir)
+    return ParameterPack(
+        manifest=_read_manifest(root),
+        config_fragment=_read_fragment(root),
+        seed_files=_read_seeds(root),
+    )
+
+
+def _read_manifest(root: Path) -> PackManifest:
     manifest_path = root / MANIFEST_FILENAME
     if not manifest_path.is_file():
         raise PackError(
@@ -482,30 +496,59 @@ def load_pack(pack_dir: Path | str) -> ParameterPack:
             "--params at a directory produced by `planalign fit`."
         )
     try:
-        manifest = PackManifest.from_dict(
-            json.loads(manifest_path.read_text(encoding="utf-8"))
-        )
-    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        return PackManifest.from_dict(payload)
+    except PackError:
+        raise
+    except OSError as exc:
+        raise PackError(_unreadable(MANIFEST_FILENAME, exc)) from exc
+    except (TypeError, ValueError) as exc:
         raise PackError(f"Corrupt manifest in {manifest_path}: {exc}") from exc
 
-    fragment_path = root / PARAMETERS_FILENAME
-    config_fragment: dict[str, Any] = {}
-    if fragment_path.is_file():
-        config_fragment = (
-            yaml.safe_load(fragment_path.read_text(encoding="utf-8")) or {}
-        )
 
+def _read_fragment(root: Path) -> dict[str, Any]:
+    fragment_path = root / PARAMETERS_FILENAME
+    if not fragment_path.is_file():
+        return {}
+    try:
+        fragment = yaml.safe_load(fragment_path.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise PackError(_unreadable(PARAMETERS_FILENAME, exc)) from exc
+    if not isinstance(fragment, dict):
+        raise PackError(
+            f"The parameter pack's {PARAMETERS_FILENAME} must map config keys to "
+            "values. Re-run `planalign fit` to make a new pack."
+        )
+    return fragment
+
+
+def _read_seeds(root: Path) -> dict[str, str]:
     seeds_dir = root / SEEDS_DIRNAME
-    seed_files = (
-        {
-            path.name: path.read_text(encoding="utf-8")
-            for path in sorted(seeds_dir.glob("*.csv"))
-        }
-        if seeds_dir.is_dir()
-        else {}
-    )
-    return ParameterPack(
-        manifest=manifest, config_fragment=config_fragment, seed_files=seed_files
+    if not seeds_dir.is_dir():
+        return {}
+    seeds: dict[str, str] = {}
+    for path in sorted(seeds_dir.glob("*.csv")):
+        try:
+            seeds[path.name] = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            name = f"{SEEDS_DIRNAME}/{path.name}"
+            raise PackError(_unreadable(name, exc)) from exc
+    return seeds
+
+
+def _unreadable(name: str, exc: Exception) -> str:
+    """Why a file in the pack cannot be read, naming it relative to the pack."""
+    if isinstance(exc, UnicodeDecodeError):
+        reason = "it is not UTF-8 text"
+    elif isinstance(exc, yaml.YAMLError):
+        reason = "it is not valid YAML"
+    elif isinstance(exc, OSError) and exc.strerror:
+        reason = exc.strerror
+    else:
+        reason = type(exc).__name__
+    return (
+        f"The parameter pack's {name} cannot be read: {reason}. Re-run "
+        "`planalign fit` to make a new pack."
     )
 
 

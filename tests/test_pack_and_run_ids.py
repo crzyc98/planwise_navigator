@@ -170,7 +170,44 @@ class TestPackManifestId:
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
         payload["pack_id"] = "a/b"
         manifest_path.write_text(json.dumps(payload), encoding="utf-8")
-        with pytest.raises(PackError, match="Corrupt manifest"):
+        with pytest.raises(PackError) as raised:
+            load_pack(pack_dir)
+        message = str(raised.value)
+        assert "Corrupt manifest" not in message
+        assert "Pack id 'a/b' is not valid" in message
+        assert "Re-run `planalign fit`" in message
+
+    @pytest.mark.parametrize(
+        ("relative", "content", "reason"),
+        [
+            (
+                "parameters.yaml",
+                b"a: [1, 2\n",
+                "parameters.yaml cannot be read: it is not valid YAML",
+            ),
+            (
+                f"seeds/{SEED}",
+                b"value\n\xff\xfe\n",
+                f"seeds/{SEED} cannot be read: it is not UTF-8 text",
+            ),
+        ],
+    )
+    def test_unreadable_pack_files_raise_pack_error(
+        self, tmp_path: Path, relative: str, content: bytes, reason: str
+    ) -> None:
+        pack_dir = write_pack(_pack(), tmp_path / "pack")
+        (pack_dir / relative).write_bytes(content)
+        with pytest.raises(PackError) as raised:
+            load_pack(pack_dir)
+        assert reason in str(raised.value)
+        assert str(tmp_path) not in str(raised.value)
+
+    def test_a_fragment_that_is_not_a_mapping_raises_pack_error(
+        self, tmp_path: Path
+    ) -> None:
+        pack_dir = write_pack(_pack(), tmp_path / "pack")
+        (pack_dir / "parameters.yaml").write_text("- a\n- b\n", encoding="utf-8")
+        with pytest.raises(PackError, match="must map config keys"):
             load_pack(pack_dir)
 
     def test_valid_pack_round_trips(self, tmp_path: Path) -> None:
@@ -286,6 +323,25 @@ class TestApplyPack:
             {"dbt_project", Path(link).name}
         )
 
+    def test_a_symlinked_base_seed_is_read_through(
+        self, project: dict[str, Path], tmp_path: Path
+    ) -> None:
+        shared = tmp_path / "shared.csv"
+        shared.write_text("value\n1\n", encoding="utf-8")
+        base_seed = project["dbt_root"] / "seeds" / SEED
+        base_seed.unlink()
+        base_seed.symlink_to(shared)
+        applied = apply_pack(
+            project["pack_dir"],
+            project["config"],
+            workdir=tmp_path / "run",
+            dbt_root=project["dbt_root"],
+        )
+        overlay_seed = applied.dbt_project_dir / "seeds" / SEED
+        assert not overlay_seed.is_symlink()
+        assert overlay_seed.read_text(encoding="utf-8") == "value\n2\n"
+        assert shared.read_text(encoding="utf-8") == "value\n1\n"
+
     def test_a_seed_set_mismatch_leaves_nothing_behind(
         self, project: dict[str, Path], tmp_path: Path
     ) -> None:
@@ -381,6 +437,28 @@ class TestCommands:
         assert result.exit_code == 2, result.output
         assert "--pack-id" in result.output
         fit.assert_not_called()
+
+    def test_simulate_reports_an_unreadable_pack_cleanly(
+        self, project: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "iso.duckdb"))
+        (project["pack_dir"] / "parameters.yaml").write_text("a: [1, 2\n", "utf-8")
+        result = CliRunner().invoke(
+            app,
+            [
+                "simulate",
+                "2025",
+                "--params",
+                str(project["pack_dir"]),
+                "--config",
+                str(project["config"]),
+                "--database",
+                str(tmp_path / "iso.duckdb"),
+            ],
+        )
+        assert result.exit_code == 2, result.output
+        assert "not valid YAML" in " ".join(result.output.split())
+        assert result.exception is None or isinstance(result.exception, SystemExit)
 
     def test_simulate_refuses_an_edited_pack(
         self, project: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -26,6 +26,7 @@ import yaml
 from planalign_core.path_ids import (
     PathIdError,
     child_path,
+    is_path_id,
     replace_file_text,
     require_within,
 )
@@ -213,8 +214,15 @@ def _plan_targets(root: Path) -> tuple[Path, Path]:
 
 
 def _check_seed_names(pack: ParameterPack, base_seeds: Path) -> None:
+    """Each pack seed is a plain file name with a counterpart in ``base_seeds``.
+
+    Base seeds are only read (``copytree`` follows links), so a base seed may
+    be a symlink; the copies this module writes are checked separately.
+    """
     for name in pack.seed_names():
-        if not seed_path(base_seeds, name).is_file():
+        if not is_path_id(name):
+            raise PackError(f"Pack seed name {name!r} is not a plain file name.")
+        if not (base_seeds / name).is_file():
             raise PackError(
                 f"Pack seed '{name}' has no counterpart in {base_seeds}. "
                 "The pack was fitted against a different seed set."
@@ -274,7 +282,7 @@ def _build_overlay_project(
     shutil.copytree(base_seeds, seeds)
 
     for name, text in pack.seed_files.items():
-        (seeds / name).write_text(text, encoding="utf-8")
+        seed_path(seeds, name).write_text(text, encoding="utf-8")
 
 
 def _link(source: Path, destination: Path) -> None:

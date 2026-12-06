@@ -434,3 +434,31 @@ def test_a_job_whose_pack_cannot_be_read_opens_with_a_message(harness, completed
     preview = _preview(harness, job_id)
     assert preview.status_code == 409, preview.text
     assert "missing or unreadable" in preview.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("relative", "content"),
+    [
+        ("parameters.yaml", b"a: [1, 2\n"),
+        ("seeds/config_termination_hazard_base.csv", b"base_rate\n\xff\xfe\n"),
+    ],
+)
+def test_a_pack_file_that_cannot_be_read_gives_results_unavailable(
+    harness, completed, relative: str, content: bytes
+):
+    job_id = completed["job_id"]
+    preview = _preview(harness, job_id).json()
+    (_job_pack(harness, job_id) / relative).write_bytes(content)
+
+    response = harness.client.get(harness.url(f"/param-fits/{job_id}"))
+
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert job["result"] is None
+    assert job["error"]["status"] == 409
+    assert "missing or unreadable" in job["error"]["message"]
+    again = _preview(harness, job_id)
+    assert again.status_code == 409, again.text
+    applied = _apply(harness, job_id, preview)
+    assert applied.status_code == 409, applied.text
+    assert "missing or unreadable" in applied.json()["detail"]
