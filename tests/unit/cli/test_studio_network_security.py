@@ -224,3 +224,13 @@ def test_vite_dev_server_defaults_to_the_port_the_api_allows() -> None:
 
     assert "port: 5173," in source
     assert "3000" not in source
+
+
+def test_studio_names_the_setting_that_failed(monkeypatch, capsys, tmp_path) -> None:
+    monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
+
+    with pytest.raises(SystemExit):
+        _settings(tmp_path, ("PLANALIGN_API_NOT_A_SETTING=1",))
+
+    out = capsys.readouterr().out
+    assert "planalign_api_not_a_setting: Extra inputs are not permitted" in out

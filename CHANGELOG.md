@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- Removed workspace sync: the `planalign sync` command, the `/api/sync` routes, the `PLANALIGN_API_GIT_REMOTE_ALLOWED_SCHEMES`, `PLANALIGN_API_GIT_REMOTE_ALLOWED_HOSTS` and `PLANALIGN_API_GIT_REMOTE_ALLOW_PRIVATE_NETWORKS` settings, and the `GitPython` dependency. To share a workspace, use Export and Import Workspace in Studio's workspace manager. Files sync left in the workspaces folder (`.git/`, `.gitignore`, `.planalign-sync.yaml`, `.planalign-sync-log.json`) are left as they are and are not read, listed or exported; the API logs a note at startup when it finds them. Remove those three settings from the API's `.env` file if it sets them, or the API will not start. See "Files left by workspace sync" in `docs/runbook.md`.
+- Removed workspace sync: the `planalign sync` command, the `/api/sync` routes, the `PLANALIGN_API_GIT_REMOTE_ALLOWED_SCHEMES`, `PLANALIGN_API_GIT_REMOTE_ALLOWED_HOSTS` and `PLANALIGN_API_GIT_REMOTE_ALLOW_PRIVATE_NETWORKS` settings, and the `GitPython` dependency. To share a workspace, use Export and Import Workspace in Studio's workspace manager. Files sync left in the workspaces folder (`.git/`, `.gitignore`, `.planalign-sync.yaml`, `.planalign-sync-log.json`) are left as they are and are not read, listed or exported; the API logs a note at startup when it finds `.git/`, `.planalign-sync.yaml` or `.planalign-sync-log.json`. The `.git/` folder's configuration may hold a remote address with an access token; revoke or rotate that token. If `.env` or the environment still sets one of those three settings, the API and CLI ignore it and log a warning naming it. See "Files left by workspace sync" in `docs/runbook.md`.
 
 ### Fixed
 

@@ -3,7 +3,8 @@
 import ipaddress
 import json
 import logging
-
+import os
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, List
 
@@ -47,6 +48,28 @@ def _proxy_network(entry: str) -> _IPNetwork:
         return network
     return ipaddress.IPv4Network(
         f"{mapped}/{network.prefixlen - _IPV4_MAPPED_PREFIX}", strict=False
+    )
+
+
+# Settings of the removed workspace sync. They are dropped with a warning so an
+# old .env file does not stop the API or the CLI from starting.
+RETIRED_SETTINGS = frozenset(
+    {
+        "PLANALIGN_API_GIT_REMOTE_ALLOWED_SCHEMES",
+        "PLANALIGN_API_GIT_REMOTE_ALLOWED_HOSTS",
+        "PLANALIGN_API_GIT_REMOTE_ALLOW_PRIVATE_NETWORKS",
+    }
+)
+
+
+@lru_cache(maxsize=None)
+def _warn_retired_settings(names: tuple[str, ...]) -> None:
+    """Warn once per process for each set of retired settings found."""
+    logger.warning(
+        "Ignoring %s: workspace sync was removed and these settings no longer "
+        "do anything. Remove them from .env or the environment; see 'Files left "
+        "by workspace sync' in docs/runbook.md.",
+        ", ".join(names),
     )
 
 
@@ -260,6 +283,19 @@ class APISettings(BaseSettings):
         """Where API callers may read ensemble databases: the picker root, and
         workspaces, where Studio ensemble jobs write their databases."""
         return [self.ensembles_root, self.workspaces_root]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_settings(cls, data: object) -> object:
+        """Drop the retired sync settings instead of refusing them as unknown."""
+        found = {key.upper() for key in os.environ if key.upper() in RETIRED_SETTINGS}
+        if isinstance(data, dict):
+            retired = [key for key in data if str(key).upper() in RETIRED_SETTINGS]
+            found.update(str(key).upper() for key in retired)
+            data = {key: value for key, value in data.items() if key not in retired}
+        if found:
+            _warn_retired_settings(tuple(sorted(found)))
+        return data
 
     @model_validator(mode="after")
     def validate_network_security(self) -> "APISettings":

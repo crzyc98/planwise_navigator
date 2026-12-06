@@ -74,7 +74,8 @@ Do not reintroduce dynamic evaluation (`eval`, `exec`, `compile`, pandas `.eval`
 
 - **Census data is PII.** Input files under `data/`, runtime outputs under `var/`, and all `*.duckdb` databases are git-ignored — never commit them. Verify before pushing: `git status --ignored data/ var/ dbt/*.duckdb`.
 - **Database isolation**: each scenario runs against its own DuckDB file; batch and Studio runs never share state across scenarios.
-- **Workspace archives** (Studio's workspace export) contain everything in the workspace folder, including run databases; treat them with the same controls as the source census.
+- **Workspace archives** (Studio's workspace export) contain every file in the workspace's folder, with nothing left out: the workspace's census copy, its configs, and its scenario results and run databases. Treat them with the same controls as the source census.
+- **Files left by workspace sync**: installs that used the removed workspace sync may still have a `.git/` folder in the workspaces folder. Its Git configuration may hold a remote address that includes an access token: revoke or rotate that token, and remove the folder once any unpushed history has been saved. See "Files left by workspace sync" in [docs/runbook.md](docs/runbook.md).
 - **Excel exports** contain employee-level projections; treat them with the same controls as the source census.
 - **File-system permissions** are the primary access control for databases and exports — restrict the deployment directory accordingly.
 

@@ -299,7 +299,8 @@ def _load_api_settings(bind_host: str, env_file: Path) -> "APISettings":
         return APISettings(_env_file=env_file, host=bind_host)  # type: ignore[call-arg]
     except ValidationError as exc:
         for error in exc.errors():
-            console.print(f"[red]{escape(str(error['msg']))}[/red]")
+            name = ".".join(str(part) for part in error["loc"]) or "settings"
+            console.print(f"[red]{escape(name)}: {escape(str(error['msg']))}[/red]")
         raise SystemExit(1) from exc
 
 

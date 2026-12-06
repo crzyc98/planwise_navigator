@@ -408,7 +408,7 @@ def warn_if_root_reads_as_pattern(workspaces_root: Path) -> None:
 
 
 # Files the removed workspace sync feature left in the workspaces folder.
-_SYNC_LEFTOVERS = (".git", ".planalign-sync.yaml")
+_SYNC_LEFTOVERS = (".git", ".planalign-sync.yaml", ".planalign-sync-log.json")
 
 
 def note_leftover_sync_files(workspaces_root: Path) -> None:

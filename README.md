@@ -167,7 +167,6 @@ planalign analyze                                 # Results analysis in the term
 planalign validate                                # Validate configuration
 planalign studio                                  # Launch web interface
 ```
-```
 
 ### PlanAlign Studio (web interface)
 
