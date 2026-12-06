@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
 
 import jinja2
@@ -41,24 +42,14 @@ def _macros(variables: dict[str, Any]) -> Any:
         {
             "return": _raise_return,
             "var": lambda name, default=None: variables.get(name, default),
-            "exceptions": type(
-                "Exceptions",
-                (),
-                {"raise_compiler_error": staticmethod(_raise_compile_error)},
-            ),
+            "exceptions": SimpleNamespace(raise_compiler_error=_raise_compile_error),
         }
     )
     utils = DBT_ROOT / "macros" / "utils"
     numbers = env.from_string((utils / "require_number.sql").read_text()).module
-    # dbt calls each macro through a wrapper that catches its return().
-    env.globals["require_number"] = lambda *a, **k: _call(
-        numbers.require_number, *a, **k
-    )
     seeds = env.from_string((utils / "subsystem_seed.sql").read_text()).module
-    return type(
-        "Macros",
-        (),
-        {"number_var": numbers.number_var, "subsystem_seed": seeds.subsystem_seed},
+    return SimpleNamespace(
+        number_var=numbers.number_var, subsystem_seed=seeds.subsystem_seed
     )
 
 
