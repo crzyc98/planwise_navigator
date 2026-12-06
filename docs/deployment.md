@@ -78,12 +78,12 @@ because those are compiled into the public frontend bundle.
 |----------|------------------|
 | `PLANALIGN_API_HOST` | TODO: the address to bind. The default is `127.0.0.1`. |
 | `PLANALIGN_API_TOKEN` | Required beyond loopback. At least 16 characters, at least 5 different characters and no repeated pattern; generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. TODO: where the secret is stored. |
-| `PLANALIGN_API_CORS_ORIGINS` | TODO: the exact URL users open Studio at, comma-separated if more than one. Never `*`. |
+| `PLANALIGN_API_CORS_ORIGINS` | The HTTPS address users open Studio at, for example `https://studio.example.com`, and nothing else. Never `*`. The default still lists the development server's `http://localhost:5173` and `http://127.0.0.1:5173`, so set it explicitly in production. |
 | `PLANALIGN_API_ALLOWED_HOSTS` | TODO: the DNS names the API is reached by. |
 | `PLANALIGN_API_COOKIE_SECURE` | `true` when users reach Studio over HTTPS (required with more than one proxy in front). |
 | `PLANALIGN_API_TRUSTED_PROXIES` | The reverse proxy's IP, if it is not on loopback. Never a range that includes clients. |
 | `PLANALIGN_STUDIO_ALLOWED_HOSTS` | Development mode only: the DNS names the Vite dev server is reached by. |
-| `PLANALIGN_API_STUDIO_DIR` | Optional. The built Studio to serve; `planalign studio --production` uses `planalign_studio/dist` by default. |
+| `PLANALIGN_API_STUDIO_DIR` | Optional. A built Studio `dist` folder to serve in production mode; the default is `planalign_studio/dist`. A folder containing `package.json` or `node_modules` (the source folder) is refused. Other modes never serve it. |
 | `PLANALIGN_API_WORKSPACES_ROOT` | TODO, if not the default `workspaces/`. |
 | `PLANALIGN_API_STORAGE_LIMIT_GB` | TODO. The default is `10`. Health warns above 90%. |
 | `PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS` | `1` unless the server has the memory for more. |
@@ -108,22 +108,36 @@ process. The API serves the build at `/` on its own port, answers client-side
 routes with `index.html`, and keeps `/api/*` and `/ws/*` for the API. Studio
 calls the API and WebSockets on the address it was loaded from, so one build
 works under any host name; don't set `VITE_API_URL` or `VITE_WS_URL` when
-building. The command refuses to start when the build is missing or older than
-the Studio sources. To serve a build kept elsewhere, set
-`PLANALIGN_API_STUDIO_DIR` (then the age check is skipped).
+building. The command refuses to start when there is no build, and warns
+(without stopping) when some Studio source file is newer than the build; the
+check compares file times, so treat it as a hint. To serve a build kept
+elsewhere, for example one shipped without the sources, set
+`PLANALIGN_API_STUDIO_DIR` to that `dist` folder (no age check then).
+
+Stop the service before rebuilding. While `index.html` is missing during a
+rebuild, Studio pages answer `503`.
+
+In production mode the API's log output goes to the command's stdout and
+stderr (development mode shows it only with `--verbose`). With `--host
+0.0.0.0`, the command opens `http://localhost:<port>` unless the machine's
+address is in `PLANALIGN_API_ALLOWED_HOSTS`, and says which address to add.
 
 Because Studio and the API share one origin, Studio's own address needs no
-`PLANALIGN_API_CORS_ORIGINS` entry when users reach the API directly. Behind a
-TLS proxy the API sees plain HTTP, so list the `https://` address users open in
-`PLANALIGN_API_CORS_ORIGINS`.
+`PLANALIGN_API_CORS_ORIGINS` entry when users reach the API directly over
+HTTP. Behind a TLS proxy the API sees plain HTTP, so list the `https://` address
+users open in `PLANALIGN_API_CORS_ORIGINS` and set
+`PLANALIGN_API_COOKIE_SECURE=true`; the API then also stops accepting the
+plain `http://` form of its own address as an origin.
 
 Hashed files under `/assets/` are cached for a year; `index.html` and other
-files are revalidated on every load. Studio pages carry
+files are revalidated on every load (`304` when unchanged). Studio pages carry
 `Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`.
+Live progress uses same-origin WebSockets, which `'self'` allows in current
+browsers; Safari before 15.4 does not, so use a current browser.
 
 Development mode (`planalign studio` without `--production`) still works on a
-server but prints a note when it binds beyond loopback: it reloads the API on
-code changes and serves Studio from the Vite development server.
+server but prints a note when it binds beyond loopback, naming the
+development servers it started (API auto-reload, the Vite development server).
 
 ## TLS and reverse proxy
 

@@ -187,10 +187,10 @@ class APISettings(BaseSettings):
                 return parsed
         return [item.strip() for item in value.split(",") if item.strip()]
 
-    @field_validator("cookie_secure", mode="before")
+    @field_validator("cookie_secure", "studio_dir", mode="before")
     @classmethod
-    def _blank_cookie_secure_is_unset(cls, value: object) -> object:
-        """Treat PLANALIGN_API_COOKIE_SECURE= (blank) as unset."""
+    def _blank_is_unset(cls, value: object) -> object:
+        """Treat a blank PLANALIGN_API_COOKIE_SECURE= or _STUDIO_DIR= as unset."""
         if isinstance(value, str) and not value.strip():
             return None
         return value

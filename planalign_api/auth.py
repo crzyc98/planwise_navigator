@@ -64,14 +64,19 @@ def _is_trusted_origin(conn: HTTPConnection, origins: Sequence[str]) -> bool:
     Trusted means listed in PLANALIGN_API_CORS_ORIGINS, or the API's own origin
     (its own pages: /api/docs, and Studio when PLANALIGN_API_STUDIO_DIR is
     set). The Host header behind the own-origin comparison was already checked
-    against PLANALIGN_API_ALLOWED_HOSTS.
+    against PLANALIGN_API_ALLOWED_HOSTS. With PLANALIGN_API_COOKIE_SECURE=true
+    the site is HTTPS-only, so a plain-http own origin (what the API sees
+    behind a TLS proxy) is not trusted; list the https origin instead.
     """
     if len(origins) != 1:
         return False
     origin = origins[0]
-    if _is_origin_allowed(origin, get_settings().cors_origins):
+    settings = get_settings()
+    if _is_origin_allowed(origin, settings.cors_origins):
         return True
     scheme = _ORIGIN_SCHEMES.get(conn.url.scheme, conn.url.scheme)
+    if scheme == "http" and settings.cookie_secure is True:
+        return False
     own_origin = request_origin(scheme, conn.headers.get("host"))
     return own_origin is not None and origin == own_origin
 

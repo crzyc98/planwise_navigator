@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import os
+import re
+import subprocess
+import webbrowser
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,11 +19,20 @@ from planalign_cli.commands import studio
 
 pytestmark = pytest.mark.fast
 
+_STUDIO_DIR = "PLANALIGN_API_STUDIO_DIR"
 
-def _write_build(dist: Path) -> Path:
+
+def _write_build(dist: Path, mtime: float = 2_000) -> Path:
     dist.mkdir(parents=True)
     (dist / "index.html").write_text("<!doctype html>")
+    os.utime(dist / "index.html", (mtime, mtime))
     return dist
+
+
+def _write_source(path: Path, mtime: float) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("export {}")
+    os.utime(path, (mtime, mtime))
 
 
 class _FakeProcess:
@@ -35,66 +48,152 @@ class _FakeProcess:
         return None if self._polls == 1 else 0
 
 
+@dataclass
+class Launch:
+    """What launch_studio started, in a throwaway project folder."""
+
+    root: Path
+    calls: list[dict[str, Any]] = field(default_factory=list)
+    opened: list[str] = field(default_factory=list)
+
+    @property
+    def api(self) -> dict[str, Any]:
+        return self.calls[0]
+
+
 @pytest.fixture
-def launched(monkeypatch, tmp_path) -> list[dict[str, Any]]:
-    """Record every child process launch_studio starts, without starting any."""
-    calls: list[dict[str, Any]] = []
+def launch(monkeypatch, tmp_path) -> Launch:
+    """Run launch_studio against a temporary project without starting anything."""
+    root = tmp_path / "project"
+    (root / "planalign_api").mkdir(parents=True)
+    (root / "planalign_studio").mkdir()
+    result = Launch(root)
 
     def fake_popen(cmd: list[str], **kwargs: Any) -> _FakeProcess:
-        calls.append({"cmd": cmd, "env": kwargs.get("env", {})})
+        result.calls.append({"cmd": cmd, **kwargs})
         return _FakeProcess()
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> SimpleNamespace:
+        result.calls.append({"cmd": cmd, **kwargs})
+        return SimpleNamespace(returncode=0)
 
     for name in (
         "PLANALIGN_API_TOKEN",
         "PLANALIGN_API_HOST",
         "PLANALIGN_API_CORS_ORIGINS",
+        _STUDIO_DIR,
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("PLANALIGN_API_STUDIO_DIR", str(_write_build(tmp_path / "dist")))
+    monkeypatch.setattr(studio, "_PROJECT_ROOT", root)
     monkeypatch.setattr(studio, "_processes", [])
     monkeypatch.setattr(studio.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr(
-        studio.subprocess,
-        "run",
-        lambda cmd, **kwargs: calls.append({"cmd": cmd, "env": kwargs.get("env")})
-        or SimpleNamespace(returncode=0),
-    )
+    monkeypatch.setattr(studio.subprocess, "run", fake_run)
     monkeypatch.setattr(studio, "_kill_port", lambda port: True)
     monkeypatch.setattr(studio, "_repair_workspaces_on_startup", lambda: None)
+    monkeypatch.setattr(studio, "_detect_lan_ip", lambda: "192.0.2.10")
     monkeypatch.setattr(studio.signal, "signal", lambda *args: None)
     monkeypatch.setattr(studio.time, "sleep", lambda seconds: None)
-    return calls
+    monkeypatch.setattr(webbrowser, "open", result.opened.append)
+    return result
 
 
-def test_production_starts_one_api_process_without_reload_or_npm(launched) -> None:
+def _run(**options: Any) -> None:
     with pytest.raises(SystemExit):
-        studio.launch_studio(production=True, no_browser=True)
-
-    assert len(launched) == 1
-    cmd, env = launched[0]["cmd"], launched[0]["env"]
-    assert "--reload" not in cmd
-    assert not any("npm" in part for part in cmd)
-    assert env["PLANALIGN_API_STUDIO_DIR"] == os.environ["PLANALIGN_API_STUDIO_DIR"]
-    assert "PLANALIGN_API_CORS_ORIGINS" not in env
+        studio.launch_studio(**options)
 
 
-def test_production_api_only_needs_no_build(launched, monkeypatch) -> None:
-    monkeypatch.delenv("PLANALIGN_API_STUDIO_DIR")
+def test_production_starts_one_api_process_without_reload_or_npm(launch) -> None:
+    dist = _write_build(launch.root / "planalign_studio" / "dist")
 
-    with pytest.raises(SystemExit):
-        studio.launch_studio(production=True, api_only=True, no_browser=True)
+    _run(production=True, no_browser=True)
 
-    assert len(launched) == 1
-    assert "--reload" not in launched[0]["cmd"]
-    assert "PLANALIGN_API_STUDIO_DIR" not in launched[0]["env"]
+    assert len(launch.calls) == 1
+    assert "--reload" not in launch.api["cmd"]
+    assert not any("npm" in part for part in launch.api["cmd"])
+    assert launch.api["env"][_STUDIO_DIR] == str(dist.resolve())
+    assert "PLANALIGN_API_CORS_ORIGINS" not in launch.api["env"]
 
 
-def test_development_mode_still_reloads_and_starts_vite(launched) -> None:
-    with pytest.raises(SystemExit):
-        studio.launch_studio(no_browser=True)
+def test_production_keeps_api_logs_and_development_discards_them(launch) -> None:
+    _write_build(launch.root / "planalign_studio" / "dist")
+    _run(production=True, no_browser=True)
+    _run(no_browser=True)
 
-    assert "--reload" in launched[0]["cmd"]
-    assert any("npm" in part for call in launched[1:] for part in call["cmd"])
+    production_api, development_api = launch.calls[0], launch.calls[1]
+    assert production_api["stdout"] is None and production_api["stderr"] is None
+    assert development_api["stdout"] is subprocess.DEVNULL
+
+
+@pytest.mark.parametrize("where", ["environment", "dotenv"])
+def test_api_only_and_development_never_serve_a_configured_build(
+    launch, monkeypatch, where
+) -> None:
+    # A bad path proves nothing is resolved or served in these modes.
+    if where == "environment":
+        monkeypatch.setenv(_STUDIO_DIR, "/does/not/exist")
+    else:
+        (launch.root / ".env").write_text(f"{_STUDIO_DIR}=/does/not/exist\n")
+
+    _run(production=True, api_only=True, no_browser=True)
+    _run(no_browser=True)
+
+    api_calls = [call for call in launch.calls if "uvicorn" in call["cmd"]]
+    assert len(api_calls) == 2
+    assert all(call["env"][_STUDIO_DIR] == "" for call in api_calls)
+
+
+def test_production_with_configured_build_needs_no_studio_sources(
+    launch, monkeypatch, tmp_path
+) -> None:
+    (launch.root / "planalign_studio").rmdir()
+    dist = _write_build(tmp_path / "shipped-dist")
+    monkeypatch.setenv(_STUDIO_DIR, str(dist))
+
+    _run(production=True, no_browser=True)
+
+    assert launch.api["env"][_STUDIO_DIR] == str(dist.resolve())
+
+
+def test_development_mode_still_reloads_and_starts_vite(launch) -> None:
+    _run(no_browser=True)
+
+    assert "--reload" in launch.api["cmd"]
+    assert any("npm" in part for call in launch.calls[1:] for part in call["cmd"])
+
+
+def test_wildcard_production_bind_opens_an_allowed_address(launch, capsys) -> None:
+    _write_build(launch.root / "planalign_studio" / "dist")
+
+    _run(production=True, host="0.0.0.0")
+
+    assert launch.opened == ["http://localhost:8000"]
+    out = capsys.readouterr().out
+    assert "192.0.2.10 is not in PLANALIGN_API_ALLOWED_HOSTS" in out
+
+
+def test_specific_production_bind_opens_that_address(launch) -> None:
+    _write_build(launch.root / "planalign_studio" / "dist")
+
+    _run(production=True, host="192.0.2.10")
+
+    assert launch.opened == ["http://192.0.2.10:8000"]
+
+
+@pytest.mark.parametrize(
+    ("options", "banner"),
+    [
+        ({"production": True}, "Serving the built Studio"),
+        ({"production": True, "api_only": True}, "Serving the API without auto-reload"),
+        ({}, "Launching development servers"),
+    ],
+    ids=["production", "production-api-only", "development"],
+)
+def test_startup_banner_names_the_mode(launch, capsys, options, banner) -> None:
+    _write_build(launch.root / "planalign_studio" / "dist")
+
+    _run(no_browser=True, **options)
+
+    assert banner in capsys.readouterr().out
 
 
 def test_production_refuses_frontend_only(capsys) -> None:
@@ -111,6 +210,9 @@ def test_api_command_reloads_only_when_asked(reload: bool) -> None:
     assert ("--reload" in cmd) is reload
 
 
+# ==================== Build checks ====================
+
+
 def test_missing_build_names_the_build_command(capsys, tmp_path) -> None:
     with pytest.raises(SystemExit):
         studio._resolve_studio_build(tmp_path, None)
@@ -118,44 +220,86 @@ def test_missing_build_names_the_build_command(capsys, tmp_path) -> None:
     assert STUDIO_BUILD_COMMAND in capsys.readouterr().out.replace("\n", "")
 
 
-def test_stale_build_names_the_build_command(capsys, tmp_path) -> None:
-    index = _write_build(tmp_path / "dist") / "index.html"
-    (tmp_path / "App.tsx").write_text("export {}")
-    os.utime(index, (1_000, 1_000))
-
-    with pytest.raises(SystemExit):
-        studio._resolve_studio_build(tmp_path, None)
-
-    out = capsys.readouterr().out.replace("\n", "")
-    assert "older than the Studio sources" in out
-    assert STUDIO_BUILD_COMMAND in out
-
-
-def test_current_build_ignores_tests_and_node_modules(tmp_path) -> None:
-    (tmp_path / "App.tsx").write_text("export {}")
-    os.utime(tmp_path / "App.tsx", (1_000, 1_000))
-    dist = _write_build(tmp_path / "dist")
-    (tmp_path / "App.test.tsx").write_text("export {}")
-    (tmp_path / "node_modules").mkdir()
-    (tmp_path / "node_modules" / "dep.js").write_text("")
+def test_stale_build_warns_and_still_serves(capsys, tmp_path) -> None:
+    dist = _write_build(tmp_path / "dist", mtime=1_000)
+    _write_source(tmp_path / "App.tsx", mtime=2_000)
 
     assert studio._resolve_studio_build(tmp_path, None) == dist.resolve()
 
+    out = capsys.readouterr().out.replace("\n", "")
+    assert "newer than the build" in out
+    assert STUDIO_BUILD_COMMAND in out
 
-def test_configured_studio_dir_is_used_as_given(tmp_path) -> None:
-    (tmp_path / "App.tsx").write_text("export {}")
-    dist = _write_build(tmp_path / "elsewhere")
-    os.utime(dist / "index.html", (1_000, 1_000))  # its age is not checked
+
+@pytest.mark.parametrize(
+    "newer_file",
+    [
+        "App.test.tsx",
+        "eslint.config.js",
+        "vite-env.d.ts",
+        "node_modules/dep/index.js",
+        ".cache/file.js",
+        "scripts/audit.mjs",
+    ],
+    ids=[
+        "test",
+        "tool-config",
+        "type-declarations",
+        "node-modules",
+        "dot-dir",
+        "scripts",
+    ],
+)
+def test_build_warning_ignores_non_build_files(capsys, tmp_path, newer_file) -> None:
+    _write_source(tmp_path / "App.tsx", mtime=1_000)
+    _write_build(tmp_path / "dist", mtime=2_000)
+    _write_source(tmp_path / newer_file, mtime=3_000)
+
+    studio._resolve_studio_build(tmp_path, None)
+
+    assert capsys.readouterr().out == ""
+
+
+def test_build_warning_skips_dangling_symlinks(capsys, tmp_path) -> None:
+    _write_build(tmp_path / "dist")
+    (tmp_path / "Broken.tsx").symlink_to(tmp_path / "missing.tsx")
+
+    studio._resolve_studio_build(tmp_path, None)
+
+    assert capsys.readouterr().out == ""
+
+
+def test_configured_studio_dir_is_used_as_given(capsys, tmp_path) -> None:
+    _write_source(tmp_path / "App.tsx", mtime=3_000)
+    dist = _write_build(tmp_path / "elsewhere", mtime=1_000)
 
     assert studio._resolve_studio_build(tmp_path, dist) == dist.resolve()
+    assert capsys.readouterr().out == ""  # its age is not checked
 
 
-def test_development_mode_beyond_loopback_warns(capsys) -> None:
-    studio._warn_for_dev_servers_beyond_loopback("0.0.0.0", production=False)
+# ==================== Development-mode note ====================
 
-    out = capsys.readouterr().out
-    assert "Development mode" in out
-    assert "--production" in out
+
+@pytest.mark.parametrize(
+    ("api_only", "frontend_only", "servers"),
+    [
+        (False, False, ["API auto-reload", "the Vite development server"]),
+        (True, False, ["API auto-reload"]),
+        (False, True, ["the Vite development server"]),
+    ],
+    ids=["both", "api-only", "frontend-only"],
+)
+def test_development_note_names_the_servers_started(
+    capsys, api_only, frontend_only, servers
+) -> None:
+    started = studio._development_servers(False, api_only, frontend_only)
+    studio._warn_for_dev_servers_beyond_loopback("0.0.0.0", started)
+
+    out = capsys.readouterr().out.replace("\n", " ")
+    assert started == servers
+    assert "Development mode" in out and "--production" in out
+    assert ("Vite" in out) is (not api_only)
+    assert ("auto-reload" in out) is (not frontend_only)
 
 
 @pytest.mark.parametrize(
@@ -163,10 +307,11 @@ def test_development_mode_beyond_loopback_warns(capsys) -> None:
     [("127.0.0.1", False), ("::1", False), ("0.0.0.0", True)],
     ids=["loopback-v4", "loopback-v6", "production"],
 )
-def test_no_development_warning_on_loopback_or_in_production(
+def test_no_development_note_on_loopback_or_in_production(
     capsys, bind_host, production
 ) -> None:
-    studio._warn_for_dev_servers_beyond_loopback(bind_host, production=production)
+    servers = studio._development_servers(production, False, False)
+    studio._warn_for_dev_servers_beyond_loopback(bind_host, servers)
 
     assert capsys.readouterr().out == ""
 
@@ -185,8 +330,6 @@ def test_production_option_reaches_the_launcher(monkeypatch) -> None:
 
 def test_studio_index_has_no_inline_script() -> None:
     # The production policy allows scripts from Studio's own files only.
-    import re
-
     index = Path(__file__).parents[3] / "planalign_studio" / "index.html"
     tags = re.findall(r"<script\b[^>]*>", index.read_text(encoding="utf-8"))
 

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `planalign studio --production` serves the built Studio (`cd planalign_studio && npm ci && npm run build`) from the API's own port, in one process without auto-reload or the Vite dev server, with a `default-src 'self'` Content-Security-Policy on Studio pages. Development mode prints a note when it binds beyond loopback.
+- `planalign studio --production` serves the built Studio (`cd planalign_studio && npm ci && npm run build`) from the API's own port, in one process without auto-reload or the Vite dev server, with a `default-src 'self'` Content-Security-Policy on Studio pages and the API's logs on the command's output. It warns when Studio sources are newer than the build, and `PLANALIGN_API_STUDIO_DIR` can name a `dist` folder kept elsewhere. With `PLANALIGN_API_COOKIE_SECURE=true` the API no longer accepts the plain `http://` form of its own address as an origin. Development mode prints a note when it binds beyond loopback.
 
 ### Security
 

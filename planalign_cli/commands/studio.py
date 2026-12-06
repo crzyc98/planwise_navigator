@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 console = Console()
 
 _LOOPBACK_HOSTS = LOOPBACK_HOSTS
+# studio.py is at planalign_cli/commands/studio.py: commands/ -> planalign_cli/ -> root
+_PROJECT_ROOT = Path(__file__).parent.parent.parent
 _WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]"}
 
 
@@ -401,8 +403,11 @@ _RELOAD_ARGS = (
     "--reload-dir",
     "config",
 )
-# Studio sources whose changes need a new build in production mode.
-_STUDIO_SOURCE_SUFFIXES = frozenset({".ts", ".tsx", ".css", ".html", ".js", ".json"})
+# Studio files that go into the build, for the out-of-date build warning.
+# Tests, type declarations and tool configuration are left out.
+_STUDIO_SOURCE_SUFFIXES = frozenset({".ts", ".tsx", ".css", ".html", ".js"})
+_STUDIO_SOURCE_NAMES = frozenset({"package.json", "package-lock.json"})
+_STUDIO_NON_SOURCE_MARKERS = (".test.", ".config.", ".d.ts")
 _STUDIO_SKIP_DIRS = frozenset({"node_modules", "dist", "scripts"})
 
 
@@ -438,54 +443,82 @@ def _api_command(bind_host: str, api_port: int, *, reload: bool) -> list[str]:
     ]
 
 
+def _is_build_input(name: str) -> bool:
+    if name in _STUDIO_SOURCE_NAMES:
+        return True
+    return Path(name).suffix in _STUDIO_SOURCE_SUFFIXES and not any(
+        marker in name for marker in _STUDIO_NON_SOURCE_MARKERS
+    )
+
+
 def _newest_studio_source(frontend_dir: Path) -> float:
     """Modification time of the newest Studio source file, or 0.0."""
     newest = 0.0
     for directory, subdirs, files in os.walk(frontend_dir):
-        subdirs[:] = [d for d in subdirs if d not in _STUDIO_SKIP_DIRS]
-        for name in files:
-            if Path(name).suffix in _STUDIO_SOURCE_SUFFIXES and ".test." not in name:
+        subdirs[:] = [
+            d for d in subdirs if d not in _STUDIO_SKIP_DIRS and not d.startswith(".")
+        ]
+        for name in filter(_is_build_input, files):
+            try:
                 newest = max(newest, (Path(directory) / name).stat().st_mtime)
+            except OSError:  # e.g. a dangling symlink; it is not a build input
+                continue
     return newest
+
+
+def _warn_if_build_looks_stale(build: Path, frontend_dir: Path) -> None:
+    """Warn when a Studio source file is newer than the build (a hint only)."""
+    from planalign_api.studio_static import STUDIO_BUILD_COMMAND
+
+    try:
+        built_at = (build / "index.html").stat().st_mtime
+    except OSError:
+        return
+    if built_at < _newest_studio_source(frontend_dir):
+        console.print(
+            f"[yellow]Some Studio sources are newer than the build in "
+            f"{escape(str(build))}. If Studio changed since it was built, "
+            f"rebuild it with `{STUDIO_BUILD_COMMAND}`.[/yellow]"
+        )
 
 
 def _resolve_studio_build(frontend_dir: Path, configured: Path | None) -> Path:
     """Return the Studio build to serve, or exit naming the build command.
 
-    A configured directory (PLANALIGN_API_STUDIO_DIR) is used as given. The
-    default build in planalign_studio/dist must be newer than every source file.
+    A configured directory (PLANALIGN_API_STUDIO_DIR) is used as given. For the
+    default planalign_studio/dist, a build older than the sources is a warning.
     """
-    from planalign_api.studio_static import (
-        STUDIO_BUILD_COMMAND,
-        StudioBuildMissingError,
-        require_studio_build,
-    )
+    from planalign_api.studio_static import StudioBuildError, require_studio_build
 
     try:
         build = require_studio_build(configured or frontend_dir / "dist")
-    except StudioBuildMissingError as exc:
+    except StudioBuildError as exc:
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise SystemExit(1) from exc
-    if configured:
-        return build
-    if (build / "index.html").stat().st_mtime < _newest_studio_source(frontend_dir):
-        console.print(
-            f"[red]The Studio build in {escape(str(build))} is older than the "
-            f"Studio sources. Rebuild it with `{STUDIO_BUILD_COMMAND}`.[/red]"
-        )
-        raise SystemExit(1)
+    if configured is None:
+        _warn_if_build_looks_stale(build, frontend_dir)
     return build
 
 
-def _warn_for_dev_servers_beyond_loopback(bind_host: str, production: bool) -> None:
+def _development_servers(
+    production: bool, api_only: bool, frontend_only: bool
+) -> list[str]:
+    """The development-only servers this launch starts."""
+    if production:
+        return []
+    servers = [] if frontend_only else ["API auto-reload"]
+    return servers if api_only else [*servers, "the Vite development server"]
+
+
+def _warn_for_dev_servers_beyond_loopback(bind_host: str, servers: list[str]) -> None:
     """Note that development mode is not meant for serving other machines."""
-    if production or bind_host in _LOOPBACK_HOSTS:
+    if not servers or bind_host in _LOOPBACK_HOSTS:
         return
     console.print(
         Panel.fit(
             "[bold yellow]Development mode[/bold yellow]\n"
-            f"Studio is binding to [bold]{escape(bind_host)}[/bold] with API "
-            "auto-reload and the Vite development server.\n"
+            f"Studio is binding to [bold]{escape(bind_host)}[/bold] with "
+            f"{' and '.join(servers)}.\n"
             "These are meant for development. To serve other machines, build "
             "Studio and run [bold]planalign studio --production[/bold].",
             border_style="yellow",
@@ -494,20 +527,47 @@ def _warn_for_dev_servers_beyond_loopback(bind_host: str, production: bool) -> N
     console.print()
 
 
-def _print_allowed_host_hint(display_host: str, settings: "APISettings") -> None:
-    """In production mode, say when the address Studio prints is not allowed.
+def _startup_mode(production: bool, api_only: bool) -> str:
+    if not production:
+        return "Launching development servers"
+    return (
+        "Serving the API without auto-reload"
+        if api_only
+        else ("Serving the built Studio")
+    )
 
-    The browser reaches the API directly, so its Host must be allowed.
+
+def _reachable_host(display_host: str, api_port: int, settings: "APISettings") -> str:
+    """In production mode, an address the API accepts as Host for the browser.
+
+    The browser reaches the API directly, so an address missing from the
+    allowed hosts (such as the LAN address of a wildcard bind) would get 400;
+    localhost is used instead, with a note on what to add.
     """
     from planalign_api.trusted_hosts import normalize_host
 
     allowed = {normalize_host(host) for host in settings.trusted_hosts}
     if normalize_host(display_host) in allowed:
-        return
+        return display_host
     console.print(
-        f"[yellow]Add {escape(display_host.strip('[]'))} to "
-        "PLANALIGN_API_ALLOWED_HOSTS to open Studio at this address.[/yellow]"
+        f"[yellow]{escape(display_host)} is not in PLANALIGN_API_ALLOWED_HOSTS, "
+        "so Studio is shown at localhost. Add it to open "
+        f"http://{escape(display_host)}:{api_port} from other machines.[/yellow]"
     )
+    return "localhost"
+
+
+def _api_environment(
+    bind_host: str, api_port: int, studio_build: Path | None
+) -> dict[str, str]:
+    """Environment for the API child process."""
+    env = os.environ.copy()
+    env["PLANALIGN_API_HOST"] = bind_host
+    env["PLANALIGN_API_PORT"] = str(api_port)
+    # Only production mode serves Studio files. An empty value also overrides
+    # a PLANALIGN_API_STUDIO_DIR in .env.
+    env["PLANALIGN_API_STUDIO_DIR"] = str(studio_build) if studio_build else ""
+    return env
 
 
 def launch_studio(
@@ -542,15 +602,13 @@ def launch_studio(
         raise SystemExit(1)
     bind_host = _resolve_bind_host(host)
     display_host = _url_host(bind_host)
-    # studio.py is at planalign_cli/commands/studio.py
-    # Go up 3 levels: commands/ -> planalign_cli/ -> project_root/
-    project_root = Path(__file__).parent.parent.parent
+    project_root = _PROJECT_ROOT
     api_settings = _load_api_settings(bind_host, project_root / ".env")
     api_dir = project_root / "planalign_api"
     frontend_dir = project_root / "planalign_studio"
 
-    # Validate directories exist
-    if not api_only and not frontend_dir.exists():
+    # Validate directories exist (production mode checks the build instead)
+    if not api_only and not production and not frontend_dir.exists():
         console.print(f"[red]Frontend directory not found: {frontend_dir}[/red]")
         raise SystemExit(1)
 
@@ -573,15 +631,19 @@ def launch_studio(
     console.print()
 
     _warn_for_unsafe_bind(bind_host, api_settings)
-    _warn_for_dev_servers_beyond_loopback(bind_host, production)
-    mode = "Serving the built Studio" if production else "Launching development servers"
+    _warn_for_dev_servers_beyond_loopback(
+        bind_host, _development_servers(production, api_only, frontend_only)
+    )
     console.print(
         Panel.fit(
-            "[bold blue]PlanAlign Studio[/bold blue]\n" f"[dim]{mode}...[/dim]",
+            "[bold blue]PlanAlign Studio[/bold blue]\n"
+            f"[dim]{_startup_mode(production, api_only)}...[/dim]",
             border_style="blue",
         )
     )
     console.print()
+    if production:
+        display_host = _reachable_host(display_host, api_port, api_settings)
 
     # Run workspace repair before starting servers
     if not frontend_only:
@@ -601,18 +663,14 @@ def launch_studio(
                 raise SystemExit(1)
             console.print("[cyan]Starting API backend...[/cyan]")
 
-            # Determine output handling
-            stdout = None if verbose else subprocess.DEVNULL
-            stderr = None if verbose else subprocess.DEVNULL
+            # Production mode keeps the API's logs (for a process manager).
+            stdout = None if verbose or production else subprocess.DEVNULL
+            stderr = None if verbose or production else subprocess.DEVNULL
 
-            api_env = os.environ.copy()
-            api_env["PLANALIGN_API_HOST"] = bind_host
-            api_env["PLANALIGN_API_PORT"] = str(api_port)
-            if studio_build is not None:
-                # Studio is served from the API's own origin, which the API
-                # already trusts, so no extra allowed origin is needed.
-                api_env["PLANALIGN_API_STUDIO_DIR"] = str(studio_build)
-            elif not production:
+            # In production mode Studio is served from the API's own origin,
+            # which the API already trusts, so no allowed origin is added.
+            api_env = _api_environment(bind_host, api_port, studio_build)
+            if not production:
                 # Studio's sign-in and telemetry are only accepted from allowed
                 # origins, so allow the address the dev server serves from.
                 api_env.setdefault(
@@ -637,7 +695,6 @@ def launch_studio(
             )
             if studio_build is not None:
                 started_services.append(("Studio", f"http://{display_host}:{api_port}"))
-                _print_allowed_host_hint(display_host, api_settings)
 
             # Wait for API to start
             time.sleep(2)
