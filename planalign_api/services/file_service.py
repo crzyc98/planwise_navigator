@@ -49,6 +49,7 @@ from .mapping_engine import MAX_EXAMPLE_ROWS, row_numbers
 from .path_guard import resolve_child_path, resolve_workspace_file_path
 from .upload_stream import (
     UPLOAD_TEMP_PREFIX,
+    is_upload_temp_file,
     remove_stale_upload_files,
     upload_suffix,
 )
@@ -1108,6 +1109,7 @@ class FileService:
             if (
                 file_path.is_file()
                 and file_path.suffix.lower() in self.SUPPORTED_EXTENSIONS
+                and not is_upload_temp_file(file_path)
             ):
                 try:
                     stat = file_path.stat()

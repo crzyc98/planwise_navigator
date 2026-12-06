@@ -337,6 +337,16 @@ def test_workspace_export_skips_upload_files(tmp_path) -> None:
     assert exported == {"workspace.json", "census.parquet"}
 
 
+def test_imported_files_list_leaves_out_upload_files(tmp_path) -> None:
+    from planalign_api.services.file_service import FileService
+
+    _workspace_with_upload_leftover(tmp_path)
+
+    names = [f["name"] for f in FileService(tmp_path).list_workspace_files("ws")]
+
+    assert names == ["census.parquet"]
+
+
 def test_leftover_upload_files_are_removed_before_the_next_upload(
     tmp_path,
 ) -> None:
