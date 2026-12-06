@@ -61,7 +61,9 @@ def _delete_database_files(directory: Path) -> bool:
             deleted = True
     spill = duckdb_spill_directory(database)
     if spill.is_dir() and not spill.is_symlink():
-        shutil.rmtree(spill)
+        # Scratch data: a file DuckDB removes or still holds must not fail the
+        # delete after the database itself is gone.
+        shutil.rmtree(spill, ignore_errors=True)
         deleted = True
     return deleted
 

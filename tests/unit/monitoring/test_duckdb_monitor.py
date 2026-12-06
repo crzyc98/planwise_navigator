@@ -5,6 +5,7 @@ Tests the DuckDB-specific performance monitoring functionality
 including checkpoints, statistics, and report generation.
 """
 
+import os
 import pytest
 import tempfile
 import time
@@ -466,15 +467,12 @@ def test_disk_usage_skips_files_removed_during_the_walk(tmp_path, temp_reports_d
     gone.write_bytes(b"s" * 50)
     monitor = DuckDBPerformanceMonitor(database, reports_dir=temp_reports_dir)
 
-    real_stat = Path.stat
+    real_stat = os.stat
 
-    def stat(self, *args, **kwargs):
-        if self == gone:
-            raise FileNotFoundError(self)
-        return real_stat(self, *args, **kwargs)
+    def stat(path, *args, **kwargs):
+        if Path(path) == gone:
+            raise FileNotFoundError(path)
+        return real_stat(path, *args, **kwargs)
 
-    with (
-        patch.object(Path, "stat", stat),
-        patch.object(Path, "is_file", lambda self: self in (database, gone)),
-    ):
+    with patch("planalign_orchestrator.monitoring.duckdb_monitor.os.stat", stat):
         assert monitor._get_disk_usage() == 100
