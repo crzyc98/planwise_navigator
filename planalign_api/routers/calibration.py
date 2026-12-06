@@ -447,7 +447,12 @@ def _merge_raise_budget(
     if has_budget and params.merit_budget is not None:
         total = params.merit_budget + (params.cola_rate or 0.0)
         compensation["raise_budget"] = total
-        compensation["raise_budget_percent"] = total * 100
+        compensation["raise_budget_percent"] = _without_noise(total * 100)
+
+
+def _without_noise(percent: float) -> float:
+    """Drop binary noise from a percent: 0.034 * 100 is 3.4000000000000004."""
+    return round(percent, 10)
 
 
 def _merge_calibration_candidate(
@@ -455,7 +460,8 @@ def _merge_calibration_candidate(
     request: CalibrationApplyRequest,
     inherited_budget: bool = False,
 ) -> Dict[str, Any]:
-    """Persist exactly the evaluated candidate without display-derived rounding."""
+    """Persist the evaluated candidate's rates exactly; only the percent copies
+    of those rates drop binary noise (see ``_without_noise``)."""
     merged = deepcopy(config)
     params = request.best_params
     simulation = merged.setdefault("simulation", {})
@@ -465,7 +471,10 @@ def _merge_calibration_candidate(
         simulation["target_growth_rate"] = params.workforce_growth_rate
 
     compensation = merged.setdefault("compensation", {})
-    compensation["target_compensation_growth_percent"] = request.target_comp_growth_pct
+    # The optimizer reports the target as rate * 100.
+    compensation["target_compensation_growth_percent"] = _without_noise(
+        request.target_comp_growth_pct
+    )
     # Scenario overrides inherit the workspace's budget without repeating it.
     has_budget = inherited_budget or _has_raise_budget(compensation)
     for field in ("cola_rate", "merit_budget", "promotion_increase"):
@@ -473,7 +482,7 @@ def _merge_calibration_candidate(
         # Saved merit and COLA set a budget's shape, so the budget alone moves.
         if value is not None and not (has_budget and field != "promotion_increase"):
             compensation[field] = value
-            compensation[f"{field}_percent"] = value * 100
+            compensation[f"{field}_percent"] = _without_noise(value * 100)
     _merge_raise_budget(compensation, params, has_budget)
 
     workforce = merged.setdefault("workforce", {})

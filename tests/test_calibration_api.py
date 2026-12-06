@@ -881,6 +881,54 @@ def test_merge_candidate_salary_growth(rate) -> None:
     assert original["new_hire"]["salary_growth_rate"] == 0.03
 
 
+def test_tenth_of_a_point_target_round_trips_unchanged() -> None:
+    # #1380: Studio sends 3.4% as 0.034; nothing may snap it to a 0.5-point grid.
+    from planalign_orchestrator.calibration_optimizer import AutoCalibrationSettings
+
+    settings = AutoCalibrationSettings.model_validate_json(
+        '{"target_comp_growth": 0.034, "target_workforce_growth": 0.034}'
+    )
+    assert settings.target_comp_growth == 0.034
+    assert settings.target_workforce_growth == 0.034
+    request = calibration_router.CalibrationApplyRequest(
+        context=calibration_router.CalibrationContext(
+            workspace_id="workspace",
+            source_scenario_id="scenario",
+            source_run_id="run",
+            config_fingerprint="config",
+            census_fingerprint="census",
+            random_seed=42,
+            start_year=2025,
+            end_year=2027,
+        ),
+        best_params={
+            "workforce_growth_rate": settings.target_workforce_growth,
+            "cola_rate": 0.007,
+            "merit_budget": 0.035,
+        },
+        # What the optimizer reports for a 0.034 target: 3.4000000000000004.
+        target_comp_growth_pct=settings.target_comp_growth * 100,
+    )
+    merged = calibration_router._merge_calibration_candidate({}, request)
+    compensation = merged["compensation"]
+    assert compensation["target_compensation_growth_percent"] == 3.4
+    assert merged["simulation"]["target_growth_rate"] == 0.034
+    # Rates stay exact; their percent copies (0.007 * 100 = 0.7000000000000001) drop noise.
+    assert (compensation["cola_rate"], compensation["merit_budget"]) == (0.007, 0.035)
+    assert (
+        compensation["cola_rate_percent"],
+        compensation["merit_budget_percent"],
+    ) == (
+        0.7,
+        3.5,
+    )
+    budget: dict[str, float] = {}
+    calibration_router._merge_raise_budget(
+        budget, calibration_router.CalibrationParameterSet(merit_budget=0.035), True
+    )
+    assert budget == {"raise_budget": 0.035, "raise_budget_percent": 3.5}
+
+
 @pytest.mark.parametrize("shared", [None, False])
 def test_horizon_without_shared_pay_scale_returns_409_before_lookup(
     client, shared

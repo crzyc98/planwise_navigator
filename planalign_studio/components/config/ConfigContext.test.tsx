@@ -58,6 +58,18 @@ function contextFromProvider() {
 
 const saveFromProvider = () => contextFromProvider().handleSaveConfig;
 
+describe('Simulation rate hydration', () => {
+  it('shows applied growth and termination rates without binary noise', () => {
+    // 0.035 * 100 is 3.5000000000000004; 0.07 * 100 is 7.000000000000001.
+    const form = applyConfigToFormData({
+      simulation: { target_growth_rate: 0.035 },
+      workforce: { total_termination_rate: 0.07, new_hire_termination_rate: 0.0325, part_time_new_hire_pct: 0.07 },
+    }, DEFAULT_FORM_DATA);
+    expect([form.targetGrowthRate, form.totalTerminationRate, form.newHireTerminationRate, form.partTimeNewHirePct])
+      .toEqual([3.5, 7, 3.25, 7]);
+  });
+});
+
 describe('Enrollment and escalation cutoff hydration', () => {
   it.each([false, true])('does not invent a cutoff with escalation enabled=%s', enabled => {
     const form = applyConfigToFormData({
