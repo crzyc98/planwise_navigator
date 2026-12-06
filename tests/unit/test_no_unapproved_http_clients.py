@@ -30,9 +30,8 @@ FORBIDDEN_HTTP_LIBRARIES: frozenset[str] = frozenset(
 # Explicit allowlist of repo-relative paths permitted to import an HTTP client
 # library, each mapped to a one-line justification.
 #
-# Currently empty: workspace Git sync uses GitPython (not an HTTP client),
-# API test clients live under tests/, and the unused outbound connectivity
-# checks in planalign_core/network_config.py and
+# Currently empty: API test clients live under tests/, and the unused
+# outbound connectivity checks in planalign_core/network_config.py and
 # planalign_orchestrator/network_utils.py were removed in #1192.
 HTTP_CLIENT_IMPORT_ALLOWLIST: dict[str, str] = {}
 

@@ -36,15 +36,6 @@ from .batch import (
     BatchScenario,
     BatchCreate,
 )
-from .sync import (
-    SyncConfig,
-    SyncStatus,
-    SyncLogEntry,
-    SyncPushResult,
-    SyncPullResult,
-    SyncInitRequest,
-    WorkspaceSyncInfo,
-)
 from .analytics import (
     DCPlanAnalytics,
     DCPlanComparisonResponse,
@@ -87,14 +78,6 @@ __all__ = [
     "BatchJob",
     "BatchScenario",
     "BatchCreate",
-    # Sync
-    "SyncConfig",
-    "SyncStatus",
-    "SyncLogEntry",
-    "SyncPushResult",
-    "SyncPullResult",
-    "SyncInitRequest",
-    "WorkspaceSyncInfo",
     # Analytics
     "DCPlanAnalytics",
     "DCPlanComparisonResponse",

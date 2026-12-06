@@ -50,6 +50,12 @@ def _import_request(client: TestClient, headers: dict[str, str]):
     )
 
 
+def _create_workspace_request(
+    client: TestClient, headers: dict[str, str] | list[tuple[str, str]]
+):
+    return client.post("/api/workspaces", json={"name": "Refused"}, headers=headers)
+
+
 # --- No token configured -------------------------------------------------
 
 
@@ -62,7 +68,7 @@ def test_no_token_refuses_unsafe_requests_from_disallowed_origin(
     headers = {"Origin": origin}
 
     _assert_origin_refused(_import_request(client, headers))
-    _assert_origin_refused(client.post("/api/sync/disconnect", headers=headers))
+    _assert_origin_refused(_create_workspace_request(client, headers))
     _assert_origin_refused(
         client.delete(f"/api/workspaces/{workspace_id}", headers=headers)
     )
@@ -76,7 +82,7 @@ def test_no_token_refuses_cross_site_fetch_without_origin(client_factory) -> Non
     client = client_factory(None)
 
     _assert_origin_refused(
-        client.post("/api/sync/disconnect", headers={"Sec-Fetch-Site": "cross-site"})
+        _create_workspace_request(client, {"Sec-Fetch-Site": "cross-site"})
     )
     same_origin = client.post(
         "/api/workspaces",
@@ -528,7 +534,7 @@ def test_sec_fetch_site_other_than_same_origin_is_refused(
     client = client_factory(None)
     headers = [("Sec-Fetch-Site", value) for value in values]
 
-    _assert_origin_refused(client.post("/api/sync/disconnect", headers=headers))
+    _assert_origin_refused(_create_workspace_request(client, headers))
 
 
 @pytest.mark.parametrize("values", [["same-origin"], [" None "], ["same-origin"] * 2])

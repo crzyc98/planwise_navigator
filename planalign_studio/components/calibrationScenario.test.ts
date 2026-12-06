@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { baselineScenarioId, changedTerminationRates, costSummary, withSharedPayScale, growthMetricSettings, horizonSummaryLines, isMissingRunError, searchLimitsError, searchInputLines, searchLimitNotes } from './calibrationScenario';
+import { baselineScenarioId, changedTerminationRates, costSummary, withSharedPayScale, growthMetricSettings, horizonSummaryLines, isMissingRunError, percentRate, percentText, ratePercent, snapRate, stepRate, typedPercentToRate, searchLimitsError, searchInputLines, searchLimitNotes } from './calibrationScenario';
 import { ApiError } from '../services/api';
 import CalibrationPanel from './CalibrationPanel';
 
@@ -146,6 +146,60 @@ describe('calibration scenario defaults', () => {
     expect(isMissingRunError(new ApiError(409, 'Conflict', 'The target workspace census is missing.'))).toBe(false);
     expect(isMissingRunError(new ApiError(422, 'Unprocessable', detail))).toBe(false);
     expect(isMissingRunError(new Error(detail))).toBe(false);
+  });
+});
+
+describe('rate fields', () => {
+  const payGrowth = { min: 0, max: 0.1, step: 0.001 };
+  const headcount = { min: -0.05, max: 0.1, step: 0.001 };
+
+  it('keeps a typed rate as typed, without snapping or binary noise', () => {
+    expect(typedPercentToRate(3.4, payGrowth)).toBe(0.034);
+    expect(typedPercentToRate(3.42, payGrowth)).toBe(0.0342);
+    expect(typedPercentToRate(3.45, payGrowth)).toBe(0.0345);
+    expect(percentRate(3.6)).toBe(0.036);
+    expect(3.6 / 100).not.toBe(0.036);
+  });
+
+  it("clamps to the slider's range and never returns -0", () => {
+    expect(typedPercentToRate(12, payGrowth)).toBe(0.1);
+    expect(typedPercentToRate(-7, headcount)).toBe(-0.05);
+    expect(Object.is(typedPercentToRate(-0, headcount), 0)).toBe(true);
+    expect(Object.is(snapRate(-0.0004, headcount), 0)).toBe(true);
+  });
+
+  it('snaps slider moves to the 0.1-point grid', () => {
+    expect(snapRate(0.034000000000000002, payGrowth)).toBe(0.034);
+    expect(snapRate(0.0346, payGrowth)).toBe(0.035);
+    expect(snapRate(0.2, payGrowth)).toBe(0.1);
+  });
+
+  it('steps a typed rate by 0.1 point with the arrow keys, clamped', () => {
+    expect(stepRate(0.034, 1, payGrowth)).toBe(0.035);
+    expect(stepRate(0.0342, 1, payGrowth)).toBe(0.0352);
+    expect(stepRate(0.034, -1, payGrowth)).toBe(0.033);
+    expect(stepRate(0.1, 1, payGrowth)).toBe(0.1);
+    expect(Object.is(stepRate(0.0005, -1, payGrowth), 0)).toBe(true);
+  });
+
+  it('shows on-grid rates with one decimal and off-grid rates in full', () => {
+    expect(percentText(0.034 * 100)).toBe('3.4');
+    expect(percentText(3)).toBe('3.0');
+    expect(percentText(-5)).toBe('-5.0');
+    expect(percentText(0.0325 * 100)).toBe('3.25');
+    expect(percentText(3.4000000000000004)).toBe('3.4');
+    expect(ratePercent(0.034)).toBe(3.4);
+  });
+
+  it('renders labeled rate fields beside sliders that move in 0.1-point steps', () => {
+    const html = renderToStaticMarkup(createElement(CalibrationPanel));
+    const field = html.match(/<label id="([^"]+)-label" for="([^"]+)"[^>]*>Average Pay Growth/);
+    expect(field?.[2]).toBe(`${field?.[1]}-field`);
+    expect(html).toContain(`id="${field?.[2]}"`);
+    expect(html).toContain('value="3.5"');
+    const rateSliders = (html.match(/<input type="range"[^>]*>/g) ?? []).filter(tag => tag.includes('aria-valuetext'));
+    expect(rateSliders).toHaveLength(2);
+    for (const slider of rateSliders) expect(slider).toContain('step="0.001"');
   });
 });
 

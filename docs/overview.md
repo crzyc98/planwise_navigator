@@ -28,7 +28,7 @@ Typical uses:
 | **Python API** | `build_orchestrator(ConstructionSpec(...))` | Programmatic / test use through the canonical seam |
 
 CLI commands: `simulate`, `calibrate`, `batch`, `analyze`, `validate`, `status`,
-`health`, `studio`, `sync`.
+`health`, `studio`.
 
 ## Technology stack
 

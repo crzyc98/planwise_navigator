@@ -193,3 +193,36 @@ export function costSummary(rows: CostEstimateRow[]) {
     horizonCost: [sum(row => row.current_employer_cost), sum(row => row.estimated_employer_cost)] as const,
   };
 }
+
+export interface RateBounds {
+  min: number;
+  max: number;
+  step: number;
+}
+
+const clampRate = (rate: number, { min, max }: RateBounds): number => Math.min(max, Math.max(min, rate));
+
+/** Slider moves: clamp and round to the step, so 3.4% is 0.034, not 0.034000000000000002. */
+export function snapRate(rate: number, bounds: RateBounds): number {
+  return Math.round(clampRate(rate, bounds) / bounds.step) / Math.round(1 / bounds.step) + 0;
+}
+
+/** A percent as a decimal rate without binary noise: 3.6 -> 0.036, not 0.036000000000000004. */
+export const percentRate = (percent: number): number => Number((percent / 100).toFixed(12)) + 0;
+
+/** A typed percent as a rate: kept as typed (3.42 -> 0.0342), only clamped. */
+export const typedPercentToRate = (percent: number, bounds: RateBounds): number =>
+  clampRate(percentRate(percent), bounds);
+
+/** One step up or down from a rate, clamped: ArrowUp in a 3.42% field gives 3.52%. */
+export const stepRate = (rate: number, direction: 1 | -1, bounds: RateBounds): number =>
+  clampRate(Number((rate + direction * bounds.step).toFixed(12)) + 0, bounds);
+
+/** A decimal rate as a percent without binary noise (0.034 -> 3.4, not 3.4000000000000004). */
+export const ratePercent = (rate: number): number => Number((rate * 100).toFixed(10));
+
+/** A percent for display: one decimal on the 0.1 grid (3.0, 3.4), every digit off it (3.25). */
+export function percentText(percent: number): string {
+  const clean = Number(percent.toFixed(10));
+  return Number(clean.toFixed(1)) === clean ? clean.toFixed(1) : String(clean);
+}

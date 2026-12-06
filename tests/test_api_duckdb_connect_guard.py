@@ -1,7 +1,7 @@
 """Every DuckDB connection the API makes in-process is locked down or listed here.
 
-Result and ensemble databases can come from workspace archives, synced
-repositories or a client's selection, so the API and the packages it calls
+Result and ensemble databases can come from workspace archives, copied
+folders or a client's selection, so the API and the packages it calls
 in-process read them through ``planalign_core.duckdb_access``, which turns
 DuckDB file and network access off. A new bare connection fails this test until
 it either uses that module or is added below with a reason.
