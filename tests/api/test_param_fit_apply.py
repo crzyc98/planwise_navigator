@@ -411,3 +411,26 @@ def test_tampered_comparisons_do_not_count_as_a_backtest(
 
     assert job["result"]["scorecard_current"] is False
     assert "no_backtest" in required
+
+
+def test_a_job_whose_pack_cannot_be_read_opens_with_a_message(harness, completed):
+    job_id = completed["job_id"]
+    manifest_path = _job_pack(harness, job_id) / "manifest.json"
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["pack_id"] = "a/b"
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    response = harness.client.get(harness.url(f"/param-fits/{job_id}"))
+
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert job["status"] == "completed"
+    assert job["result"] is None
+    assert job["error"]["status"] == 409
+    assert "missing or unreadable" in job["error"]["message"]
+    assert str(harness.storage.workspaces_root) not in job["error"]["message"]
+    report = harness.client.get(harness.url(f"/param-fits/{job_id}/reports/fit"))
+    assert report.status_code == 200, report.text
+    preview = _preview(harness, job_id)
+    assert preview.status_code == 409, preview.text
+    assert "missing or unreadable" in preview.json()["detail"]

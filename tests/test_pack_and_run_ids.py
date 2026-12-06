@@ -10,12 +10,15 @@ from unittest.mock import MagicMock
 
 import pytest
 import yaml
+from typer.testing import CliRunner
 
 from planalign_backtest import BacktestError, BacktestOptions
 from planalign_backtest.runner import _default_workdir, _fit_options
+from planalign_cli.commands.analyze import report_filename
+from planalign_cli.main import app
 from planalign_core.path_ids import (
     PathIdError,
-    child_dir,
+    child_path,
     is_path_id,
     require_path_id,
     require_within,
@@ -27,10 +30,12 @@ from planalign_fit.pack import (
     ParameterPack,
     _fingerprint,
     _render_fragment,
+    comment_text,
     load_pack,
     write_pack,
 )
 from planalign_orchestrator.logger import ProductionLogger
+from planalign_orchestrator.observability import ObservabilityManager
 from planalign_orchestrator.run_summary import RunSummaryGenerator
 
 pytestmark = pytest.mark.fast
@@ -42,6 +47,8 @@ PRODUCT_IDS = [
     "test-pack",
     "fixed",
     "v1.2",
+    "connect",
+    "COM10",
 ]
 REJECTED_IDS = [
     "",
@@ -57,6 +64,12 @@ REJECTED_IDS = [
     "trailing\n",
     "has space",
     "x" * 65,
+    "trailing.",
+    "CON",
+    "nul",
+    "Com1",
+    "lpt9.txt",
+    "aux.tar.gz",
     None,
     7,
 ]
@@ -119,8 +132,8 @@ class TestPathIdRule:
         run_id = ProductionLogger.__new__(ProductionLogger)._generate_run_id()
         assert is_path_id(run_id)
 
-    def test_child_dir_returns_the_unresolved_child(self, tmp_path: Path) -> None:
-        assert child_dir(tmp_path, "pack", label="Id") == tmp_path / "pack"
+    def test_child_path_returns_the_unresolved_child(self, tmp_path: Path) -> None:
+        assert child_path(tmp_path, "pack", label="Id") == tmp_path / "pack"
 
     def test_paths_resolving_outside_the_base_are_refused(self, tmp_path: Path) -> None:
         base = tmp_path / "base"
@@ -130,6 +143,20 @@ class TestPathIdRule:
             require_within(base, base / "link")
         with pytest.raises(PathIdError):
             require_within(base, base)
+
+    def test_a_symlink_is_refused_even_when_it_points_inside(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "real").mkdir()
+        (tmp_path / "alias").symlink_to(tmp_path / "real", target_is_directory=True)
+        with pytest.raises(PathIdError, match="symbolic link"):
+            require_within(tmp_path, tmp_path / "alias")
+
+    def test_a_path_that_cannot_be_resolved_is_refused(self, tmp_path: Path) -> None:
+        (tmp_path / "a").symlink_to(tmp_path / "b")
+        (tmp_path / "b").symlink_to(tmp_path / "a")
+        with pytest.raises(PathIdError):
+            require_within(tmp_path, tmp_path / "a" / "child")
 
 
 class TestPackManifestId:
@@ -152,9 +179,20 @@ class TestPackManifestId:
 
     def test_fragment_header_values_stay_on_comment_lines(self) -> None:
         pack = _pack()
-        pack = replace(pack, manifest=replace(pack.manifest, fit_date="d\nextra: 1"))
+        fit_date = "d\nextra: 1\r\x00\x1b\x85\u2028\ufeff\ttab"
+        pack = replace(pack, manifest=replace(pack.manifest, fit_date=fit_date))
         parsed = yaml.safe_load(_render_fragment(pack))
         assert parsed == pack.config_fragment
+
+    def test_comment_text_keeps_printable_text_and_tabs(self) -> None:
+        assert comment_text("a\tb\nc\x00d é") == "a\tb c d é"
+
+    def test_write_pack_refuses_a_seed_name_outside_seeds(self, tmp_path: Path) -> None:
+        pack = replace(_pack(), seed_files={"../outside.csv": "value\n1\n"})
+        with pytest.raises(PackError, match="Seed file"):
+            write_pack(pack, tmp_path / "pack")
+        assert not (tmp_path / "pack").exists()
+        assert not (tmp_path / "outside.csv").exists()
 
 
 class TestApplyPack:
@@ -215,7 +253,7 @@ class TestApplyPack:
         workdir.mkdir()
         (tmp_path / "elsewhere").mkdir()
         (workdir / "dbt_project").symlink_to(tmp_path / "elsewhere")
-        with pytest.raises(PackError, match="not inside"):
+        with pytest.raises(PackError, match="symbolic link"):
             apply_pack(
                 project["pack_dir"],
                 project["config"],
@@ -223,6 +261,43 @@ class TestApplyPack:
                 dbt_root=project["dbt_root"],
             )
         assert list((tmp_path / "elsewhere").iterdir()) == []
+        assert not (workdir / "effective_config.yaml").exists()
+
+    @pytest.mark.parametrize(
+        "link", ["effective_config.yaml", "dbt_project/dbt_project.yml"]
+    )
+    def test_generated_files_are_not_written_through_symlinks(
+        self, project: dict[str, Path], tmp_path: Path, link: str
+    ) -> None:
+        workdir = tmp_path / "run"
+        (workdir / "dbt_project").mkdir(parents=True)
+        target = tmp_path / "kept.txt"
+        target.write_text("kept\n", encoding="utf-8")
+        (workdir / link).symlink_to(target)
+        with pytest.raises(PackError, match="symbolic link"):
+            apply_pack(
+                project["pack_dir"],
+                project["config"],
+                workdir=workdir,
+                dbt_root=project["dbt_root"],
+            )
+        assert target.read_text(encoding="utf-8") == "kept\n"
+        assert sorted(p.name for p in workdir.rglob("*")) == sorted(
+            {"dbt_project", Path(link).name}
+        )
+
+    def test_a_seed_set_mismatch_leaves_nothing_behind(
+        self, project: dict[str, Path], tmp_path: Path
+    ) -> None:
+        (project["dbt_root"] / "seeds" / SEED).unlink()
+        with pytest.raises(PackError, match="no counterpart"):
+            apply_pack(
+                project["pack_dir"],
+                project["config"],
+                workdir=tmp_path / "run",
+                dbt_root=project["dbt_root"],
+            )
+        assert not (tmp_path / "run").exists()
 
     def test_pack_workdir_checks_id_and_location(self, tmp_path: Path) -> None:
         assert pack_workdir(tmp_path, "pack") == tmp_path / "pack"
@@ -266,3 +341,81 @@ class TestRunSummaryId:
         generator._save_summary_artifacts({"run_metadata": {}})
         summary = tmp_path / "var" / "artifacts" / "runs" / run_id / "summary.json"
         assert json.loads(summary.read_text(encoding="utf-8")) == {"run_metadata": {}}
+
+    def test_artifacts_replace_a_symlink_instead_of_writing_through(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        run_id = "20261206_120000-1a2b3c4d"
+        run_dir = tmp_path / "var" / "artifacts" / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        target = tmp_path / "kept.txt"
+        target.write_text("kept\n", encoding="utf-8")
+        (run_dir / "summary.json").symlink_to(target)
+        generator = RunSummaryGenerator(run_id=run_id, logger=MagicMock())
+        generator._save_summary_artifacts({"run_metadata": {}})
+        assert target.read_text(encoding="utf-8") == "kept\n"
+        assert not (run_dir / "summary.json").is_symlink()
+        assert json.loads((run_dir / "summary.json").read_text("utf-8")) == {
+            "run_metadata": {}
+        }
+
+    def test_observability_refuses_an_invalid_run_id_before_logging(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(PathIdError, match="Run id"):
+            ObservabilityManager(run_id="../outside")
+        assert not (tmp_path / "var").exists()
+
+
+class TestCommands:
+    def test_fit_refuses_an_invalid_pack_id_before_fitting(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fit = MagicMock(side_effect=AssertionError("fit must not run"))
+        monkeypatch.setattr("planalign_cli.commands.fit.fit_parameter_pack", fit)
+        result = CliRunner().invoke(
+            app, ["fit", str(tmp_path), "--pack-id", "../outside"]
+        )
+        assert result.exit_code == 2, result.output
+        assert "--pack-id" in result.output
+        fit.assert_not_called()
+
+    def test_simulate_refuses_an_edited_pack(
+        self, project: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "iso.duckdb"))
+        (project["pack_dir"] / "seeds" / SEED).write_text("value\n9\n", "utf-8")
+        result = CliRunner().invoke(
+            app,
+            [
+                "simulate",
+                "2025",
+                "--params",
+                str(project["pack_dir"]),
+                "--config",
+                str(project["config"]),
+                "--database",
+                str(tmp_path / "iso.duckdb"),
+            ],
+        )
+        assert result.exit_code != 0
+        assert "planalign fit" in " ".join(result.output.split())
+        assert not (tmp_path / "iso.duckdb").exists()
+
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("baseline", "baseline-analysis.html"),
+            ("High growth / 2026", "High_growth___2026-analysis.html"),
+            ("../../etc", "_.._etc-analysis.html"),
+            ("..", "scenario-analysis.html"),
+            ("", "scenario-analysis.html"),
+            ("x" * 100, "x" * 64 + "-analysis.html"),
+        ],
+    )
+    def test_report_file_name_is_one_plain_name(self, name: str, expected: str) -> None:
+        path = report_filename(name, "html")
+        assert path == Path(expected)
+        assert path.parent == Path(".")

@@ -306,7 +306,7 @@ duckdb /tmp/fitcheck.duckdb "SELECT COUNT(*) FROM fct_workforce_snapshot WHERE s
 | `--min-exposure` | `50` | below this a cell is flagged thin |
 | `--level-coverage-threshold` | `0.95` | share of employees needing a `level_id` for the column to be authoritative |
 | `--separation-exposure-gate` | `0.50` | share of exposure that must separate before a promotion hazard is published |
-| `--pack-id` | `fit-<years>-<timestamp>` | pack name: 1-64 letters, digits, `.`, `_` or `-`, starting with a letter or digit |
+| `--pack-id` | `fit-<years>-<timestamp>` | pack name: 1-64 letters, digits, `.`, `_` or `-`, starting with a letter or digit, not ending in `.`, not a device name such as `CON` |
 | `--notes` | — | free text recorded in the manifest |
 | `--force` | off | replace an existing pack directory |
 

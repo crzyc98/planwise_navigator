@@ -9,13 +9,18 @@ generates passes: ``fit-2023-2025-20261206T120000Z`` from ``planalign fit``,
 
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 from pathlib import Path
 
 _PATH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+# Names Windows reserves for devices, with or without an extension.
+_RESERVED = re.compile(r"(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?", re.IGNORECASE)
 PATH_ID_RULE = (
     "1-64 characters from letters, digits, '.', '_' and '-', starting with a "
-    "letter or digit, without '..'"
+    "letter or digit, not ending with '.', without '..', and not a reserved "
+    "device name such as CON or NUL"
 )
 
 
@@ -29,6 +34,8 @@ def is_path_id(value: object) -> bool:
         isinstance(value, str)
         and _PATH_ID.fullmatch(value) is not None
         and ".." not in value
+        and not value.endswith(".")
+        and _RESERVED.fullmatch(value) is None
     )
 
 
@@ -39,20 +46,48 @@ def require_path_id(value: object, *, label: str) -> str:
     raise PathIdError(f"{label} {value!r} is not valid: use {PATH_ID_RULE}.")
 
 
-def require_within(base: Path, path: Path) -> Path:
-    """Return ``path`` if it resolves strictly inside ``base``.
+def _resolve(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise PathIdError(f"{path} cannot be resolved: {exc}") from exc
 
-    Both are resolved, so symlinks and relative parts are followed before the
-    comparison. The unresolved ``path`` is returned so callers keep the same
-    path strings as before.
+
+def require_within(base: Path, path: Path) -> Path:
+    """Return ``path`` if it is not a symlink and resolves strictly inside ``base``.
+
+    Both are resolved, so symlinks and relative parts above ``path`` are
+    followed before the comparison. The unresolved ``path`` is returned so
+    callers keep the same path strings as before.
     """
-    root = base.resolve()
-    resolved = path.resolve()
+    if path.is_symlink():
+        raise PathIdError(f"{path} is a symbolic link.")
+    root = _resolve(base)
+    resolved = _resolve(path)
     if resolved == root or not resolved.is_relative_to(root):
         raise PathIdError(f"{path} is not inside {base}.")
     return path
 
 
-def child_dir(base: Path, name: str, *, label: str) -> Path:
-    """``base / name`` once ``name`` is a valid id and the result stays inside."""
-    return require_within(base, base / require_path_id(name, label=label))
+def child_path(base: Path, name: str, *, label: str) -> Path:
+    """``base / name`` once ``name`` is a valid id and the result is a direct child."""
+    child = require_within(base, base / require_path_id(name, label=label))
+    if _resolve(child).parent != _resolve(base):
+        raise PathIdError(f"{child} is not directly inside {base}.")
+    return child
+
+
+def replace_file_text(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` through a temporary file and a rename.
+
+    A symlink already at ``path`` is replaced by the new file, never written
+    through, and readers never see a partly written file.
+    """
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise

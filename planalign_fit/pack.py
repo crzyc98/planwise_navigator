@@ -29,7 +29,7 @@ from typing import Any, Mapping, Optional, Sequence
 import yaml
 
 from _version import __version__
-from planalign_core.path_ids import PathIdError, require_path_id
+from planalign_core.path_ids import PathIdError, child_path, require_path_id
 from planalign_fit.bands import (
     BandDefinitions,
     DEFERRAL_SEED_INCOME_SEGMENTS,
@@ -403,6 +403,8 @@ def write_pack(
     outside the fingerprint, which covers only what a run consumes.
     """
     destination = Path(output_dir)
+    seeds_dir = destination / SEEDS_DIRNAME
+    seed_paths = {name: seed_path(seeds_dir, name) for name in pack.seed_files}
     if destination.exists() and any(destination.iterdir()):
         if not force:
             raise PackError(
@@ -411,7 +413,6 @@ def write_pack(
             )
         shutil.rmtree(destination)
 
-    seeds_dir = destination / SEEDS_DIRNAME
     seeds_dir.mkdir(parents=True, exist_ok=True)
 
     (destination / MANIFEST_FILENAME).write_text(
@@ -422,7 +423,7 @@ def write_pack(
         _render_fragment(pack), encoding="utf-8"
     )
     for name, text in pack.seed_files.items():
-        (seeds_dir / name).write_text(text, encoding="utf-8")
+        seed_paths[name].write_text(text, encoding="utf-8")
     if report:
         (destination / REPORT_FILENAME).write_text(report, encoding="utf-8")
     if diagnostics is not None:
@@ -433,9 +434,23 @@ def write_pack(
     return destination
 
 
+def seed_path(seeds_dir: Path, name: str) -> Path:
+    """``seeds_dir / name`` once ``name`` is a plain file name directly inside it."""
+    try:
+        return child_path(seeds_dir, name, label="Seed file")
+    except PathIdError as exc:
+        raise PackError(str(exc)) from exc
+
+
 def comment_text(value: object) -> str:
-    """``value`` as text that stays on one ``#`` comment line."""
-    return " ".join(str(value).splitlines())
+    """``value`` as text that stays on one ``#`` comment line.
+
+    Line breaks and other non-printable characters (tab excepted) become
+    spaces, so the generated YAML file always loads.
+    """
+    return "".join(
+        char if char.isprintable() or char == "\t" else " " for char in str(value)
+    )
 
 
 def _render_fragment(pack: ParameterPack) -> str:

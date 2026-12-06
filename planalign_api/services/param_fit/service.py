@@ -11,6 +11,8 @@ from uuid import uuid4
 
 import yaml
 
+from planalign_fit.pack import PackError
+
 from ...models.param_fit import (
     TERMINAL_STATUSES,
     ApplyPreview,
@@ -54,6 +56,10 @@ from .runner import (
 
 logger = logging.getLogger(__name__)
 CANCEL_WAIT_SECONDS = 8.0
+PACK_UNREADABLE = (
+    "This job's parameter pack is missing or unreadable, so its results cannot "
+    "be shown or applied. Run the job again to get a new pack."
+)
 
 # Services are built per request; the check-then-launch of the one-backtest-
 # per-workspace rule must still be atomic across them.
@@ -192,8 +198,17 @@ class ParamFitService:
         self._require_workspace(workspace_id)
         job = self._reconciled(workspace_id, job_id)
         if job.status == "completed":
-            job.result = self._result(job)
+            self._attach_result(job)
         return job
+
+    def _attach_result(self, job: ParamFitJob) -> None:
+        """Add a completed job's result, or say why its pack cannot be read."""
+        try:
+            job.result = self._result(job)
+        except PackError as exc:
+            logger.warning("Param-fit job %s pack is unreadable: %s", job.job_id, exc)
+            job.result = None
+            job.error = JobError(kind="unexpected", message=PACK_UNREADABLE, status=409)
 
     def list_jobs(self, workspace_id: str) -> list[ParamFitJobSummary]:
         self._require_workspace(workspace_id)
