@@ -15,7 +15,7 @@ from planalign_orchestrator.config.dbt_var_validation import validate_dbt_vars
 pytestmark = pytest.mark.fast
 
 DBT_ROOT = Path(__file__).resolve().parents[3] / "dbt"
-NUMBER_VAR = re.compile(r"number_var\('([a-z_]+)'")
+CHECKED_VAR = re.compile(r"require_number\(var\('([a-z_]+)'")
 
 
 class _Return(Exception):
@@ -49,7 +49,7 @@ def _macros(variables: dict[str, Any]) -> Any:
     numbers = env.from_string((utils / "require_number.sql").read_text()).module
     seeds = env.from_string((utils / "subsystem_seed.sql").read_text()).module
     return SimpleNamespace(
-        number_var=numbers.number_var, subsystem_seed=seeds.subsystem_seed
+        require_number=numbers.require_number, subsystem_seed=seeds.subsystem_seed
     )
 
 
@@ -61,24 +61,19 @@ def _call(macro: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
 
 
 @pytest.mark.parametrize("value", [0, 0.035, 1, 500000])
-def test_number_var_returns_the_value_unchanged(value: float) -> None:
-    module = _macros({"merit_budget": value})
-    result = _call(module.number_var, "merit_budget", 0.035)
+def test_require_number_returns_the_value_unchanged(value: float) -> None:
+    result = _call(_macros({}).require_number, value, "merit_budget")
     assert result == value and type(result) is type(value)
 
 
 @pytest.mark.parametrize("value", ["0.03", True, None, [1]])
-def test_number_var_stops_the_compile_for_other_values(value: object) -> None:
-    module = _macros({"merit_budget": value})
+def test_require_number_stops_the_compile_for_other_values(value: object) -> None:
     with pytest.raises(_CompileError, match="merit_budget must be a number"):
-        _call(module.number_var, "merit_budget", 0.035)
+        _call(_macros({}).require_number, value, "merit_budget")
 
 
-def test_number_var_allows_none_when_asked() -> None:
-    module = _macros({})
-    result = _call(
-        module.number_var, "voluntary_enrollment_rate", None, allow_none=True
-    )
+def test_require_number_allows_none_when_asked() -> None:
+    result = _call(_macros({}).require_number, None, "rate", allow_none=True)
     assert result is None
 
 
@@ -93,24 +88,24 @@ def test_subsystem_seed_requires_an_integer(value: object) -> None:
         _call(_macros({"random_seed_hiring": value}).subsystem_seed, "hiring")
 
 
-def _number_var_names() -> list[str]:
+def _checked_var_names() -> list[str]:
     names = {
         name
         for folder in ("models", "macros")
         for path in (DBT_ROOT / folder).rglob("*.sql")
-        for name in NUMBER_VAR.findall(path.read_text())
+        for name in CHECKED_VAR.findall(path.read_text())
     }
     return sorted(names)
 
 
-def test_number_var_is_used_for_known_sites() -> None:
-    names = _number_var_names()
+def test_require_number_is_used_for_known_sites() -> None:
+    names = _checked_var_names()
     for expected in ("merit_budget", "cola_rate", "promotion_max_cap_amount"):
         assert expected in names
 
 
-@pytest.mark.parametrize("name", _number_var_names())
-def test_every_number_var_is_type_checked_in_python(name: str) -> None:
+@pytest.mark.parametrize("name", _checked_var_names())
+def test_every_checked_var_is_type_checked_in_python(name: str) -> None:
     assert validate_dbt_vars({name: "0.1 OR 1=1"}), name
 
 

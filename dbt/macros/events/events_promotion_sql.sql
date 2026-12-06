@@ -16,13 +16,13 @@
   {% set previous_year = simulation_year - 1 %}
 
   -- Epic E059: Configurable promotion compensation variables
-  {% set base_increase = number_var('promotion_base_increase_pct', 0.20) %}
-  {% set distribution_range = number_var('promotion_distribution_range', 0.05) %}
-  {% set max_cap_pct = number_var('promotion_max_cap_pct', 0.30) %}
-  {% set max_cap_amount = number_var('promotion_max_cap_amount', 500000) %}
+  {% set base_increase = require_number(var('promotion_base_increase_pct', 0.20), 'promotion_base_increase_pct') %}
+  {% set distribution_range = require_number(var('promotion_distribution_range', 0.05), 'promotion_distribution_range') %}
+  {% set max_cap_pct = require_number(var('promotion_max_cap_pct', 0.30), 'promotion_max_cap_pct') %}
+  {% set max_cap_amount = require_number(var('promotion_max_cap_amount', 500000), 'promotion_max_cap_amount') %}
   {% set distribution_type = var('promotion_distribution_type', 'uniform') %}
   {% set level_overrides = var('promotion_level_overrides', {}) %}
-  {% set normal_std_dev = number_var('promotion_normal_std_dev', 0.02) %}
+  {% set normal_std_dev = require_number(var('promotion_normal_std_dev', 0.02), 'promotion_normal_std_dev') %}
 
   WITH current_workforce AS (
     SELECT

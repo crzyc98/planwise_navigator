@@ -26,10 +26,10 @@
 
 {%- set yoy_base_deferral_rate -%}
 CASE
-      WHEN aw.current_age < 31 THEN {{ number_var('year_over_year_conversion_deferral_rates_young', 0.03) }}
-      WHEN aw.current_age < 46 THEN {{ number_var('year_over_year_conversion_deferral_rates_mid_career', 0.04) }}
-      WHEN aw.current_age < 56 THEN {{ number_var('year_over_year_conversion_deferral_rates_mature', 0.05) }}
-      ELSE {{ number_var('year_over_year_conversion_deferral_rates_senior', 0.06) }}
+      WHEN aw.current_age < 31 THEN {{ require_number(var('year_over_year_conversion_deferral_rates_young', 0.03), 'year_over_year_conversion_deferral_rates_young') }}
+      WHEN aw.current_age < 46 THEN {{ require_number(var('year_over_year_conversion_deferral_rates_mid_career', 0.04), 'year_over_year_conversion_deferral_rates_mid_career') }}
+      WHEN aw.current_age < 56 THEN {{ require_number(var('year_over_year_conversion_deferral_rates_mature', 0.05), 'year_over_year_conversion_deferral_rates_mature') }}
+      ELSE {{ require_number(var('year_over_year_conversion_deferral_rates_senior', 0.06), 'year_over_year_conversion_deferral_rates_senior') }}
     END
 {%- endset -%}
 
@@ -436,10 +436,10 @@ year_over_year_enrollment_events AS (
     END || ' employee conversion - ' ||
     CAST(ROUND(
       CASE
-        WHEN aw.current_age < 31 THEN {{ number_var('year_over_year_conversion_deferral_rates_young', 0.03) }}
-        WHEN aw.current_age < 46 THEN {{ number_var('year_over_year_conversion_deferral_rates_mid_career', 0.04) }}
-        WHEN aw.current_age < 56 THEN {{ number_var('year_over_year_conversion_deferral_rates_mature', 0.05) }}
-        ELSE {{ number_var('year_over_year_conversion_deferral_rates_senior', 0.06) }}
+        WHEN aw.current_age < 31 THEN {{ require_number(var('year_over_year_conversion_deferral_rates_young', 0.03), 'year_over_year_conversion_deferral_rates_young') }}
+        WHEN aw.current_age < 46 THEN {{ require_number(var('year_over_year_conversion_deferral_rates_mid_career', 0.04), 'year_over_year_conversion_deferral_rates_mid_career') }}
+        WHEN aw.current_age < 56 THEN {{ require_number(var('year_over_year_conversion_deferral_rates_mature', 0.05), 'year_over_year_conversion_deferral_rates_mature') }}
+        ELSE {{ require_number(var('year_over_year_conversion_deferral_rates_senior', 0.06), 'year_over_year_conversion_deferral_rates_senior') }}
       END * 100, 1) AS VARCHAR) || '% deferral' as event_details,
 
     aw.current_compensation as compensation_amount,
@@ -465,21 +465,21 @@ year_over_year_enrollment_events AS (
 
     -- Conversion probability calculation
     (CASE
-      WHEN aw.current_age < 31 THEN {{ number_var('year_over_year_conversion_base_rates_by_age_young', 0.028) }}
-      WHEN aw.current_age < 46 THEN {{ number_var('year_over_year_conversion_base_rates_by_age_mid_career', 0.046) }}
-      WHEN aw.current_age < 56 THEN {{ number_var('year_over_year_conversion_base_rates_by_age_mature', 0.064) }}
-      ELSE {{ number_var('year_over_year_conversion_base_rates_by_age_senior', 0.074) }}
+      WHEN aw.current_age < 31 THEN {{ require_number(var('year_over_year_conversion_base_rates_by_age_young', 0.028), 'year_over_year_conversion_base_rates_by_age_young') }}
+      WHEN aw.current_age < 46 THEN {{ require_number(var('year_over_year_conversion_base_rates_by_age_mid_career', 0.046), 'year_over_year_conversion_base_rates_by_age_mid_career') }}
+      WHEN aw.current_age < 56 THEN {{ require_number(var('year_over_year_conversion_base_rates_by_age_mature', 0.064), 'year_over_year_conversion_base_rates_by_age_mature') }}
+      ELSE {{ require_number(var('year_over_year_conversion_base_rates_by_age_senior', 0.074), 'year_over_year_conversion_base_rates_by_age_senior') }}
     END *
     CASE
-      WHEN aw.current_compensation < 50000 THEN {{ number_var('year_over_year_conversion_income_multipliers_low_income', 0.8) }}
-      WHEN aw.current_compensation < 100000 THEN {{ number_var('year_over_year_conversion_income_multipliers_moderate', 1.0) }}
-      WHEN aw.current_compensation < 200000 THEN {{ number_var('year_over_year_conversion_income_multipliers_high', 1.2) }}
-      ELSE {{ number_var('year_over_year_conversion_income_multipliers_executive', 1.3) }}
+      WHEN aw.current_compensation < 50000 THEN {{ require_number(var('year_over_year_conversion_income_multipliers_low_income', 0.8), 'year_over_year_conversion_income_multipliers_low_income') }}
+      WHEN aw.current_compensation < 100000 THEN {{ require_number(var('year_over_year_conversion_income_multipliers_moderate', 1.0), 'year_over_year_conversion_income_multipliers_moderate') }}
+      WHEN aw.current_compensation < 200000 THEN {{ require_number(var('year_over_year_conversion_income_multipliers_high', 1.2), 'year_over_year_conversion_income_multipliers_high') }}
+      ELSE {{ require_number(var('year_over_year_conversion_income_multipliers_executive', 1.3), 'year_over_year_conversion_income_multipliers_executive') }}
     END *
     CASE
-      WHEN aw.current_tenure < 2 THEN {{ number_var('year_over_year_conversion_tenure_multipliers_new_employee', 0.7) }}
-      WHEN aw.current_tenure < 5 THEN {{ number_var('year_over_year_conversion_tenure_multipliers_established', 1.0) }}
-      ELSE {{ number_var('year_over_year_conversion_tenure_multipliers_veteran', 1.1) }}
+      WHEN aw.current_tenure < 2 THEN {{ require_number(var('year_over_year_conversion_tenure_multipliers_new_employee', 0.7), 'year_over_year_conversion_tenure_multipliers_new_employee') }}
+      WHEN aw.current_tenure < 5 THEN {{ require_number(var('year_over_year_conversion_tenure_multipliers_established', 1.0), 'year_over_year_conversion_tenure_multipliers_established') }}
+      ELSE {{ require_number(var('year_over_year_conversion_tenure_multipliers_veteran', 1.1), 'year_over_year_conversion_tenure_multipliers_veteran') }}
     END) as event_probability,
 
     'year_over_year_voluntary' as event_category
@@ -499,21 +499,21 @@ year_over_year_enrollment_events AS (
     AND {{ var('year_over_year_conversion_enabled', true) }}
     AND (ABS(PLANALIGN_HASH(aw.employee_id || '-yoy-conversion-' || CAST(aw.simulation_year AS VARCHAR))) % 1000) / 1000.0 < (
       CASE
-        WHEN aw.current_age < 31 THEN {{ number_var('year_over_year_conversion_base_rates_by_age_young', 0.028) }}
-        WHEN aw.current_age < 46 THEN {{ number_var('year_over_year_conversion_base_rates_by_age_mid_career', 0.046) }}
-        WHEN aw.current_age < 56 THEN {{ number_var('year_over_year_conversion_base_rates_by_age_mature', 0.064) }}
-        ELSE {{ number_var('year_over_year_conversion_base_rates_by_age_senior', 0.074) }}
+        WHEN aw.current_age < 31 THEN {{ require_number(var('year_over_year_conversion_base_rates_by_age_young', 0.028), 'year_over_year_conversion_base_rates_by_age_young') }}
+        WHEN aw.current_age < 46 THEN {{ require_number(var('year_over_year_conversion_base_rates_by_age_mid_career', 0.046), 'year_over_year_conversion_base_rates_by_age_mid_career') }}
+        WHEN aw.current_age < 56 THEN {{ require_number(var('year_over_year_conversion_base_rates_by_age_mature', 0.064), 'year_over_year_conversion_base_rates_by_age_mature') }}
+        ELSE {{ require_number(var('year_over_year_conversion_base_rates_by_age_senior', 0.074), 'year_over_year_conversion_base_rates_by_age_senior') }}
       END *
       CASE
-        WHEN aw.current_compensation < 50000 THEN {{ number_var('year_over_year_conversion_income_multipliers_low_income', 0.8) }}
-        WHEN aw.current_compensation < 100000 THEN {{ number_var('year_over_year_conversion_income_multipliers_moderate', 1.0) }}
-        WHEN aw.current_compensation < 200000 THEN {{ number_var('year_over_year_conversion_income_multipliers_high', 1.2) }}
-        ELSE {{ number_var('year_over_year_conversion_income_multipliers_executive', 1.3) }}
+        WHEN aw.current_compensation < 50000 THEN {{ require_number(var('year_over_year_conversion_income_multipliers_low_income', 0.8), 'year_over_year_conversion_income_multipliers_low_income') }}
+        WHEN aw.current_compensation < 100000 THEN {{ require_number(var('year_over_year_conversion_income_multipliers_moderate', 1.0), 'year_over_year_conversion_income_multipliers_moderate') }}
+        WHEN aw.current_compensation < 200000 THEN {{ require_number(var('year_over_year_conversion_income_multipliers_high', 1.2), 'year_over_year_conversion_income_multipliers_high') }}
+        ELSE {{ require_number(var('year_over_year_conversion_income_multipliers_executive', 1.3), 'year_over_year_conversion_income_multipliers_executive') }}
       END *
       CASE
-        WHEN aw.current_tenure < 2 THEN {{ number_var('year_over_year_conversion_tenure_multipliers_new_employee', 0.7) }}
-        WHEN aw.current_tenure < 5 THEN {{ number_var('year_over_year_conversion_tenure_multipliers_established', 1.0) }}
-        ELSE {{ number_var('year_over_year_conversion_tenure_multipliers_veteran', 1.1) }}
+        WHEN aw.current_tenure < 2 THEN {{ require_number(var('year_over_year_conversion_tenure_multipliers_new_employee', 0.7), 'year_over_year_conversion_tenure_multipliers_new_employee') }}
+        WHEN aw.current_tenure < 5 THEN {{ require_number(var('year_over_year_conversion_tenure_multipliers_established', 1.0), 'year_over_year_conversion_tenure_multipliers_established') }}
+        ELSE {{ require_number(var('year_over_year_conversion_tenure_multipliers_veteran', 1.1), 'year_over_year_conversion_tenure_multipliers_veteran') }}
       END
     )
 ),
