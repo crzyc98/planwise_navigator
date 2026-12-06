@@ -17,6 +17,7 @@ from planalign_orchestrator.calibration_runner import (
 )
 from planalign_orchestrator.config import SimulationConfig, to_dbt_vars
 from planalign_orchestrator.run_metadata import compute_config_fingerprint
+from tests.helpers.dbt_jinja import require_number
 
 pytestmark = pytest.mark.fast
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,6 +85,7 @@ def test_model_salary_expressions(
     }
     env = Environment()
     env.globals.update(
+        require_number=require_number,
         var=lambda name, default=None: variables.get(name, default),
         simulation_year=year,
         resolve_parameter=lambda *args: (

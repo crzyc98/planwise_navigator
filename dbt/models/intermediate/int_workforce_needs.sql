@@ -23,9 +23,9 @@ WITH simulation_config AS (
   SELECT
     {{ simulation_year }} AS simulation_year,
     '{{ scenario_id }}' AS scenario_id,
-    {{ var('target_growth_rate', 0.03) }} AS target_growth_rate,
-    {{ var('total_termination_rate', 0.12) }} AS experienced_termination_rate,
-    {{ var('new_hire_termination_rate', 0.25) }} AS new_hire_termination_rate,
+    {{ require_number(var('target_growth_rate', 0.03), 'target_growth_rate') }} AS target_growth_rate,
+    {{ require_number(var('total_termination_rate', 0.12), 'total_termination_rate') }} AS experienced_termination_rate,
+    {{ require_number(var('new_hire_termination_rate', 0.25), 'new_hire_termination_rate') }} AS new_hire_termination_rate,
     CURRENT_TIMESTAMP AS calculation_timestamp,
     gen_random_uuid() AS workforce_needs_id
 ),

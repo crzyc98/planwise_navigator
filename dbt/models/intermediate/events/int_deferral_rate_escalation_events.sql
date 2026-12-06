@@ -8,11 +8,11 @@
 {% set prev_year = (simulation_year | int) - 1 %}
 {% set esc_enabled = var('deferral_escalation_enabled', true) %}
 {% set esc_mmdd = var('deferral_escalation_effective_mmdd', '01-01') %}
-{% set esc_rate = var('deferral_escalation_increment', 0.01) %}
-{% set esc_cap = var('deferral_escalation_cap', 0.10) %}
+{% set esc_rate = require_number(var('deferral_escalation_increment', 0.01), 'deferral_escalation_increment') %}
+{% set esc_cap = require_number(var('deferral_escalation_cap', 0.10), 'deferral_escalation_cap') %}
 {% set esc_hire_cutoff = var('deferral_escalation_hire_date_cutoff', none) %}
 {% set require_enrollment = var('deferral_escalation_require_enrollment', true) %}
-{% set first_delay_years = var('deferral_escalation_first_delay_years', 1) %}
+{% set first_delay_years = require_number(var('deferral_escalation_first_delay_years', 1), 'deferral_escalation_first_delay_years') %}
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
 
 /*
@@ -254,7 +254,7 @@ workforce_with_status AS (
     LEFT JOIN {{ ref('stg_census_data') }} oo ON w.employee_id = oo.employee_id
 ),
 
-{% set effective_cap = "CASE WHEN w.is_easy_enroll THEN " ~ var('easy_enroll_escalation_cap', 0.10) ~ " ELSE w.deferral_escalation_cap END"
+{% set effective_cap = "CASE WHEN w.is_easy_enroll THEN " ~ require_number(var('easy_enroll_escalation_cap', 0.10), 'easy_enroll_escalation_cap') ~ " ELSE w.deferral_escalation_cap END"
   if var('easy_enroll_enabled', true) else 'w.deferral_escalation_cap' %}
 
 -- Apply parameter-driven eligibility rules

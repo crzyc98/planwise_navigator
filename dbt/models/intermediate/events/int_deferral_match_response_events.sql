@@ -22,7 +22,7 @@
 {# Pre-computed match-maximizing rate from Python export (avoids Jinja scoping issues).
    Feature 102: reads the always-on `employer_match_max_deferral_rate` ceiling directly
    (the former `deferral_match_response_match_max_rate` alias was a redundant copy of it). #}
-{% set precomputed_match_max = var('employer_match_max_deferral_rate', none) %}
+{% set precomputed_match_max = require_number(var('employer_match_max_deferral_rate', none), 'employer_match_max_deferral_rate', allow_none=true) %}
 {% set match_tiers = var('match_tiers', [
     {'employee_min': 0.00, 'employee_max': 0.03, 'match_rate': 1.00},
     {'employee_min': 0.03, 'employee_max': 0.05, 'match_rate': 0.50}

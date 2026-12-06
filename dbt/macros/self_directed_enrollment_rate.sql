@@ -60,7 +60,7 @@ LEAST(1.0, ({{ below_default_share(auto_default, tiers) }})
                                       employee_id, simulation_year, upward_enabled=true,
                                       auto_default=none, age='NULL', income='NULL') %}
   {%- set ae_enabled = var('auto_enrollment_enabled', true) -%}
-  {%- set auto_default = auto_default if auto_default is not none else var('auto_enrollment_default_deferral_rate', 0.02) -%}
+  {%- set auto_default = auto_default if auto_default is not none else require_number(var('auto_enrollment_default_deferral_rate', 0.02), 'auto_enrollment_default_deferral_rate') -%}
   {%- set tiers = var('below_default_share_tiers', [{'max_auto_enroll_default_rate': 0.03, 'share': 0.10}, {'max_auto_enroll_default_rate': none, 'share': 0.15}]) -%}
   {%- set active = ae_enabled and tiers | selectattr('share', 'gt', 0) | list | length > 0 -%}
   {%- set share = '(' ~ below_default_share(auto_default, tiers) ~ ')' -%}
@@ -75,7 +75,7 @@ CASE
   {%- endif %}
   {%- if upward_enabled or downward %}
   {{ match_magnet_snap(magnet_rate, ceiling, magnet_random,
-    var('enrollment_match_magnet_enabled', true), var('enrollment_match_magnet_probability', 0.45),
+    var('enrollment_match_magnet_enabled', true), require_number(var('enrollment_match_magnet_probability', 0.45), 'enrollment_match_magnet_probability'),
     downward_enabled=downward, auto_default=auto_default, upward_enabled=upward_enabled) }}
   {%- else %}
   {{ magnet_rate }}

@@ -8,12 +8,12 @@
 {# Issue #652: flat new-hire opt-out rate. Unset keeps the demographic model
    for everyone. When set it applies to hire-year new hires only; continuing
    employees stay on opt_out_rates.target and its demographic multipliers. #}
-{% set flat_new_hire_opt_out_rate = var('new_hire_opt_out_rate', none) %}
+{% set flat_new_hire_opt_out_rate = require_number(var('new_hire_opt_out_rate', none), 'new_hire_opt_out_rate', allow_none=true) %}
 
 {# Issue #652: upward-only deferral spread. 0 disables it. The year-over-year
    table below is coarser than the voluntary one -- four age bands, no income
    dimension -- so it clusters hardest of the three sites. #}
-{% set deferral_spread_max_lift = var('deferral_spread_max_lift', 4) %}
+{% set deferral_spread_max_lift = require_number(var('deferral_spread_max_lift', 4), 'deferral_spread_max_lift') %}
 
 {# #1227: acquired groups whose members enter already deferring
    (acquisitions_with_starting_participation). In the year a member enters the
@@ -34,7 +34,7 @@ CASE
 {%- endset -%}
 
 {# YoY has no upward magnet. Resolve its ceiling only for the new downward rule. #}
-{% set yoy_ceiling = namespace(rate=var('employer_match_max_deferral_rate', none)) %}
+{% set yoy_ceiling = namespace(rate=require_number(var('employer_match_max_deferral_rate', none), 'employer_match_max_deferral_rate', allow_none=true)) %}
 {% if yoy_ceiling.rate is none %}
   {% set yoy_ceiling.rate = 0.0 %}
   {% for tier in var('match_tiers', [
@@ -446,7 +446,7 @@ year_over_year_enrollment_events AS (
     NULL as previous_compensation,
 
     -- Conservative deferral rates for year-over-year conversions
-    GREATEST(0.01, LEAST({{ var('voluntary_max_deferral_rate', 0.15) }},
+    GREATEST(0.01, LEAST({{ require_number(var('voluntary_max_deferral_rate', 0.15), 'voluntary_max_deferral_rate') }},
     {{ self_directed_enrollment_rate(
       deferral_spread(yoy_base_deferral_rate, yoy_spread_random, deferral_spread_max_lift),
       yoy_match_ceiling, yoy_magnet_random, 'aw.employee_id', 'aw.simulation_year',
@@ -573,7 +573,7 @@ opt_out_candidates AS (
     efo.*,
     -- Ordered average: an unordered DOUBLE window sum depends on thread order
     -- and made event_probability differ in the last digit between identical runs.
-    LEAST(1.0, {{ var('opt_out_rate_target', 0.09) }} * COALESCE(
+    LEAST(1.0, {{ require_number(var('opt_out_rate_target', 0.09), 'opt_out_rate_target') }} * COALESCE(
       optout_weight / NULLIF(AVG(optout_weight ORDER BY employee_id) OVER (
         PARTITION BY simulation_year, is_hire_year_new_hire
           {{ acquisition_cohort('employee_id') }}
@@ -591,9 +591,9 @@ opt_out_events AS (
     CASE
       WHEN efo.is_reenrollment_sweep AND EXTRACT(YEAR FROM efo.employee_hire_date) < efo.simulation_year
         THEN GREATEST(CAST((efo.simulation_year || '-06-15 14:00:00') AS TIMESTAMP),
-          efo.plan_eligibility_date + INTERVAL '{{ var("auto_enrollment_opt_out_grace_period", 30) }}' DAY)
+          efo.plan_eligibility_date + INTERVAL '{{ require_number(var("auto_enrollment_opt_out_grace_period", 30), "auto_enrollment_opt_out_grace_period") }}' DAY)
       WHEN EXTRACT(YEAR FROM efo.employee_hire_date) = efo.simulation_year
-        THEN CAST(efo.plan_eligibility_date + efo.auto_enrollment_window_days * INTERVAL '1 day' + INTERVAL '{{ var("auto_enrollment_opt_out_grace_period", 30) }}' DAY AS TIMESTAMP)
+        THEN CAST(efo.plan_eligibility_date + efo.auto_enrollment_window_days * INTERVAL '1 day' + INTERVAL '{{ require_number(var("auto_enrollment_opt_out_grace_period", 30), "auto_enrollment_opt_out_grace_period") }}' DAY AS TIMESTAMP)
       ELSE CAST((efo.simulation_year || '-06-15 14:00:00') AS TIMESTAMP)
     END as effective_date,
 
@@ -895,7 +895,7 @@ SELECT
   CASE WHEN package_rate IS NOT NULL
     THEN 'Easy Enroll: original_channel=' || event_category
       || '; package_rate=' || CAST(package_rate AS VARCHAR)
-      || '; escalation_cap={{ var("easy_enroll_escalation_cap", 0.10) }}; ' || event_details
+      || '; escalation_cap={{ require_number(var("easy_enroll_escalation_cap", 0.10), "easy_enroll_escalation_cap") }}; ' || event_details
     ELSE event_details
   END AS event_details,
   {% else %}
@@ -922,7 +922,7 @@ SELECT
   {% endif %}
   diagnostics.optout_candidate_count,
   diagnostics.optout_realized_count,
-  {{ var('opt_out_rate_target', 0.09) }}::DOUBLE AS optout_target_rate,
+  {{ require_number(var('opt_out_rate_target', 0.09), 'opt_out_rate_target') }}::DOUBLE AS optout_target_rate,
   -- Event sourcing metadata for audit trail
   ROW_NUMBER() OVER (PARTITION BY employee_id, simulation_year ORDER BY effective_date, event_type) as event_sequence,
   CURRENT_TIMESTAMP as created_at,

@@ -7,12 +7,12 @@
 {% set employer_match_status = var('employer_match_status', 'deferral_based') %}
 {# Always-on deferral_based ceiling: the formula-derived var (exported whenever a #}
 {# match is configured); falls back to the configured match_tiers below when unset. #}
-{% set precomputed_match_max = var('employer_match_max_deferral_rate', none) %}
+{% set precomputed_match_max = require_number(var('employer_match_max_deferral_rate', none), 'employer_match_max_deferral_rate', allow_none=true) %}
 {% set match_tiers = var('match_tiers', [
     {'employee_min': 0.00, 'employee_max': 0.03, 'match_rate': 1.00},
     {'employee_min': 0.03, 'employee_max': 0.05, 'match_rate': 0.50}
 ]) %}
-{% set voluntary_max_deferral_rate = var('voluntary_max_deferral_rate', 0.15) %}
+{% set voluntary_max_deferral_rate = require_number(var('voluntary_max_deferral_rate', 0.15), 'voluntary_max_deferral_rate') %}
 
 {# Issue #652: flat new-hire voluntary enrollment rate.
    Unset (none) keeps the demographic model for everyone -- this is what makes
@@ -22,7 +22,7 @@
 {% set flat_new_hire_voluntary_rate = require_number(var('voluntary_enrollment_rate', none), 'voluntary_enrollment_rate', allow_none=true) %}
 
 {# Issue #652: upward-only deferral spread. 0 disables it. #}
-{% set deferral_spread_max_lift = var('deferral_spread_max_lift', 4) %}
+{% set deferral_spread_max_lift = require_number(var('deferral_spread_max_lift', 4), 'deferral_spread_max_lift') %}
 
 {# Scalar ceiling used only for deferral_based mode; other modes resolve per-employee. #}
 {% if precomputed_match_max is not none %}
@@ -68,7 +68,7 @@ WITH parameter_rows AS (
 {% else %}
   SELECT
     '{{ var('plan_design_id', 'default') }}'::VARCHAR AS plan_design_id,
-    {{ var('auto_enrollment_default_deferral_rate', 0.02) }}::DECIMAL(10,6) AS auto_enrollment_default_deferral_rate
+    {{ require_number(var('auto_enrollment_default_deferral_rate', 0.02), 'auto_enrollment_default_deferral_rate') }}::DECIMAL(10,6) AS auto_enrollment_default_deferral_rate
 {% endif %}
 ),
 
@@ -136,7 +136,7 @@ eligible_employees AS (
     aw.*,
     assignment.plan_design_id,
     COALESCE(parameters.auto_enrollment_default_deferral_rate,
-      {{ var('auto_enrollment_default_deferral_rate', 0.02) }}) AS auto_enrollment_default_deferral_rate,
+      {{ require_number(var('auto_enrollment_default_deferral_rate', 0.02), 'auto_enrollment_default_deferral_rate') }}) AS auto_enrollment_default_deferral_rate,
     eligibility.plan_eligibility_date,
     COALESCE(ces.is_currently_enrolled, false) as is_currently_enrolled,
     COALESCE(ces.ever_opted_out, false) as ever_opted_out

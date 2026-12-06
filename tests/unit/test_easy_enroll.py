@@ -8,6 +8,7 @@ import duckdb
 from jinja2 import Environment, StrictUndefined
 from jinja2.nativetypes import NativeEnvironment
 import pytest
+from tests.helpers.dbt_jinja import require_number
 
 pytestmark = pytest.mark.fast
 DBT = Path(__file__).resolve().parents[2] / "dbt"
@@ -45,7 +46,12 @@ def _macros(**variables: Any) -> EasyEnrollMacros:
         EasyEnrollMacros,
         NativeEnvironment(undefined=StrictUndefined)
         .from_string(_macro_source())
-        .make_module({"var": lambda name, default=None: variables.get(name, default)}),
+        .make_module(
+            {
+                "require_number": require_number,
+                "var": lambda name, default=None: variables.get(name, default),
+            }
+        ),
     )
 
 
@@ -55,6 +61,7 @@ def _render_sql(source: str, **variables: Any) -> str:
         Environment(undefined=StrictUndefined)
         .from_string(_macro_source() + source)
         .render(
+            require_number=require_number,
             var=lambda name, default=None: variables.get(name, default),
             ref=lambda name: name,
             config=lambda **kwargs: "",
@@ -631,6 +638,7 @@ def test_disabled_escalation_keeps_empty_schema_without_dependencies() -> None:
         Environment(undefined=StrictUndefined)
         .from_string(source)
         .render(
+            require_number=require_number,
             var=lambda name, default=None: {
                 "simulation_year": 2025,
                 "deferral_escalation_enabled": False,

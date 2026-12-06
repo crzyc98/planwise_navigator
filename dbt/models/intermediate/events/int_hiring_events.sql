@@ -160,7 +160,7 @@ new_hire_assignments AS (
     -- of each cohort for a 20 hrs/week schedule; NULL means full-time (40 hrs/wk)
     CASE
       WHEN ABS(MOD(PLANALIGN_HASH(CONCAT(CAST(hwa.hire_sequence_num AS VARCHAR), '_pt_', CAST({{ simulation_year }} AS VARCHAR), '_seed_', '{{ subsystem_seed('hiring') }}'))::DOUBLE, 1000000.0)) / 1000000.0
-           < {{ var('part_time_new_hire_pct', 0.0) }}
+           < {{ require_number(var('part_time_new_hire_pct', 0.0), 'part_time_new_hire_pct') }}
       THEN 20.0::DECIMAL(5,2)
       ELSE NULL::DECIMAL(5,2)
     END AS scheduled_hours_per_week

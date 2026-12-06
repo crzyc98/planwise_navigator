@@ -11,9 +11,9 @@
 
 {% set simulation_year = var('simulation_year') %}
 {% set start_year = var('start_year', 2025) | int %}
-{% set promotion_rate_multiplier = var('promotion_rate_multiplier', 1.0) %}
+{% set promotion_rate_multiplier = require_number(var('promotion_rate_multiplier', 1.0), 'promotion_rate_multiplier') %}
 {% set scenario_id = var('scenario_id', 'default') %}
-{% set hire_pay_ratio = var('hire_pay_ratio', none) %}
+{% set hire_pay_ratio = require_number(var('hire_pay_ratio', none), 'hire_pay_ratio', allow_none=true) %}
 
 WITH workforce_needs_summary AS (
   SELECT *
@@ -338,7 +338,7 @@ compensation_planning AS (
      (jlm.max_compensation - jlm.min_compensation) *
      COALESCE({{ resolve_parameter('jlm.level_id', 'HIRE', 'compensation_percentile', simulation_year) }}, 0.50) *
      COALESCE({{ resolve_parameter('jlm.level_id', 'HIRE', 'market_adjustment_multiplier', simulation_year) }}, 1.0) *
-     (1 + {{ var('market_scenario_adjustment', 0) }} / 100.0)
+     (1 + {{ require_number(var('market_scenario_adjustment', 0), 'market_scenario_adjustment') }} / 100.0)
     ) {{ new_hire_salary_index() }} AS DOUBLE) AS new_hire_avg_compensation,
     {%- else -%}
     -- Fixed to start-year staff pay, so only hire pay growth moves it after that.

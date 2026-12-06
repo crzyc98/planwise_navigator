@@ -6,6 +6,7 @@ from pathlib import Path
 import duckdb
 import pytest
 from jinja2 import Environment
+from tests.helpers.dbt_jinja import require_number
 
 pytestmark = pytest.mark.fast
 DBT = Path(__file__).resolve().parents[1] / "dbt"
@@ -14,6 +15,7 @@ DBT = Path(__file__).resolve().parents[1] / "dbt"
 def render_hiring(year: int, seed: int = 42, legacy: bool = False) -> str:
     env = Environment()
     env.globals.update(
+        require_number=require_number,
         var=lambda name, default=None: {
             "simulation_year": year,
             "new_hire_age_distribution": [
@@ -120,6 +122,7 @@ def test_new_hire_terminations_follow_distributed_hires(year: int) -> None:
             Environment()
             .from_string(source)
             .render(
+                require_number=require_number,
                 var=lambda name, default=None: (
                     year if name == "simulation_year" else default
                 ),

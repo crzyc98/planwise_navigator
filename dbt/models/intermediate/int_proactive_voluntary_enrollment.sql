@@ -7,12 +7,12 @@
 {% set employer_match_status = var('employer_match_status', 'deferral_based') %}
 {# Always-on deferral_based ceiling: the formula-derived var (exported whenever a #}
 {# match is configured); falls back to the configured match_tiers below when unset. #}
-{% set precomputed_match_max = var('employer_match_max_deferral_rate', none) %}
+{% set precomputed_match_max = require_number(var('employer_match_max_deferral_rate', none), 'employer_match_max_deferral_rate', allow_none=true) %}
 {% set match_tiers = var('match_tiers', [
     {'employee_min': 0.00, 'employee_max': 0.03, 'match_rate': 1.00},
     {'employee_min': 0.03, 'employee_max': 0.05, 'match_rate': 0.50}
 ]) %}
-{% set voluntary_max_deferral_rate = var('voluntary_max_deferral_rate', 0.15) %}
+{% set voluntary_max_deferral_rate = require_number(var('voluntary_max_deferral_rate', 0.15), 'voluntary_max_deferral_rate') %}
 
 {# Issue #652: when the analyst sets a flat new-hire voluntary rate, this model
    must contribute NO enrollment decision. Historically new hires were drawn
@@ -22,7 +22,7 @@
 {% set flat_new_hire_voluntary_rate = require_number(var('voluntary_enrollment_rate', none), 'voluntary_enrollment_rate', allow_none=true) %}
 
 {# Issue #652: upward-only deferral spread. 0 disables it. #}
-{% set deferral_spread_max_lift = var('deferral_spread_max_lift', 4) %}
+{% set deferral_spread_max_lift = require_number(var('deferral_spread_max_lift', 4), 'deferral_spread_max_lift') %}
 
 {# Scalar ceiling used only for deferral_based mode; other modes resolve per-employee. #}
 {% if precomputed_match_max is not none %}
@@ -111,8 +111,8 @@ parameter_rows AS (
 {% else %}
   SELECT
     '{{ var('plan_design_id', 'default') }}'::VARCHAR AS plan_design_id,
-    {{ var('auto_enrollment_default_deferral_rate', 0.02) }}::DECIMAL(10,6) AS auto_enrollment_default_deferral_rate,
-    {{ var('auto_enrollment_window_days', 45) }}::INTEGER AS auto_enrollment_window_days,
+    {{ require_number(var('auto_enrollment_default_deferral_rate', 0.02), 'auto_enrollment_default_deferral_rate') }}::DECIMAL(10,6) AS auto_enrollment_default_deferral_rate,
+    {{ require_number(var('auto_enrollment_window_days', 45), 'auto_enrollment_window_days') }}::INTEGER AS auto_enrollment_window_days,
     '{{ var('auto_enrollment_scope', 'all_eligible_employees') }}'::VARCHAR AS auto_enrollment_scope
 {% endif %}
 ),
@@ -185,9 +185,9 @@ auto_enrollment_window_calculation AS (
 
     -- Calculate proactive voluntary enrollment window (days 7-35 of auto-enrollment window)
     (plan_eligibility_date +
-     INTERVAL '{{ var("proactive_enrollment_min_days", 7) }}' DAY) as proactive_window_start,
+     INTERVAL '{{ require_number(var("proactive_enrollment_min_days", 7), "proactive_enrollment_min_days") }}' DAY) as proactive_window_start,
     (plan_eligibility_date +
-     INTERVAL '{{ var("proactive_enrollment_max_days", 35) }}' DAY) as proactive_window_end,
+     INTERVAL '{{ require_number(var("proactive_enrollment_max_days", 35), "proactive_enrollment_max_days") }}' DAY) as proactive_window_end,
 
     -- Auto-enrollment execution date (if no voluntary enrollment)
     (plan_eligibility_date + auto_enrollment_window_days * INTERVAL '1 day') as auto_enrollment_deadline
