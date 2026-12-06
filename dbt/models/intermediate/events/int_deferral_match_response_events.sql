@@ -9,13 +9,13 @@
 
 {# E058: Match-responsive deferral adjustment configuration #}
 {% set mr_enabled = var('deferral_match_response_enabled', false) %}
-{% set upward_participation = var('deferral_match_response_upward_participation_rate', 0.40) %}
-{% set upward_maximize = var('deferral_match_response_upward_maximize_rate', 0.60) %}
-{% set upward_partial_factor = var('deferral_match_response_upward_partial_factor', 0.50) %}
+{% set upward_participation = number_var('deferral_match_response_upward_participation_rate', 0.40) %}
+{% set upward_maximize = number_var('deferral_match_response_upward_maximize_rate', 0.60) %}
+{% set upward_partial_factor = number_var('deferral_match_response_upward_partial_factor', 0.50) %}
 {% set downward_enabled = var('deferral_match_response_downward_enabled', true) %}
-{% set downward_participation = var('deferral_match_response_downward_participation_rate', 0.15) %}
-{% set downward_reduce_max = var('deferral_match_response_downward_reduce_to_max_rate', 0.70) %}
-{% set downward_partial_factor = var('deferral_match_response_downward_partial_factor', 0.50) %}
+{% set downward_participation = number_var('deferral_match_response_downward_participation_rate', 0.15) %}
+{% set downward_reduce_max = number_var('deferral_match_response_downward_reduce_to_max_rate', 0.70) %}
+{% set downward_partial_factor = number_var('deferral_match_response_downward_partial_factor', 0.50) %}
 
 {# Match configuration #}
 {% set employer_match_status = var('employer_match_status', 'deferral_based') %}
