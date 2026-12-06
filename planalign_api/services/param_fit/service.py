@@ -231,7 +231,15 @@ class ParamFitService:
         path = report_path(pack_dir, kind) if job.status == "completed" else None
         if path is None:
             raise ParamFitError(404, f"no {kind} report for this job")
-        return path.read_text(encoding="utf-8")
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            logger.warning(
+                "Param-fit job %s %s report is unreadable: %s", job_id, kind, exc
+            )
+            raise ParamFitError(
+                409, f"this job's {kind} report cannot be read"
+            ) from exc
 
     # -- apply ---------------------------------------------------------------
 

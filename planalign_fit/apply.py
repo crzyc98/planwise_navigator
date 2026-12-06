@@ -37,6 +37,7 @@ from planalign_fit.pack import (
     comment_text,
     deep_merge,
     load_pack,
+    pack_errors,
     seed_path,
     verify_pack,
     _fingerprint,
@@ -111,9 +112,9 @@ def provenance_block(
 
 def _current_backtest(pack: ParameterPack, pack_dir: Path) -> dict[str, Any] | None:
     path = pack_dir / "backtest" / "scorecard.json"
-    if not path.is_file():
-        return None
     try:
+        if not path.is_file():
+            return None
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
@@ -166,8 +167,29 @@ def apply_pack(
 
     A pack whose files no longer match its recorded fingerprint is refused
     unless ``allow_unverified`` is set; the result then reports
-    ``fingerprint_verified=False``.
+    ``fingerprint_verified=False``. Every problem with the pack, the base
+    config or seeds, or the files written raises ``PackError``.
     """
+    with pack_errors(f"applying the parameter pack in {pack_dir}"):
+        return _apply_pack(
+            Path(pack_dir),
+            Path(base_config),
+            workdir=workdir,
+            project_root=dbt_root or DBT_ROOT,
+            seeds_root=seeds_root,
+            allow_unverified=allow_unverified,
+        )
+
+
+def _apply_pack(
+    pack_dir: Path,
+    base_config: Path,
+    *,
+    workdir: Optional[Path],
+    project_root: Path,
+    seeds_root: Optional[Path],
+    allow_unverified: bool,
+) -> AppliedPack:
     pack = load_pack(pack_dir)
     verified = verify_pack(pack)
     if not verified:
@@ -178,16 +200,19 @@ def apply_pack(
         if workdir
         else pack_workdir(DEFAULT_WORKDIR, pack.manifest.pack_id)
     )
-    project_root = dbt_root or DBT_ROOT
     base_seeds = seeds_root or project_root / SEEDS_DIRNAME
     # Everything that can refuse the pack runs before the first write.
-    config_text = _render_effective_config(pack, Path(base_config), Path(pack_dir))
+    config_text = _render_effective_config(pack, base_config, pack_dir)
     _check_seed_names(pack, base_seeds)
     config_path, overlay = _plan_targets(root)
 
-    root.mkdir(parents=True, exist_ok=True)
-    replace_file_text(config_path, config_text)
-    _build_overlay_project(pack, overlay, project_root, base_seeds)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        replace_file_text(config_path, config_text)
+        _build_overlay_project(pack, overlay, project_root, base_seeds)
+    except OSError as exc:
+        reason = exc.strerror or type(exc).__name__
+        raise PackError(f"Could not write the run inputs in {root}: {reason}") from exc
 
     return AppliedPack(
         manifest=pack.manifest,
@@ -222,7 +247,13 @@ def _check_seed_names(pack: ParameterPack, base_seeds: Path) -> None:
     for name in pack.seed_names():
         if not is_path_id(name):
             raise PackError(f"Pack seed name {name!r} is not a plain file name.")
-        if not (base_seeds / name).is_file():
+        try:
+            present = (base_seeds / name).is_file()
+        except OSError as exc:
+            raise PackError(
+                f"Base seed '{name}' in {base_seeds} cannot be read: {exc.strerror}"
+            ) from exc
+        if not present:
             raise PackError(
                 f"Pack seed '{name}' has no counterpart in {base_seeds}. "
                 "The pack was fitted against a different seed set."
@@ -247,11 +278,7 @@ def _handle_unverified(pack: ParameterPack, allow_unverified: bool) -> None:
 def _render_effective_config(
     pack: ParameterPack, base_config: Path, pack_dir: Path
 ) -> str:
-    if not base_config.is_file():
-        raise PackError(f"Base config not found: {base_config}")
-    with base_config.open("r", encoding="utf-8") as handle:
-        base = yaml.safe_load(handle) or {}
-
+    base = _read_base_config(base_config)
     effective = deep_merge(base, pack.config_fragment)
     effective["param_pack"] = provenance_block(
         pack.manifest, pack=pack, pack_dir=pack_dir
@@ -263,6 +290,19 @@ def _render_effective_config(
         "the command instead.\n"
     )
     return header + yaml.safe_dump(effective, default_flow_style=False, sort_keys=False)
+
+
+def _read_base_config(base_config: Path) -> dict[str, Any]:
+    try:
+        if not base_config.is_file():
+            raise PackError(f"Base config not found: {base_config}")
+        with base_config.open("r", encoding="utf-8") as handle:
+            base = yaml.safe_load(handle) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise PackError(f"Base config {base_config} cannot be read: {exc}") from exc
+    if not isinstance(base, dict):
+        raise PackError(f"Base config {base_config} must be a mapping of settings.")
+    return base
 
 
 def _build_overlay_project(
@@ -279,10 +319,27 @@ def _build_overlay_project(
         seeds.unlink()
     if seeds.exists():
         shutil.rmtree(seeds)
-    shutil.copytree(base_seeds, seeds)
+    _copy_base_seeds(base_seeds, seeds)
 
     for name, text in pack.seed_files.items():
         seed_path(seeds, name).write_text(text, encoding="utf-8")
+
+
+def _copy_base_seeds(base_seeds: Path, seeds: Path) -> None:
+    """Copy the base seed set, naming the first seed file that cannot be copied."""
+    try:
+        shutil.copytree(base_seeds, seeds)
+    except shutil.Error as exc:
+        failures = exc.args[0] if exc.args and isinstance(exc.args[0], list) else []
+        source = Path(failures[0][0]).name if failures else str(base_seeds)
+        raise PackError(
+            f"Base seed '{source}' in {base_seeds} cannot be copied; check that it "
+            "exists and is not a broken link."
+        ) from exc
+    except OSError as exc:
+        raise PackError(
+            f"Base seeds in {base_seeds} cannot be copied: {exc.strerror}"
+        ) from exc
 
 
 def _link(source: Path, destination: Path) -> None:

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
+import sys
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +35,8 @@ from planalign_fit.pack import (
     _render_fragment,
     comment_text,
     load_pack,
+    pack_errors,
+    verify_pack,
     write_pack,
 )
 from planalign_orchestrator.logger import ProductionLogger
@@ -74,6 +79,17 @@ REJECTED_IDS = [
     7,
 ]
 SEED = "config_seed.csv"
+# parameters.yaml texts that load as YAML but cannot be fingerprinted exactly.
+UNFINGERPRINTABLE_FRAGMENTS = [
+    "start: 2025-01-01\n",
+    "1: a\nb: c\n",
+    "1: a\n",
+    "rate: .nan\n",
+]
+needs_permissions = pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs POSIX permissions enforced for the current user",
+)
 
 
 def _manifest(pack_id: str = "pack", **changes: object) -> PackManifest:
@@ -202,12 +218,53 @@ class TestPackManifestId:
         assert reason in str(raised.value)
         assert str(tmp_path) not in str(raised.value)
 
+    @pytest.mark.parametrize("text", UNFINGERPRINTABLE_FRAGMENTS)
+    def test_a_fragment_that_cannot_be_fingerprinted_raises_pack_error(
+        self, tmp_path: Path, text: str
+    ) -> None:
+        pack_dir = write_pack(_pack(), tmp_path / "pack")
+        (pack_dir / "parameters.yaml").write_text(text, encoding="utf-8")
+        with pytest.raises(PackError, match="must map text keys"):
+            load_pack(pack_dir)
+
+    def test_a_written_pack_still_verifies(self, tmp_path: Path) -> None:
+        assert verify_pack(load_pack(write_pack(_pack(), tmp_path / "pack")))
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [("snapshot_years", 5), ("fingerprint", 7), ("sources", [1])],
+    )
+    def test_manifest_fields_of_the_wrong_type_raise_pack_error(
+        self, tmp_path: Path, field: str, value: object
+    ) -> None:
+        pack_dir = write_pack(_pack(), tmp_path / "pack")
+        manifest_path = pack_dir / "manifest.json"
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        payload[field] = value
+        manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(PackError, match="Corrupt manifest"):
+            load_pack(pack_dir)
+
+    @needs_permissions
+    @pytest.mark.parametrize("folder", [".", "seeds"])
+    def test_a_folder_without_access_raises_pack_error(
+        self, tmp_path: Path, folder: str
+    ) -> None:
+        pack_dir = write_pack(_pack(), tmp_path / "pack")
+        locked = pack_dir / folder
+        locked.chmod(0o600)
+        try:
+            with pytest.raises(PackError, match="cannot be read"):
+                load_pack(pack_dir)
+        finally:
+            locked.chmod(0o755)
+
     def test_a_fragment_that_is_not_a_mapping_raises_pack_error(
         self, tmp_path: Path
     ) -> None:
         pack_dir = write_pack(_pack(), tmp_path / "pack")
         (pack_dir / "parameters.yaml").write_text("- a\n- b\n", encoding="utf-8")
-        with pytest.raises(PackError, match="must map config keys"):
+        with pytest.raises(PackError, match="must map text keys"):
             load_pack(pack_dir)
 
     def test_valid_pack_round_trips(self, tmp_path: Path) -> None:
@@ -342,6 +399,50 @@ class TestApplyPack:
         assert overlay_seed.read_text(encoding="utf-8") == "value\n2\n"
         assert shared.read_text(encoding="utf-8") == "value\n1\n"
 
+    def test_a_broken_link_in_the_base_seeds_raises_pack_error(
+        self, project: dict[str, Path], tmp_path: Path
+    ) -> None:
+        (project["dbt_root"] / "seeds" / "other.csv").symlink_to(tmp_path / "gone")
+        with pytest.raises(PackError, match="Base seed 'other.csv'"):
+            apply_pack(
+                project["pack_dir"],
+                project["config"],
+                workdir=tmp_path / "run",
+                dbt_root=project["dbt_root"],
+            )
+
+    @pytest.mark.parametrize("text", ["- a\n", "a: [1\n"])
+    def test_an_unusable_base_config_raises_pack_error(
+        self, project: dict[str, Path], tmp_path: Path, text: str
+    ) -> None:
+        project["config"].write_text(text, encoding="utf-8")
+        with pytest.raises(PackError, match="Base config"):
+            apply_pack(
+                project["pack_dir"],
+                project["config"],
+                workdir=tmp_path / "run",
+                dbt_root=project["dbt_root"],
+            )
+        assert not (tmp_path / "run").exists()
+
+    @needs_permissions
+    def test_a_workdir_that_cannot_be_written_raises_pack_error(
+        self, project: dict[str, Path], tmp_path: Path
+    ) -> None:
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        locked.chmod(0o500)
+        try:
+            with pytest.raises(PackError, match="Could not write the run inputs"):
+                apply_pack(
+                    project["pack_dir"],
+                    project["config"],
+                    workdir=locked / "run",
+                    dbt_root=project["dbt_root"],
+                )
+        finally:
+            locked.chmod(0o755)
+
     def test_a_seed_set_mismatch_leaves_nothing_behind(
         self, project: dict[str, Path], tmp_path: Path
     ) -> None:
@@ -362,6 +463,44 @@ class TestApplyPack:
         (tmp_path / "link").symlink_to(tmp_path.parent, target_is_directory=True)
         with pytest.raises(PackError):
             pack_workdir(tmp_path, "link")
+
+
+class TestPackErrorsBackstop:
+    @pytest.mark.parametrize(
+        "error", [OSError("disk"), ValueError("v"), TypeError("t")]
+    )
+    def test_file_and_data_errors_become_pack_errors_and_are_logged(
+        self, error: Exception, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.ERROR, logger="planalign_fit.pack"):
+            with pytest.raises(PackError, match="while doing the thing") as raised:
+                with pack_errors("doing the thing"):
+                    raise error
+        assert raised.value.__cause__ is error
+        assert caplog.records[0].exc_info is not None
+
+    def test_pack_errors_pass_through_unchanged(self) -> None:
+        original = PackError("specific")
+        with pytest.raises(PackError) as raised:
+            with pack_errors("doing the thing"):
+                raise original
+        assert raised.value is original
+
+    def test_other_errors_are_not_converted(self) -> None:
+        with pytest.raises(KeyError):
+            with pack_errors("doing the thing"):
+                raise KeyError("bug")
+
+    @needs_permissions
+    def test_write_pack_reports_an_unwritable_destination(self, tmp_path: Path) -> None:
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        locked.chmod(0o500)
+        try:
+            with pytest.raises(PackError, match="Could not write the pack"):
+                write_pack(_pack(), locked / "pack")
+        finally:
+            locked.chmod(0o755)
 
 
 class TestBacktestIds:
@@ -459,6 +598,29 @@ class TestCommands:
         assert result.exit_code == 2, result.output
         assert "not valid YAML" in " ".join(result.output.split())
         assert result.exception is None or isinstance(result.exception, SystemExit)
+
+    def test_simulate_reports_an_unfingerprintable_pack_cleanly(
+        self, project: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "iso.duckdb"))
+        (project["pack_dir"] / "parameters.yaml").write_text(
+            "start: 2025-01-01\n", "utf-8"
+        )
+        result = CliRunner().invoke(
+            app,
+            [
+                "simulate",
+                "2025",
+                "--params",
+                str(project["pack_dir"]),
+                "--config",
+                str(project["config"]),
+                "--database",
+                str(tmp_path / "iso.duckdb"),
+            ],
+        )
+        assert result.exit_code == 2, result.output
+        assert "must map text keys" in " ".join(result.output.split())
 
     def test_simulate_refuses_an_edited_pack(
         self, project: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch

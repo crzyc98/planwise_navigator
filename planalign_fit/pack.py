@@ -20,13 +20,17 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import shutil
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Iterator, Mapping, Optional, Sequence
 
 import yaml
+from pydantic import TypeAdapter
 
 from _version import __version__
 from planalign_core.path_ids import PathIdError, child_path, require_path_id
@@ -48,6 +52,8 @@ from planalign_fit.priors import (
     Priors,
 )
 from planalign_fit.snapshots import SnapshotSet
+
+logger = logging.getLogger(__name__)
 
 MANIFEST_FILENAME = "manifest.json"
 PARAMETERS_FILENAME = "parameters.yaml"
@@ -100,13 +106,7 @@ class PackManifest:
 
     def __post_init__(self) -> None:
         # The pack id names the pack's directory and appears in generated files.
-        try:
-            require_path_id(self.pack_id, label="Pack id")
-        except PathIdError as exc:
-            raise PackError(
-                f"{exc} Re-run `planalign fit` to make a new pack, optionally "
-                "with a --pack-id that follows this rule."
-            ) from exc
+        _check_pack_id(self.pack_id)
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -115,10 +115,30 @@ class PackManifest:
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "PackManifest":
-        data = dict(payload)
-        data["sources"] = [SourceSnapshot(**s) for s in data.get("sources", [])]
+        """Build a manifest from JSON, checking every field's type.
+
+        Raises ``PackError`` for an invalid pack id and ``ValueError`` (a
+        pydantic ``ValidationError``) for any other field of the wrong type.
+        """
         known = set(cls.__dataclass_fields__)
-        return cls(**{k: v for k, v in data.items() if k in known})
+        data = {k: v for k, v in dict(payload).items() if k in known}
+        _check_pack_id(data.get("pack_id"))
+        return _manifest_adapter().validate_python(data)
+
+
+def _check_pack_id(value: object) -> None:
+    try:
+        require_path_id(value, label="Pack id")
+    except PathIdError as exc:
+        raise PackError(
+            f"{exc} Re-run `planalign fit` to make a new pack, optionally "
+            "with a --pack-id that follows this rule."
+        ) from exc
+
+
+@lru_cache(maxsize=1)
+def _manifest_adapter() -> TypeAdapter[PackManifest]:
+    return TypeAdapter(PackManifest)
 
 
 @dataclass(frozen=True)
@@ -408,6 +428,28 @@ def write_pack(
     destination = Path(output_dir)
     seeds_dir = destination / SEEDS_DIRNAME
     seed_paths = {name: seed_path(seeds_dir, name) for name in pack.seed_files}
+    # Rendered before anything is removed or written.
+    extras = {REPORT_FILENAME: report} if report else {}
+    if diagnostics is not None:
+        extras[DIAGNOSTICS_FILENAME] = (
+            json.dumps(diagnostics, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        )
+    try:
+        _write_pack_files(pack, destination, seed_paths, force=force, extras=extras)
+    except OSError as exc:
+        reason = exc.strerror or type(exc).__name__
+        raise PackError(f"Could not write the pack to {destination}: {reason}") from exc
+    return destination
+
+
+def _write_pack_files(
+    pack: ParameterPack,
+    destination: Path,
+    seed_paths: Mapping[str, Path],
+    *,
+    force: bool,
+    extras: Mapping[str, str],
+) -> None:
     if destination.exists() and any(destination.iterdir()):
         if not force:
             raise PackError(
@@ -416,7 +458,7 @@ def write_pack(
             )
         shutil.rmtree(destination)
 
-    seeds_dir.mkdir(parents=True, exist_ok=True)
+    (destination / SEEDS_DIRNAME).mkdir(parents=True, exist_ok=True)
 
     (destination / MANIFEST_FILENAME).write_text(
         json.dumps(pack.manifest.to_dict(), indent=2, sort_keys=True) + "\n",
@@ -427,14 +469,8 @@ def write_pack(
     )
     for name, text in pack.seed_files.items():
         seed_paths[name].write_text(text, encoding="utf-8")
-    if report:
-        (destination / REPORT_FILENAME).write_text(report, encoding="utf-8")
-    if diagnostics is not None:
-        (destination / DIAGNOSTICS_FILENAME).write_text(
-            json.dumps(diagnostics, indent=2, sort_keys=True, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
-    return destination
+    for filename, text in extras.items():
+        (destination / filename).write_text(text, encoding="utf-8")
 
 
 def seed_path(seeds_dir: Path, name: str) -> Path:
@@ -490,13 +526,15 @@ def load_pack(pack_dir: Path | str) -> ParameterPack:
 
 def _read_manifest(root: Path) -> PackManifest:
     manifest_path = root / MANIFEST_FILENAME
-    if not manifest_path.is_file():
-        raise PackError(
-            f"{root} is not a parameter pack: no {MANIFEST_FILENAME}. Point "
-            "--params at a directory produced by `planalign fit`."
-        )
     try:
+        if not manifest_path.is_file():
+            raise PackError(
+                f"{root} is not a parameter pack: no {MANIFEST_FILENAME}. Point "
+                "--params at a directory produced by `planalign fit`."
+            )
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise PackError(f"Corrupt manifest in {manifest_path}: not an object")
         return PackManifest.from_dict(payload)
     except PackError:
         raise
@@ -508,32 +546,68 @@ def _read_manifest(root: Path) -> PackManifest:
 
 def _read_fragment(root: Path) -> dict[str, Any]:
     fragment_path = root / PARAMETERS_FILENAME
-    if not fragment_path.is_file():
-        return {}
     try:
+        if not fragment_path.is_file():
+            return {}
         fragment = yaml.safe_load(fragment_path.read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise PackError(_unreadable(PARAMETERS_FILENAME, exc)) from exc
-    if not isinstance(fragment, dict):
+    if not isinstance(fragment, dict) or not _is_plain_json(fragment):
         raise PackError(
-            f"The parameter pack's {PARAMETERS_FILENAME} must map config keys to "
-            "values. Re-run `planalign fit` to make a new pack."
+            f"The parameter pack's {PARAMETERS_FILENAME} must map text keys to "
+            "numbers, text, true/false, lists or nested maps. Re-run "
+            "`planalign fit` to make a new pack."
         )
     return fragment
 
 
+def _is_plain_json(value: dict[str, Any]) -> bool:
+    """Whether ``value`` survives a JSON round trip unchanged.
+
+    The fingerprint is computed over the JSON form, so dates, non-text keys,
+    NaN and other values JSON cannot hold exactly are refused here.
+    """
+    try:
+        text = json.dumps(value, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError):
+        return False
+    return bool(json.loads(text) == value)
+
+
 def _read_seeds(root: Path) -> dict[str, str]:
     seeds_dir = root / SEEDS_DIRNAME
-    if not seeds_dir.is_dir():
-        return {}
+    try:
+        if not seeds_dir.is_dir():
+            return {}
+        paths = sorted(seeds_dir.glob("*.csv"))
+    except OSError as exc:
+        raise PackError(_unreadable(SEEDS_DIRNAME, exc)) from exc
     seeds: dict[str, str] = {}
-    for path in sorted(seeds_dir.glob("*.csv")):
+    for path in paths:
         try:
             seeds[path.name] = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             name = f"{SEEDS_DIRNAME}/{path.name}"
             raise PackError(_unreadable(name, exc)) from exc
     return seeds
+
+
+@contextmanager
+def pack_errors(what: str) -> Iterator[None]:
+    """Report file and data errors met while ``what`` as ``PackError``.
+
+    A backstop for entry points that read or apply a pack: the specific
+    checks above raise clearer ``PackError`` messages first. The original
+    error is logged with its traceback so a fault in our own code stays
+    visible.
+    """
+    try:
+        yield
+    except PackError:
+        raise
+    except (OSError, ValueError, TypeError, yaml.YAMLError) as exc:
+        logger.exception("Unexpected error while %s", what)
+        raise PackError(f"Unexpected error while {what}: {exc}") from exc
 
 
 def _unreadable(name: str, exc: Exception) -> str:

@@ -22,6 +22,7 @@ from planalign_fit.pack import (
     PackError,
     ParameterPack,
     load_pack,
+    pack_errors,
     verify_pack,
 )
 
@@ -42,12 +43,14 @@ class PackState:
 
 
 def read_pack_state(pack_dir: Path) -> PackState:
-    pack = load_pack(pack_dir)
-    return PackState(
-        pack=pack,
-        verified=verify_pack(pack),
-        backtest=_verified_backtest(pack, pack_dir),
-    )
+    """Load and verify a job's pack; every problem raises ``PackError``."""
+    with pack_errors("reading a param-fit job's pack"):
+        pack = load_pack(pack_dir)
+        return PackState(
+            pack=pack,
+            verified=verify_pack(pack),
+            backtest=_verified_backtest(pack, pack_dir),
+        )
 
 
 def _verified_backtest(pack: ParameterPack, pack_dir: Path) -> Optional[dict[str, Any]]:
@@ -76,19 +79,40 @@ def load_result(
     current_history_digest: Optional[str],
     current_base_config: Optional[dict[str, Any]],
 ) -> ParamFitResult:
-    """The result of a completed job, with any staleness spelled out."""
+    """The result of a completed job, with any staleness spelled out.
+
+    Every problem with the pack's files raises ``PackError``.
+    """
+    with pack_errors("reading a param-fit job's result"):
+        return _load_result(
+            job,
+            pack_dir,
+            current_history_digest=current_history_digest,
+            current_base_config=current_base_config,
+        )
+
+
+def _load_result(
+    job: ParamFitJob,
+    pack_dir: Path,
+    *,
+    current_history_digest: Optional[str],
+    current_base_config: Optional[dict[str, Any]],
+) -> ParamFitResult:
     state = read_pack_state(pack_dir)
     manifest = state.pack.manifest
     diagnostics = _read_json(pack_dir / DIAGNOSTICS_FILENAME) or {}
     scorecard = _scorecard_payload(pack_dir)
-    summary = dict(diagnostics.get("summary") or _summary_from_manifest(manifest))
+    summary = dict(
+        _entry(diagnostics, "summary", dict) or _summary_from_manifest(manifest)
+    )
     summary["verdict"] = scorecard.get("verdict") if scorecard else None
     return ParamFitResult(
         summary=summary,
-        diagnostics=diagnostics.get("groups") or {},
-        unfittable=diagnostics.get("unfittable", manifest.unfittable),
-        warnings=diagnostics.get("warnings", manifest.warnings),
-        promotion_classification=diagnostics.get("promotion_classification"),
+        diagnostics=_entry(diagnostics, "groups", dict) or {},
+        unfittable=_entry(diagnostics, "unfittable", list, manifest.unfittable),
+        warnings=_entry(diagnostics, "warnings", list, manifest.warnings),
+        promotion_classification=_entry(diagnostics, "promotion_classification", dict),
         provenance=_provenance(manifest, state.verified),
         scorecard=scorecard,
         scorecard_current=state.backtest is not None,
@@ -100,6 +124,16 @@ def load_result(
             current_base_config=current_base_config,
         ),
     )
+
+
+def _entry(payload: dict[str, Any], key: str, kind: type, default: Any = None) -> Any:
+    """``payload[key]`` when present with the expected JSON type, else ``default``.
+
+    ``diagnostics.json`` only describes the fit, so an entry of the wrong type
+    is treated as missing rather than hiding the whole result.
+    """
+    value = payload.get(key, default)
+    return value if isinstance(value, kind) else default
 
 
 HISTORY_CHANGED = (
@@ -141,7 +175,10 @@ def stale_reasons(
 
 def report_path(pack_dir: Path, kind: str) -> Optional[Path]:
     path = pack_dir / (REPORT_FILENAME if kind == "fit" else SCORECARD_MD)
-    return path if path.is_file() else None
+    try:
+        return path if path.is_file() else None
+    except OSError:
+        return None
 
 
 def pack_summary(pack_dir: Path) -> tuple[Optional[str], Optional[str]]:
@@ -150,7 +187,11 @@ def pack_summary(pack_dir: Path) -> tuple[Optional[str], Optional[str]]:
     scorecard = _scorecard_payload(pack_dir)
     pack_id = manifest.get("pack_id") if manifest else None
     verdict = scorecard.get("verdict") if scorecard else None
-    return pack_id, verdict
+    return _text(pack_id), _text(verdict)
+
+
+def _text(value: object) -> Optional[str]:
+    return value if isinstance(value, str) else None
 
 
 def safe_read_pack_state(pack_dir: Path) -> Optional[PackState]:
@@ -215,10 +256,10 @@ def _scorecard_payload(pack_dir: Path) -> Optional[dict[str, Any]]:
 
 
 def _read_json(path: Path) -> Optional[dict[str, Any]]:
-    if not path.is_file():
-        return None
     try:
+        if not path.is_file():
+            return None
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None
