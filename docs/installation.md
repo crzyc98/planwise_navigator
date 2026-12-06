@@ -135,8 +135,8 @@ and use production mode, which serves Studio from the API's port:
 planalign studio --production                     # Studio on http://localhost:8000
 ```
 
-Rebuild after every upgrade; production mode refuses a build older than the
-Studio sources.
+Rebuild after every upgrade (stop Studio first); production mode warns when
+Studio sources are newer than the build.
 
 ## Next steps
 

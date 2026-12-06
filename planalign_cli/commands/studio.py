@@ -537,24 +537,29 @@ def _startup_mode(production: bool, api_only: bool) -> str:
     )
 
 
-def _reachable_host(display_host: str, api_port: int, settings: "APISettings") -> str:
+def _reachable_host(
+    display_host: str, api_port: int, settings: "APISettings", *, serves_studio: bool
+) -> str:
     """In production mode, an address the API accepts as Host for the browser.
 
     The browser reaches the API directly, so an address missing from the
-    allowed hosts (such as the LAN address of a wildcard bind) would get 400;
-    localhost is used instead, with a note on what to add.
+    allowed hosts (such as the LAN address of a wildcard bind) would get 400.
+    localhost is used instead when allowed, else the first allowed host.
     """
     from planalign_api.trusted_hosts import normalize_host
 
-    allowed = {normalize_host(host) for host in settings.trusted_hosts}
+    allowed = [normalize_host(host) for host in settings.trusted_hosts]
     if normalize_host(display_host) in allowed:
         return display_host
+    fallback = "localhost" if "localhost" in allowed else allowed[0]
+    fallback = f"[{fallback}]" if ":" in fallback else fallback
+    shown = "Studio is shown" if serves_studio else "the API is shown"
     console.print(
         f"[yellow]{escape(display_host)} is not in PLANALIGN_API_ALLOWED_HOSTS, "
-        "so Studio is shown at localhost. Add it to open "
+        f"so {shown} at {escape(fallback)}. Add it to open "
         f"http://{escape(display_host)}:{api_port} from other machines.[/yellow]"
     )
-    return "localhost"
+    return fallback
 
 
 def _api_environment(
@@ -643,7 +648,9 @@ def launch_studio(
     )
     console.print()
     if production:
-        display_host = _reachable_host(display_host, api_port, api_settings)
+        display_host = _reachable_host(
+            display_host, api_port, api_settings, serves_studio=not api_only
+        )
 
     # Run workspace repair before starting servers
     if not frontend_only:

@@ -137,7 +137,7 @@ seed. Compare those before treating a difference as a bug.
 | `--production` exits: no Studio build | Run `(cd planalign_studio && npm ci && npm run build)`, then start again. |
 | `--production` exits: "is a Studio source folder" | `PLANALIGN_API_STUDIO_DIR` points at `planalign_studio/`. Point it at the built `dist` folder, or unset it. |
 | `--production` warns that sources are newer than the build | Rebuild if Studio changed since the last build. The check compares file times, so it can also appear after a checkout without any change. |
-| `--production` prints "... is not in PLANALIGN_API_ALLOWED_HOSTS" | Studio is served by the API, so the address you open must be an allowed host. It opens `localhost` instead; add the address to open it from other machines. |
+| `--production` prints "... is not in PLANALIGN_API_ALLOWED_HOSTS" | Studio is served by the API, so the address you open must be an allowed host. It opens `localhost` (or the first allowed host) instead; add the address to open it from other machines. |
 | Studio pages return `503` | `index.html` is missing, usually during a rebuild. Stop the service before rebuilding, then start it again. |
 | Port already in use | Another copy is running. Find it with `lsof -i :8000` and stop it, or start on other ports. |
 

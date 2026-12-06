@@ -119,18 +119,21 @@ rebuild, Studio pages answer `503`.
 
 In production mode the API's log output goes to the command's stdout and
 stderr (development mode shows it only with `--verbose`). With `--host
-0.0.0.0`, the command opens `http://localhost:<port>` unless the machine's
-address is in `PLANALIGN_API_ALLOWED_HOSTS`, and says which address to add.
+0.0.0.0`, the command opens `http://localhost:<port>` (or the first allowed
+host, if `localhost` is not allowed) unless the machine's address is in
+`PLANALIGN_API_ALLOWED_HOSTS`, and says which address to add.
 
 Because Studio and the API share one origin, Studio's own address needs no
 `PLANALIGN_API_CORS_ORIGINS` entry when users reach the API directly over
 HTTP. Behind a TLS proxy the API sees plain HTTP, so list the `https://` address
 users open in `PLANALIGN_API_CORS_ORIGINS` and set
-`PLANALIGN_API_COOKIE_SECURE=true`; the API then also stops accepting the
-plain `http://` form of its own address as an origin.
+`PLANALIGN_API_COOKIE_SECURE=true`. When a request is known to be HTTPS (that
+setting, or `X-Forwarded-Proto: https` from a trusted proxy), the API does not
+accept the plain `http://` form of its own address as an origin.
 
 Hashed files under `/assets/` are cached for a year; `index.html` and other
-files are revalidated on every load (`304` when unchanged). Studio pages carry
+files are revalidated on every load by an ETag of their content (`304` when
+unchanged). Studio pages carry
 `Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`.
 Live progress uses same-origin WebSockets, which `'self'` allows in current
 browsers; Safari before 15.4 does not, so use a current browser.

@@ -7,13 +7,14 @@ Studio files answer only requests no API route matched, so they never shadow
 
 from __future__ import annotations
 
+import hashlib
+import mimetypes
 import os
 import stat
-from email.utils import parsedate
 from pathlib import Path
 from typing import Literal
 
-from starlette.datastructures import Headers, MutableHeaders
+from starlette.datastructures import Headers
 from starlette.responses import FileResponse, PlainTextResponse, Response
 from starlette.staticfiles import NotModifiedResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -93,7 +94,12 @@ def _lookup(root: Path, parts: list[str]) -> _Lookup:
 
 def require_studio_build(studio_dir: Path) -> Path:
     """Return the resolved build directory, or raise naming the build command."""
-    root = studio_dir.expanduser().resolve()
+    try:
+        root = studio_dir.expanduser().resolve()
+    except (OSError, RuntimeError) as exc:  # RuntimeError: symlink loop
+        raise StudioBuildError(
+            f"PLANALIGN_API_STUDIO_DIR {studio_dir} cannot be resolved: {exc}"
+        ) from exc
     if any((root / marker).exists() for marker in _SOURCE_MARKERS):
         raise StudioBuildError(
             f"{root} is a Studio source folder. Set PLANALIGN_API_STUDIO_DIR to "
@@ -107,19 +113,14 @@ def require_studio_build(studio_dir: Path) -> Path:
     return root
 
 
-def _is_not_modified(request: Headers, response: MutableHeaders) -> bool:
-    """Whether the browser's cached copy is current (as Starlette StaticFiles)."""
-    if if_none_match := request.get("if-none-match"):
-        if if_none_match.strip() == "*":
-            return True
-        tags = [tag.strip().removeprefix("W/") for tag in if_none_match.split(",")]
-        return response.get("etag") in tags
-    since = request.get("if-modified-since")
-    last_modified = response.get("last-modified")
-    if since is None or last_modified is None:
+def _is_not_modified(request: Headers, etag: str) -> bool:
+    """Whether If-None-Match names the current ETag (as Starlette StaticFiles)."""
+    if_none_match = request.get("if-none-match")
+    if not if_none_match:
         return False
-    since_time, modified_time = parsedate(since), parsedate(last_modified)
-    return bool(since_time and modified_time and since_time >= modified_time)
+    if if_none_match.strip() == "*":
+        return True
+    return etag in [tag.strip().removeprefix("W/") for tag in if_none_match.split(",")]
 
 
 class StudioFiles:
@@ -152,8 +153,9 @@ class StudioFiles:
         if found == _REFUSED:
             return None
         if isinstance(found, tuple):
-            hashed = parts[0] == _HASHED_ASSETS_DIR
-            return _file_response(scope, found, _IMMUTABLE if hashed else _REVALIDATE)
+            if parts[0] == _HASHED_ASSETS_DIR:
+                return _hashed_asset_response(scope, found)
+            return _revalidated_response(scope, found[0])
         if parts and parts[0] == _HASHED_ASSETS_DIR:
             return None  # a missing asset is a 404, not the app shell
         return self._shell(scope)
@@ -162,7 +164,9 @@ class StudioFiles:
         """index.html for client routes; 503 while it is missing (a rebuild)."""
         index = _lookup(self.root, ["index.html"])
         if isinstance(index, tuple):
-            return _file_response(scope, index, _REVALIDATE)
+            response = _revalidated_response(scope, index[0])
+            if response is not None:
+                return response
         return PlainTextResponse(
             _SHELL_UNAVAILABLE,
             status_code=503,
@@ -170,13 +174,35 @@ class StudioFiles:
         )
 
 
-def _file_response(
-    scope: Scope, found: tuple[Path, os.stat_result], cache_control: str
+def _hashed_asset_response(
+    scope: Scope, found: tuple[Path, os.stat_result]
 ) -> Response:
+    """A content-hashed file under assets/: streamed and cached for good."""
     path, file_stat = found
     response = FileResponse(
-        path, stat_result=file_stat, headers={"Cache-Control": cache_control}
+        path, stat_result=file_stat, headers={"Cache-Control": _IMMUTABLE}
     )
-    if _is_not_modified(Headers(scope=scope), response.headers):
+    if _is_not_modified(Headers(scope=scope), response.headers["etag"]):
         return NotModifiedResponse(response.headers)
     return response
+
+
+def _revalidated_response(scope: Scope, path: Path) -> Response | None:
+    """A small file browsers revalidate (index.html and others outside assets/).
+
+    Served from memory with an ETag of its content, so a rebuild that keeps
+    the size and modification time still changes it. None if it cannot be read.
+    """
+    try:
+        content = path.read_bytes()
+    except OSError:
+        return None
+    etag = f'"{hashlib.sha256(content).hexdigest()[:32]}"'
+    headers = {"Cache-Control": _REVALIDATE, "ETag": etag}
+    if _is_not_modified(Headers(scope=scope), etag):
+        return Response(status_code=304, headers=headers)
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    if scope["method"] == "HEAD":
+        headers["Content-Length"] = str(len(content))
+        return Response(headers=headers, media_type=media_type)
+    return Response(content, headers=headers, media_type=media_type)

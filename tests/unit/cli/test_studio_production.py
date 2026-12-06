@@ -122,6 +122,7 @@ def test_production_keeps_api_logs_and_development_discards_them(launch) -> None
     production_api, development_api = launch.calls[0], launch.calls[1]
     assert production_api["stdout"] is None and production_api["stderr"] is None
     assert development_api["stdout"] is subprocess.DEVNULL
+    assert development_api["stderr"] is subprocess.DEVNULL
 
 
 @pytest.mark.parametrize("where", ["environment", "dotenv"])
@@ -137,7 +138,12 @@ def test_api_only_and_development_never_serve_a_configured_build(
     _run(production=True, api_only=True, no_browser=True)
     _run(no_browser=True)
 
-    api_calls = [call for call in launch.calls if "uvicorn" in call["cmd"]]
+    # uvicorn, or planalign_api.run on Windows
+    api_calls = [
+        call
+        for call in launch.calls
+        if {"uvicorn", "planalign_api.run"} & set(call["cmd"])
+    ]
     assert len(api_calls) == 2
     assert all(call["env"][_STUDIO_DIR] == "" for call in api_calls)
 
@@ -169,6 +175,32 @@ def test_wildcard_production_bind_opens_an_allowed_address(launch, capsys) -> No
     assert launch.opened == ["http://localhost:8000"]
     out = capsys.readouterr().out
     assert "192.0.2.10 is not in PLANALIGN_API_ALLOWED_HOSTS" in out
+
+
+def test_wildcard_bind_without_localhost_allowed_opens_an_allowed_host(
+    launch, monkeypatch
+) -> None:
+    _write_build(launch.root / "planalign_studio" / "dist")
+    monkeypatch.setenv("PLANALIGN_API_ALLOWED_HOSTS", "studio.example.com")
+
+    _run(production=True, host="0.0.0.0")
+
+    assert launch.opened == ["http://studio.example.com:8000"]
+
+
+def test_fallback_host_brackets_ipv6_and_names_the_api_when_api_only(
+    capsys,
+) -> None:
+    from planalign_api.config import APISettings
+
+    settings = APISettings(host="0.0.0.0", allowed_hosts=["::1"])
+
+    host = studio._reachable_host("192.0.2.10", 8000, settings, serves_studio=False)
+
+    out = capsys.readouterr().out
+    assert host == "[::1]"
+    assert "the API is shown at [::1]" in out
+    assert "Studio is shown" not in out
 
 
 def test_specific_production_bind_opens_that_address(launch) -> None:

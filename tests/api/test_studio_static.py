@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -117,6 +119,7 @@ def test_head_request_serves_headers_only(studio_client) -> None:
 
     assert response.status_code == 200
     assert response.content == b""
+    assert response.headers["content-length"] == str(len(_INDEX))
 
 
 def test_missing_asset_is_404_not_the_app_shell(studio_client) -> None:
@@ -206,8 +209,11 @@ def test_missing_index_during_a_rebuild_is_503(studio_client, build) -> None:
 
     assert response.status_code == 503
     assert response.headers["cache-control"] == "no-store"
+    assert response.headers["retry-after"] == "5"
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["content-security-policy"] == _LOCKED_CSP
+    assert str(build) not in response.text and "index.html" not in response.text
+    assert client.head("/").status_code == 503
 
 
 def test_index_swapped_for_an_outside_symlink_is_not_served(studio_client, build):
@@ -223,21 +229,43 @@ def test_index_swapped_for_an_outside_symlink_is_not_served(studio_client, build
 # ==================== Conditional requests ====================
 
 
-@pytest.mark.parametrize("path", ["/", "/theme-init.js"])
-def test_unchanged_files_answer_304(studio_client, path) -> None:
+@pytest.mark.parametrize(
+    ("path", "cache_control"),
+    [
+        ("/", "no-cache"),
+        ("/theme-init.js", "no-cache"),
+        ("/assets/index-abc123.js", "public, max-age=31536000, immutable"),
+    ],
+    ids=["index", "unhashed-file", "hashed-asset"],
+)
+def test_unchanged_files_answer_304(studio_client, path, cache_control) -> None:
     client = studio_client()
-    first = client.get(path)
+    etag = client.get(path).headers["etag"]
 
-    by_etag = client.get(path, headers={"If-None-Match": first.headers["etag"]})
-    by_date = client.get(
-        path, headers={"If-Modified-Since": first.headers["last-modified"]}
-    )
+    response = client.get(path, headers={"If-None-Match": etag})
 
-    for response in (by_etag, by_date):
-        assert response.status_code == 304
-        assert response.content == b""
-        assert response.headers["cache-control"] == "no-cache"
-        assert response.headers["content-security-policy"] == STUDIO_CSP
+    assert response.status_code == 304
+    assert response.content == b""
+    assert response.headers["etag"] == etag
+    assert response.headers["cache-control"] == cache_control
+    assert response.headers["content-security-policy"] == STUDIO_CSP
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+
+
+def test_rebuilt_index_with_same_size_and_time_is_not_304(studio_client, build):
+    client = studio_client()
+    index = build / "index.html"
+    times = (index.stat().st_atime, index.stat().st_mtime)
+    etag = client.get("/").headers["etag"]
+    rebuilt = _INDEX.replace("Studio", "Stud1o")
+    index.write_text(rebuilt)
+    os.utime(index, times)
+
+    response = client.get("/", headers={"If-None-Match": etag})
+
+    assert response.status_code == 200
+    assert response.text == rebuilt
 
 
 def test_changed_files_answer_200(studio_client) -> None:
@@ -273,6 +301,13 @@ def test_source_folder_is_refused_as_a_build(build, marker) -> None:
 
     with pytest.raises(StudioBuildError, match="dist"):
         require_studio_build(build)
+
+
+def test_self_referencing_build_link_is_refused(tmp_path) -> None:
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+
+    with pytest.raises(StudioBuildError):
+        require_studio_build(tmp_path / "loop")
 
 
 def test_build_with_index_outside_it_is_refused(build) -> None:
@@ -410,6 +445,81 @@ def test_own_https_origin_is_still_trusted_on_https_only_sites(studio_client) ->
     )
 
     assert signed_in.status_code == 204
+
+
+def test_own_https_origin_over_wss_connects(studio_client) -> None:
+    client = studio_client()
+
+    # TestClient joins relative WebSocket paths to ws://, so name wss:// here.
+    with client.websocket_connect(
+        "wss://testserver/ws/batch/batch-1", headers={"Origin": "https://testserver"}
+    ) as socket:
+        assert socket.receive_json()["event"] == "snapshot"
+
+
+# ==================== Behind a trusted TLS proxy ====================
+
+_PROXIED_HTTPS = {"X-Forwarded-Proto": "https"}
+
+
+def _from(client: TestClient, peer: str) -> TestClient:
+    return TestClient(client.app, client=(peer, 50000))
+
+
+def test_trusted_https_proxy_refuses_the_plain_http_own_origin(studio_client):
+    proxied = _from(
+        studio_client(_TOKEN, PLANALIGN_API_CORS_ORIGINS="https://testserver"),
+        "127.0.0.1",
+    )
+
+    signed_in = proxied.post(
+        "/api/auth/session",
+        json={"token": _TOKEN},
+        headers={"Origin": _OWN_ORIGIN, **_PROXIED_HTTPS},
+    )
+    assert signed_in.status_code == 403
+
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with proxied.websocket_connect(
+            "/ws/batch/batch-1",
+            headers={
+                "Origin": _OWN_ORIGIN,
+                "Authorization": f"Bearer {_TOKEN}",
+                **_PROXIED_HTTPS,
+            },
+        ) as socket:
+            socket.receive_json()
+    assert exc_info.value.code == 1008
+
+
+def test_trusted_https_proxy_accepts_the_listed_https_origin(studio_client):
+    proxied = _from(
+        studio_client(_TOKEN, PLANALIGN_API_CORS_ORIGINS="https://testserver"),
+        "127.0.0.1",
+    )
+
+    signed_in = proxied.post(
+        "/api/auth/session",
+        json={"token": _TOKEN},
+        headers={"Origin": "https://testserver", **_PROXIED_HTTPS},
+    )
+
+    assert signed_in.status_code == 204
+    assert "Secure" in signed_in.headers["set-cookie"]
+
+
+def test_untrusted_forwarded_https_changes_nothing(studio_client) -> None:
+    # No new trust in forwarded headers: an untrusted peer's claim is ignored.
+    direct = _from(studio_client(_TOKEN), "203.0.113.9")
+
+    signed_in = direct.post(
+        "/api/auth/session",
+        json={"token": _TOKEN},
+        headers={"Origin": _OWN_ORIGIN, **_PROXIED_HTTPS},
+    )
+
+    assert signed_in.status_code == 204
+    assert "Secure" not in signed_in.headers["set-cookie"]
 
 
 def test_docs_keep_their_policy_next_to_studio(studio_client) -> None:
