@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -199,12 +200,29 @@ def _walk_diff(
                 differences,
             )
         return unchanged
-    if value_a is not _MISSING and value_b is not _MISSING and value_a == value_b:
+    if value_a is not _MISSING and value_b is not _MISSING and _same(value_a, value_b):
         return 1
     if _no_value(path, value_a) and _no_value(path, value_b):
         return 1
     differences.append(_make_delta(path, value_a, value_b))
     return 0
+
+
+def _same(value_a: Any, value_b: Any) -> bool:
+    """Equal, treating floats that differ only by binary noise (3.5 and
+    3.5000000000000004 from 0.035 * 100) as the same. Two integers stay exact."""
+    if isinstance(value_a, list) and isinstance(value_b, list):
+        return len(value_a) == len(value_b) and all(map(_same, value_a, value_b))
+    if isinstance(value_a, Mapping) and isinstance(value_b, Mapping):
+        return value_a.keys() == value_b.keys() and all(
+            _same(value_a[key], value_b[key]) for key in value_a
+        )
+    numbers = (int, float)
+    if (isinstance(value_a, float) or isinstance(value_b, float)) and (
+        isinstance(value_a, numbers) and isinstance(value_b, numbers)
+    ):
+        return math.isclose(value_a, value_b, rel_tol=1e-12, abs_tol=1e-12)
+    return bool(value_a == value_b)
 
 
 def _no_value(path: str, value: Any) -> bool:

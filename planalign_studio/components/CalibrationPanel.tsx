@@ -32,8 +32,9 @@ import {
 } from '../services/api';
 import { extractCensusPath } from './config/ConfigContext';
 import { MAX_NEW_HIRE_SCALE, MIN_SEARCH_SCALE } from './config/constants';
+import { RateSliderRow, typedRatesReady, type RateSlider } from './CalibrationRateSlider';
 import { useChartTheme } from '../hooks/useChartTheme';
-import { baselineScenarioId, changedTerminationRates, costSummary, growthMetricSettings, horizonSummaryLines, isMissingRunError, searchInputLines, searchLimitsError, searchLimitNotes, withSharedPayScale, type SearchLimits, type GrowthMetric, type SolveMode, type TerminationRates } from './calibrationScenario';
+import { baselineScenarioId, changedTerminationRates, costSummary, growthMetricSettings, horizonSummaryLines, isMissingRunError, percentRate, percentText, ratePercent, searchInputLines, searchLimitsError, searchLimitNotes, withSharedPayScale, type SearchLimits, type GrowthMetric, type SolveMode, type TerminationRates } from './calibrationScenario';
 
 interface CalibrationOutletContext {
   activeWorkspace: Workspace | null;
@@ -58,24 +59,19 @@ type JobRange = {
  * calibrated value transfers verbatim.
  */
 
-interface SliderConfig {
+interface SliderConfig extends RateSlider {
   key: 'target_growth_pct' | 'workforce_growth_rate' | 'cola_rate' | 'merit_budget';
-  label: string;
-  hint?: string;
-  min: number;
-  max: number;
-  step: number;
 }
 
-const WORKFORCE_GROWTH_SLIDER: SliderConfig = { key: 'workforce_growth_rate', label: 'Employee Growth', hint: 'headcount change each year', min: -0.05, max: 0.1, step: 0.005 };
-const PAY_GROWTH_SLIDER: SliderConfig = { key: 'target_growth_pct', label: 'Average Pay Growth', hint: 'the target calibration solves for', min: 0, max: 0.1, step: 0.005 };
+const WORKFORCE_GROWTH_SLIDER: SliderConfig = { key: 'workforce_growth_rate', label: 'Employee Growth', hint: 'headcount change each year', min: -0.05, max: 0.1, step: 0.001 };
+const PAY_GROWTH_SLIDER: SliderConfig = { key: 'target_growth_pct', label: 'Average Pay Growth', hint: 'the target calibration solves for', min: 0, max: 0.1, step: 0.001 };
 const POLICY_SLIDERS: SliderConfig[] = [
-  { key: 'cola_rate', label: 'COLA', min: 0, max: 0.1, step: 0.005 },
-  { key: 'merit_budget', label: 'Merit', min: 0, max: 0.1, step: 0.005 },
+  { key: 'cola_rate', label: 'COLA', min: 0, max: 0.1, step: 0.001 },
+  { key: 'merit_budget', label: 'Merit', min: 0, max: 0.1, step: 0.001 },
 ];
 
 // A set budget travels in the merit field with COLA at zero; see CompensationSettings.
-const RAISE_BUDGET_SLIDER: SliderConfig = { key: 'merit_budget', label: 'Raise Budget', min: 0, max: 0.1, step: 0.005 };
+const RAISE_BUDGET_SLIDER: SliderConfig = { key: 'merit_budget', label: 'Raise Budget', min: 0, max: 0.1, step: 0.001 };
 
 
 /**
@@ -125,6 +121,8 @@ const DEFAULT_AGE_DIST: AgeRow[] = [
 const DEFAULT_TERMINATION: TerminationRates = { total: 0.12, newHire: 0.25 };
 
 const pct = (v: number): string => `${(v * 100).toFixed(1)}%`;
+// Rates the analyst set: an off-grid 3.25% must not read as 3.3%.
+const ratePct = (v: number): string => `${percentText(v * 100)}%`;
 const PAY_PER_HEAD_ASSUMPTION =
   'Assumption: average pay is total pay for the year, including people who left, divided by active headcount at year end.';
 
@@ -175,38 +173,6 @@ function confidenceBadge(confidence: string) {
     <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${colors[confidence] ?? colors.low}`}>
       {confidence} confidence
     </span>
-  );
-}
-
-/** A single labeled percentage slider used across steps. */
-function SliderRow({
-  s,
-  value,
-  onChange,
-}: {
-  s: SliderConfig;
-  value: number;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <div>
-      <div className="flex justify-between text-sm font-medium text-ink-muted">
-        <span>
-          {s.label}
-          {s.hint && <span className="ml-2 text-xs font-normal text-ink-subtle">{s.hint}</span>}
-        </span>
-        <span className="text-brand-ink">{pct(value)}</span>
-      </div>
-      <input
-        type="range"
-        min={s.min}
-        max={s.max}
-        step={s.step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-brand-green"
-      />
-    </div>
   );
 }
 
@@ -396,14 +362,14 @@ export default function CalibrationPanel() {
           : null
       );
       const raiseBudget = compensation.raise_budget
-        ?? (compensation.raise_budget_percent != null ? compensation.raise_budget_percent / 100 : null);
+        ?? (compensation.raise_budget_percent != null ? percentRate(compensation.raise_budget_percent) : null);
       setUsesRaiseBudget(raiseBudget != null);
       const configuredCola = raiseBudget != null ? 0 :
         compensation.cola_rate ??
-        (compensation.cola_rate_percent != null ? compensation.cola_rate_percent / 100 : null);
+        (compensation.cola_rate_percent != null ? percentRate(compensation.cola_rate_percent) : null);
       const configuredMerit = raiseBudget ??
         compensation.merit_budget ??
-        (compensation.merit_budget_percent != null ? compensation.merit_budget_percent / 100 : null);
+        (compensation.merit_budget_percent != null ? percentRate(compensation.merit_budget_percent) : null);
       setConfiguredRaises(configuredCola != null && configuredMerit != null
         ? { cola_rate: configuredCola, merit_budget: configuredMerit }
         : null);
@@ -411,7 +377,7 @@ export default function CalibrationPanel() {
         ...prev,
         target_growth_pct:
           compensation.target_compensation_growth_percent != null
-            ? compensation.target_compensation_growth_percent / 100
+            ? percentRate(compensation.target_compensation_growth_percent)
             : prev.target_growth_pct,
         workforce_growth_rate:
           simulation.target_growth_rate ?? prev.workforce_growth_rate,
@@ -555,17 +521,17 @@ export default function CalibrationPanel() {
           scale_min: MIN_SEARCH_SCALE,
           scale_max: scaleMax,
           solve_salary_growth: solveSalaryGrowth,
-          ...(solveSalaryGrowth ? { salary_growth_min: 0, salary_growth_max: salaryGrowthMaxPct / 100 } : {}),
+          ...(solveSalaryGrowth ? { salary_growth_min: 0, salary_growth_max: percentRate(salaryGrowthMaxPct) } : {}),
         }
       : {}),
     ...(horizonSearch
       ? {
-          raise_min: raiseMinPct / 100,
-          raise_max: raiseMaxPct / 100,
+          raise_min: percentRate(raiseMinPct),
+          raise_max: percentRate(raiseMaxPct),
           salary_growth_min: 0,
-          salary_growth_max: salaryGrowthMaxPct / 100,
-          hire_pay_ratio_min: ratioMinPct / 100,
-          hire_pay_ratio_max: ratioMaxPct / 100,
+          salary_growth_max: percentRate(salaryGrowthMaxPct),
+          hire_pay_ratio_min: percentRate(ratioMinPct),
+          hire_pay_ratio_max: percentRate(ratioMaxPct),
         }
       : {}),
   });
@@ -578,11 +544,11 @@ export default function CalibrationPanel() {
     setMaxIterations(settings.max_iterations ?? maxIterations);
     setSearchStartScale(settings.initial_scale ?? searchStartScale);
     setScaleMax(settings.scale_max ?? scaleMax);
-    setSalaryGrowthMaxPct((settings.salary_growth_max ?? salaryGrowthMaxPct / 100) * 100);
-    setRaiseMinPct((settings.raise_min ?? raiseMinPct / 100) * 100);
-    setRaiseMaxPct((settings.raise_max ?? raiseMaxPct / 100) * 100);
-    setRatioMinPct((settings.hire_pay_ratio_min ?? ratioMinPct / 100) * 100);
-    setRatioMaxPct((settings.hire_pay_ratio_max ?? ratioMaxPct / 100) * 100);
+    setSalaryGrowthMaxPct(ratePercent(settings.salary_growth_max ?? salaryGrowthMaxPct / 100));
+    setRaiseMinPct(ratePercent(settings.raise_min ?? raiseMinPct / 100));
+    setRaiseMaxPct(ratePercent(settings.raise_max ?? raiseMaxPct / 100));
+    setRatioMinPct(ratePercent(settings.hire_pay_ratio_min ?? ratioMinPct / 100));
+    setRatioMaxPct(ratePercent(settings.hire_pay_ratio_max ?? ratioMaxPct / 100));
     setSolveSalaryGrowth(settings.solve_salary_growth ?? solveSalaryGrowth);
     setSolveRaiseBudget(settings.solve_raise_budget ?? solveRaiseBudget);
     setGrowthMetric(settings.growth_metric ?? growthMetric);
@@ -610,6 +576,7 @@ export default function CalibrationPanel() {
   };
 
   const runAutoCalibrate = async (resumeRunId?: string) => {
+    if (!typedRatesReady(!!resumeRunId)) return;
     if (!targetReady || !activeWorkspace || !selectedScenarioId) {
       setAutoError('Select a scenario and wait for its settings to load before calibrating.');
       return;
@@ -698,7 +665,7 @@ export default function CalibrationPanel() {
   // Run the selected scenario as currently configured, wait for it, then retry
   // calibration so a missing/stale run doesn't dead-end the user.
   const runScenarioThenCalibrate = async () => {
-    if (!selectedScenarioId) return;
+    if (!selectedScenarioId || !typedRatesReady(false)) return;
     const scenarioId = selectedScenarioId;
     setAutoLoading(true);
     setAutoError(null);
@@ -731,7 +698,7 @@ export default function CalibrationPanel() {
   // Saved workspaces keep the shared pay scale off (#1075). Turn it on for this
   // scenario only, then run it: calibration needs a run under the new setting.
   const turnOnSharedPayScaleThenCalibrate = async () => {
-    if (!activeWorkspace?.id || !selectedScenarioId || autoLoading) return;
+    if (!activeWorkspace?.id || !selectedScenarioId || autoLoading || !typedRatesReady(false)) return;
     setAutoLoading(true);
     setAutoError(null);
     setMissingRun(false);
@@ -840,9 +807,9 @@ export default function CalibrationPanel() {
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          <SliderRow s={WORKFORCE_GROWTH_SLIDER} value={values.workforce_growth_rate}
+          <RateSliderRow s={WORKFORCE_GROWTH_SLIDER} value={values.workforce_growth_rate}
             onChange={(v) => setValue('workforce_growth_rate', v)} />
-          <SliderRow s={PAY_GROWTH_SLIDER} value={values.target_growth_pct}
+          <RateSliderRow s={PAY_GROWTH_SLIDER} value={values.target_growth_pct}
             onChange={(v) => setValue('target_growth_pct', v)} />
         </div>
 
@@ -995,8 +962,8 @@ export default function CalibrationPanel() {
                 <summary className="cursor-pointer">Inputs this result used</summary>
                 <ul className="mt-1 list-disc pl-4">
                   <li>
-                    Raises started at COLA {pct(autoOutcome.starting_params.cola_rate ?? 0)}, merit{' '}
-                    {pct(autoOutcome.starting_params.merit_budget ?? 0)}.
+                    Raises started at COLA {ratePct(autoOutcome.starting_params.cola_rate ?? 0)}, merit{' '}
+                    {ratePct(autoOutcome.starting_params.merit_budget ?? 0)}.
                   </li>
                   {searchInputLines(autoOutcome.settings).map(line => <li key={line}>{line}</li>)}
                 </ul>
@@ -1139,7 +1106,7 @@ export default function CalibrationPanel() {
                       y={targetLine}
                       stroke={chartTheme.semantic.warning}
                       strokeDasharray="4 4"
-                      label={{ value: `Target ${targetLine.toFixed(1)}%`, position: 'right' }}
+                      label={{ value: `Target ${percentText(targetLine)}%`, position: 'right' }}
                     />
                   )}
                   <Bar dataKey="yoy_growth_pct" name="YoY Growth" fill={chartTheme.semantic.positive} />
@@ -1526,7 +1493,7 @@ export default function CalibrationPanel() {
                   <input
                     type="number" step="0.1" min={0} max={100}
                     value={Number((values.total_termination_rate * 100).toFixed(1))}
-                    onChange={(e) => setValue('total_termination_rate', Number(e.target.value) / 100)}
+                    onChange={(e) => setValue('total_termination_rate', percentRate(Number(e.target.value)))}
                     className="w-24 rounded-md border border-border-strong p-1.5 text-sm shadow-sm focus:border-brand-green focus:ring-brand-green"
                   />
                   <span className="text-xs text-ink-muted">%</span>
@@ -1538,7 +1505,7 @@ export default function CalibrationPanel() {
                   <input
                     type="number" step="0.1" min={0} max={100}
                     value={Number((values.new_hire_termination_rate * 100).toFixed(1))}
-                    onChange={(e) => setValue('new_hire_termination_rate', Number(e.target.value) / 100)}
+                    onChange={(e) => setValue('new_hire_termination_rate', percentRate(Number(e.target.value)))}
                     className="w-24 rounded-md border border-border-strong p-1.5 text-sm shadow-sm focus:border-brand-green focus:ring-brand-green"
                   />
                   <span className="text-xs text-ink-muted">%</span>
@@ -1569,7 +1536,7 @@ export default function CalibrationPanel() {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {(usesRaiseBudget ? [RAISE_BUDGET_SLIDER] : POLICY_SLIDERS).map((s) => (
-                  <SliderRow
+                  <RateSliderRow
                     key={s.key}
                     s={s}
                     value={values[s.key]}
@@ -1622,15 +1589,15 @@ export default function CalibrationPanel() {
             {horizonSearch && (
               <div className="flex flex-wrap items-end gap-4">
                 {([
-                  ['Lowest raises (%)', raiseMinPct, setRaiseMinPct, 0, 25],
-                  ['Highest raises (%)', raiseMaxPct, setRaiseMaxPct, 0, 25],
-                  ['Highest hire pay growth (%/yr)', salaryGrowthMaxPct, setSalaryGrowthMaxPct, 0.5, 25],
-                  ['Lowest hire pay vs. staff (%)', ratioMinPct, setRatioMinPct, 50, 150],
-                  ['Highest hire pay vs. staff (%)', ratioMaxPct, setRatioMaxPct, 50, 150],
-                ] as const).map(([label, value, setValue, min, max]) => (
+                  ['Lowest raises (%)', raiseMinPct, setRaiseMinPct, 0, 25, 0.1],
+                  ['Highest raises (%)', raiseMaxPct, setRaiseMaxPct, 0, 25, 0.1],
+                  ['Highest hire pay growth (%/yr)', salaryGrowthMaxPct, setSalaryGrowthMaxPct, 0.5, 25, 0.1],
+                  ['Lowest hire pay vs. staff (%)', ratioMinPct, setRatioMinPct, 50, 150, 0.5],
+                  ['Highest hire pay vs. staff (%)', ratioMaxPct, setRatioMaxPct, 50, 150, 0.5],
+                ] as const).map(([label, value, setValue, min, max, step]) => (
                   <label key={label} className="block text-xs text-info-ink">
                     {label}
-                    <input type="number" step="0.5" min={min} max={max} value={value} disabled={autoLoading}
+                    <input type="number" step={step} min={min} max={max} value={value} disabled={autoLoading}
                       onChange={event => setValue(Number(event.target.value))}
                       className="mt-1 w-24 rounded-md border border-border-strong bg-surface-raised p-1.5 text-sm shadow-sm" />
                   </label>
@@ -1654,7 +1621,7 @@ export default function CalibrationPanel() {
                 {solveSalaryGrowth && (
                   <label className="block text-xs text-info-ink">
                     Starting-pay growth limit (%/yr)
-                    <input type="number" step="0.5" min={0.5} max={25} value={salaryGrowthMaxPct} disabled={autoLoading}
+                    <input type="number" step="0.1" min={0.5} max={25} value={salaryGrowthMaxPct} disabled={autoLoading}
                       onChange={event => setSalaryGrowthMaxPct(Number(event.target.value))}
                       className="mt-1 w-24 rounded-md border border-border-strong bg-surface-raised p-1.5 text-sm shadow-sm" />
                   </label>
@@ -1673,8 +1640,8 @@ export default function CalibrationPanel() {
               <ul className="mt-1 list-disc pl-4">
                 <li>
                   Raises start at {usesRaiseBudget
-                    ? `a ${pct(values.merit_budget)} raise budget`
-                    : `COLA ${pct(values.cola_rate)}, merit ${pct(values.merit_budget)}`}
+                    ? `a ${ratePct(values.merit_budget)} raise budget`
+                    : `COLA ${ratePct(values.cola_rate)}, merit ${ratePct(values.merit_budget)}`}
                   {raisesMoved && ' — carried over from the last result, not the configured raises'}.
                   {raisesMoved && (
                     <button type="button" disabled={autoLoading} onClick={useConfiguredRaises}

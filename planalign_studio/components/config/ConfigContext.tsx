@@ -107,16 +107,16 @@ function mapSimulationFields(cfg: any, prev: FormData): Partial<FormData> {
     endYear: cfg.simulation?.end_year || prev.endYear,
     seed: cfg.simulation?.random_seed || prev.seed,
     targetGrowthRate: cfg.simulation?.target_growth_rate != null
-      ? cfg.simulation.target_growth_rate * 100
+      ? Number((cfg.simulation.target_growth_rate * 100).toFixed(10))
       : prev.targetGrowthRate,
     totalTerminationRate: cfg.workforce?.total_termination_rate != null
-      ? cfg.workforce.total_termination_rate * 100
+      ? Number((cfg.workforce.total_termination_rate * 100).toFixed(10))
       : prev.totalTerminationRate,
     newHireTerminationRate: cfg.workforce?.new_hire_termination_rate != null
-      ? cfg.workforce.new_hire_termination_rate * 100
+      ? Number((cfg.workforce.new_hire_termination_rate * 100).toFixed(10))
       : prev.newHireTerminationRate,
     partTimeNewHirePct: cfg.workforce?.part_time_new_hire_pct != null
-      ? cfg.workforce.part_time_new_hire_pct * 100
+      ? Number((cfg.workforce.part_time_new_hire_pct * 100).toFixed(10))
       : prev.partTimeNewHirePct,
     acquisitions: acquisitionsFromConfig(cfg.workforce?.acquisitions) ?? prev.acquisitions,
     // The simulation engine resolves census paths from setup.census_parquet_path.

@@ -3,6 +3,8 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
+import pytest
+
 from _version import __version__
 from planalign_api.services import config_diff_service as config_diff_module
 from planalign_api.services.config_diff_service import ConfigDiffService
@@ -317,3 +319,31 @@ def test_provenance_read_does_not_modify_database(tmp_path) -> None:
         for key, path in paths.items()
     }
     assert after == before
+
+
+@pytest.mark.fast
+def test_binary_noise_is_not_a_difference_but_real_changes_are() -> None:
+    """Apply once stored 0.035 * 100 = 3.5000000000000004; newer applies store 3.5."""
+    noisy = {
+        "compensation": {"target_compensation_growth_percent": 0.035 * 100},
+        "tiers": [{"rate": 0.1 + 0.2}],
+        "simulation": {"random_seed": 1234567890},
+    }
+    clean = {
+        "compensation": {"target_compensation_growth_percent": 3.5},
+        "tiers": [{"rate": 0.3}],
+        "simulation": {"random_seed": 1234567890},
+    }
+    assert config_diff_module.diff_configs(noisy, clean)[0] == []
+
+    changed = {
+        "compensation": {"target_compensation_growth_percent": 3.5001},
+        "tiers": [{"rate": 0.3000001}],
+        "simulation": {"random_seed": 1234567891},
+    }
+    paths = [item.path for item in config_diff_module.diff_configs(clean, changed)[0]]
+    assert paths == [
+        "compensation.target_compensation_growth_percent",
+        "simulation.random_seed",
+        "tiers",
+    ]
