@@ -652,10 +652,10 @@ def test_forwarded_proto_is_case_insensitive(client_factory, monkeypatch) -> Non
 def test_untrusted_forwarded_https_warns_once(
     client_factory, monkeypatch, caplog
 ) -> None:
-    import planalign_api.routers.auth as auth_routes
+    import planalign_api.auth as api_auth
 
     monkeypatch.delenv("PLANALIGN_API_COOKIE_SECURE", raising=False)
-    monkeypatch.setattr(auth_routes, "_warned_untrusted_forwarded_proto", False)
+    monkeypatch.setattr(api_auth, "_warned_untrusted_forwarded_proto", False)
     client = client_factory(_TEST_TOKEN)
 
     with caplog.at_level("WARNING"):

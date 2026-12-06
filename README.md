@@ -176,13 +176,14 @@ planalign studio --api-port 8001 --frontend-port 3000
 planalign studio --api-only             # API backend only
 planalign studio --frontend-only       # Frontend only
 planalign studio --no-browser --verbose
+planalign studio --production           # built Studio on the API port (build first, see below)
 ```
 
 - **API** (FastAPI): http://localhost:8000 — REST + WebSocket telemetry; docs at `/api/docs` (loopback without a token, or `PLANALIGN_API_DOCS_ENABLED=true`)
 - **Frontend** (React/Vite): http://localhost:5173 — scenario management, real-time progress, comparison tools, calibration panel
 - **Theme**: Settings offers System, Light, and Dark. Explicit choices are stored per browser origin; System follows live OS changes.
 
-The API binds to `127.0.0.1` by default. For any non-loopback deployment, set `PLANALIGN_API_TOKEN` and explicit CORS origins — see [SECURITY.md](SECURITY.md).
+`planalign studio` is development mode (API auto-reload and the Vite dev server). To serve other machines, build Studio with `(cd planalign_studio && npm ci && npm run build)` and run `planalign studio --production`, which serves the build from the API's own port. The API binds to `127.0.0.1` by default. For any non-loopback deployment, set `PLANALIGN_API_TOKEN` and explicit CORS origins — see [SECURITY.md](SECURITY.md).
 
 ### Fast Compensation Calibration
 

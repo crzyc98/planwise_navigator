@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import logging
 import secrets
 
 from fastapi import HTTPException, Request, WebSocket, status
 from starlette.requests import HTTPConnection
 
-from .config import get_settings
+from .config import APISettings, get_settings
 from .origins import request_origin
 from .sessions import SESSION_COOKIE_NAME, get_session_store, token_digest
 from .token_throttle import TokenResult, client_key, get_token_throttle
@@ -54,19 +55,78 @@ def _is_origin_allowed(origin: str | None, allowed_origins: Sequence[str]) -> bo
     return bool(origin and origin != "null" and origin in allowed_origins)
 
 
-def _is_trusted_origin(request: Request, origins: Sequence[str]) -> bool:
+# A WebSocket handshake's own origin uses the matching http(s) scheme.
+_ORIGIN_SCHEMES = {"ws": "http", "wss": "https"}
+logger = logging.getLogger(__name__)
+# One warning per process about an untrusted X-Forwarded-Proto: https.
+_warned_untrusted_forwarded_proto = False
+
+
+def _rightmost_forwarded_proto(conn: HTTPConnection) -> str:
+    """Return the last X-Forwarded-Proto value, lower-cased.
+
+    The rightmost value is the one added by the proxy nearest the API; values
+    to its left came from further away and may have been supplied by a client.
+    """
+    values = ",".join(conn.headers.getlist("x-forwarded-proto")).split(",")
+    return values[-1].strip().lower()
+
+
+def _warn_untrusted_forwarded_https_once(peer: str | None) -> None:
+    global _warned_untrusted_forwarded_proto
+    if _warned_untrusted_forwarded_proto:
+        return
+    _warned_untrusted_forwarded_proto = True
+    logger.warning(
+        "Ignoring X-Forwarded-Proto: https from %s, which is not a trusted proxy; "
+        "the session cookie is issued without Secure. List the proxy in "
+        "PLANALIGN_API_TRUSTED_PROXIES or set PLANALIGN_API_COOKIE_SECURE=true.",
+        peer,
+    )
+
+
+def _forwarded_https(conn: HTTPConnection, settings: APISettings) -> bool:
+    """Return whether a trusted direct peer reports the browser used HTTPS."""
+    if _rightmost_forwarded_proto(conn) != "https":
+        return False
+    peer = conn.client.host if conn.client else None
+    if settings.is_trusted_proxy(peer):
+        return True
+    _warn_untrusted_forwarded_https_once(peer)
+    return False
+
+
+def request_is_https(conn: HTTPConnection, settings: APISettings) -> bool:
+    """Whether the browser used HTTPS, per PLANALIGN_API_COOKIE_SECURE.
+
+    Unset detects it per request: the API's own TLS, or X-Forwarded-Proto from
+    a trusted proxy (PLANALIGN_API_TRUSTED_PROXIES). True always, false never.
+    """
+    if settings.cookie_secure is not None:
+        return settings.cookie_secure
+    return conn.url.scheme in ("https", "wss") or _forwarded_https(conn, settings)
+
+
+def _is_trusted_origin(conn: HTTPConnection, origins: Sequence[str]) -> bool:
     """Return whether exactly one Origin was sent and it is trusted.
 
     Trusted means listed in PLANALIGN_API_CORS_ORIGINS, or the API's own origin
-    (its own pages, such as /api/docs). The Host header behind the own-origin
-    comparison was already checked against PLANALIGN_API_ALLOWED_HOSTS.
+    (its own pages: /api/docs, and Studio when PLANALIGN_API_STUDIO_DIR is
+    set). The Host header behind the own-origin comparison was already checked
+    against PLANALIGN_API_ALLOWED_HOSTS. When the browser used HTTPS (see
+    request_is_https) but the API sees plain HTTP, as behind a TLS proxy, the
+    plain-http own origin is not trusted; list the https origin instead.
     """
     if len(origins) != 1:
         return False
     origin = origins[0]
-    if _is_origin_allowed(origin, get_settings().cors_origins):
+    settings = get_settings()
+    if _is_origin_allowed(origin, settings.cors_origins):
         return True
-    own_origin = request_origin(request.url.scheme, request.headers.get("host"))
+    scheme = _ORIGIN_SCHEMES.get(conn.url.scheme, conn.url.scheme)
+    if scheme == "http" and request_is_https(conn, settings):
+        return False
+    own_origin = request_origin(scheme, conn.headers.get("host"))
     return own_origin is not None and origin == own_origin
 
 
@@ -260,10 +320,8 @@ async def require_websocket_api_token(websocket: WebSocket) -> bool:
 
 
 async def require_websocket_origin(websocket: WebSocket) -> bool:
-    """Require one WebSocket handshake Origin allowed by the CORS configuration."""
-    origins = websocket.headers.getlist("origin")
-    allowed_origins = get_settings().cors_origins
-    if len(origins) == 1 and _is_origin_allowed(origins[0], allowed_origins):
+    """Require one WebSocket handshake Origin that is allowed or the API's own."""
+    if _is_trusted_origin(websocket, websocket.headers.getlist("origin")):
         return True
 
     await websocket.close(code=status.WS_1008_POLICY_VIOLATION)

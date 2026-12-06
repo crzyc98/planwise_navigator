@@ -650,6 +650,15 @@ def studio(
     verbose: bool = typer.Option(
         False, "--verbose", "-v", help="Show detailed output from servers"
     ),
+    production: bool = typer.Option(
+        False,
+        "--production",
+        help=(
+            "Serve the built Studio from the API process, without auto-reload "
+            "or the Vite dev server. Build first: cd planalign_studio && "
+            "npm ci && npm run build."
+        ),
+    ),
 ):
     """🚀 Launch PlanAlign Studio (API + Frontend)."""
     launch_studio(
@@ -660,6 +669,7 @@ def studio(
         frontend_only=frontend_only,
         no_browser=no_browser,
         verbose=verbose,
+        production=production,
     )
 
 

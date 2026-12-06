@@ -5,22 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>PlanAlign Engine</title>
-    <script>
-      (() => {
-        const storageKey = 'planalign.theme.v1';
-        const systemQuery = '(prefers-color-scheme: dark)';
-        let preference = null;
-        try {
-          const stored = window.localStorage.getItem(storageKey);
-          preference = stored === 'light' || stored === 'dark' ? stored : null;
-        } catch {
-          preference = null;
-        }
-        const theme = preference ?? (window.matchMedia(systemQuery).matches ? 'dark' : 'light');
-        document.documentElement.dataset.theme = theme;
-        document.documentElement.style.colorScheme = theme;
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

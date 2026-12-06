@@ -9,7 +9,7 @@ provisioned, see [deployment.md](deployment.md).
 
 | Item | Value |
 |------|-------|
-| Studio frontend | port `5173` |
+| Studio frontend | port `5173` (development mode), or the API port with `--production` |
 | Studio API | port `8000`, docs at `/api/docs` (loopback without a token, or `PLANALIGN_API_DOCS_ENABLED=true`) |
 | Liveness check | `GET /api/health` (no token needed) |
 | Detailed status | `GET /api/system/status` (needs the token when one is set) |
@@ -33,7 +33,13 @@ planalign studio --api-only               # API only
 planalign studio --frontend-only          # frontend only
 planalign studio --api-port 8001 --frontend-port 3000
 planalign studio --host <address>         # bind beyond loopback (set a token first)
+planalign studio --production --no-browser  # server: built Studio on the API port, no reload
 ```
+
+Production mode needs a build: `(cd planalign_studio && npm ci && npm run build)`.
+It serves `planalign_studio/dist`, or the `dist` folder in
+`PLANALIGN_API_STUDIO_DIR`, and writes the API's logs to its own output. Stop
+it before rebuilding.
 
 Stop it with `Ctrl+C` in its terminal, or through the process manager on a
 server (see [deployment.md](deployment.md)).
@@ -128,6 +134,11 @@ seed. Compare those before treating a difference as a bug.
 | API won't start: token error | `PLANALIGN_API_TOKEN` is shorter than 16 characters, has fewer than 5 different characters, or is one block repeated. Generate a new one, or unset it on a loopback-only install. |
 | API won't start: CORS error | `PLANALIGN_API_CORS_ORIGINS` contains `*`. List the origins explicitly. |
 | Saving or running returns 403 "not an allowed origin" | The address Studio is open at is not in `PLANALIGN_API_CORS_ORIGINS`. Add it (comma-separated), or add the host to `PLANALIGN_STUDIO_ALLOWED_HOSTS` before `planalign studio`. Studio's dev server runs on port `5173` by default. |
+| `--production` exits: no Studio build | Run `(cd planalign_studio && npm ci && npm run build)`, then start again. |
+| `--production` exits: "is a Studio source folder" | `PLANALIGN_API_STUDIO_DIR` points at `planalign_studio/`. Point it at the built `dist` folder, or unset it. |
+| `--production` warns that sources are newer than the build | Rebuild if Studio changed since the last build. The check compares file times, so it can also appear after a checkout without any change. |
+| `--production` prints "... is not in PLANALIGN_API_ALLOWED_HOSTS" | Studio is served by the API, so the address you open must be an allowed host. It opens `localhost` (or the first allowed host) instead; add the address to open it from other machines. |
+| Studio pages return `503` | `index.html` is missing, usually during a rebuild. Stop the service before rebuilding, then start it again. |
 | Port already in use | Another copy is running. Find it with `lsof -i :8000` and stop it, or start on other ports. |
 
 ### `ModuleNotFoundError`
@@ -183,6 +194,7 @@ git checkout <release-tag>              # for example v3.6.0
 uv pip install -e ".[dev]"
 (cd dbt && dbt deps)
 (cd planalign_studio && npm ci)
+(cd planalign_studio && npm run build)  # production mode only
 planalign health
 ```
 
