@@ -48,7 +48,16 @@ jobs:
             fi
           done
 
+      # The check after the review only accepts a summary comment posted after this.
+      - name: Note when the review started
+        run: echo "REVIEW_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
       - uses: anthropics/claude-code-action@61a9c274fa7110a66dfafc1bbbced03833eb25fe # v1.0.269
+        env:
+          # The action stops at Claude's first result. Subagents launched in
+          # the background were still running then, so their findings were
+          # never posted (#1374). This makes the Agent tool wait for them.
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
@@ -61,7 +70,8 @@ jobs:
 
             1. Find earlier rounds: `gh pr view <PR> --json comments` and look for comments containing
                `<!-- claude-review round=N sha=SHA -->`. If round 3 already exists, post one PR comment saying the
-               review has gone three rounds and asking the author to reconsider the approach, then stop.
+               review has gone three rounds and asking the author to reconsider the approach, ending with
+               `<!-- claude-review capped sha=HEAD SHA -->`, then stop.
             2. Scope: on round 1, review `git diff BASE...HEAD`. On later rounds, review only
                `git diff <last reviewed sha>..HEAD`, and don't repeat findings already posted on the PR
                (`gh pr view <PR> --comments`, `gh api repos/<REPO>/pulls/<PR>/comments`).
@@ -90,3 +100,25 @@ jobs:
           claude_args: |
             --model opus
             --allowedTools "Agent,Task,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/comments)"
+
+      # A run can end without posting anything, which used to leave a green
+      # check on an unreviewed PR (#1374). Require this commit's summary comment.
+      - name: Check that the review was posted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          posted=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate --jq '.[]
+            | select(.user.type == "Bot" and .created_at >= $ENV.REVIEW_STARTED)
+            | select(.body | contains("<!-- claude-review ") and contains("sha=" + $ENV.HEAD_SHA))
+            | .id')
+          if [ -n "$posted" ]; then
+            echo "Review summary posted for $HEAD_SHA."
+            exit 0
+          fi
+          gh pr comment "$PR" --body "The automated review of $HEAD_SHA ended without posting its summary, so this commit has not been reviewed. Rerun the \`review\` job: $RUN_URL"
+          echo "::error::The review ended without posting its summary comment for $HEAD_SHA."
+          exit 1
