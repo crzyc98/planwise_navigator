@@ -54,19 +54,25 @@ def _is_origin_allowed(origin: str | None, allowed_origins: Sequence[str]) -> bo
     return bool(origin and origin != "null" and origin in allowed_origins)
 
 
-def _is_trusted_origin(request: Request, origins: Sequence[str]) -> bool:
+# A WebSocket handshake's own origin uses the matching http(s) scheme.
+_ORIGIN_SCHEMES = {"ws": "http", "wss": "https"}
+
+
+def _is_trusted_origin(conn: HTTPConnection, origins: Sequence[str]) -> bool:
     """Return whether exactly one Origin was sent and it is trusted.
 
     Trusted means listed in PLANALIGN_API_CORS_ORIGINS, or the API's own origin
-    (its own pages, such as /api/docs). The Host header behind the own-origin
-    comparison was already checked against PLANALIGN_API_ALLOWED_HOSTS.
+    (its own pages: /api/docs, and Studio when PLANALIGN_API_STUDIO_DIR is
+    set). The Host header behind the own-origin comparison was already checked
+    against PLANALIGN_API_ALLOWED_HOSTS.
     """
     if len(origins) != 1:
         return False
     origin = origins[0]
     if _is_origin_allowed(origin, get_settings().cors_origins):
         return True
-    own_origin = request_origin(request.url.scheme, request.headers.get("host"))
+    scheme = _ORIGIN_SCHEMES.get(conn.url.scheme, conn.url.scheme)
+    own_origin = request_origin(scheme, conn.headers.get("host"))
     return own_origin is not None and origin == own_origin
 
 
@@ -260,10 +266,8 @@ async def require_websocket_api_token(websocket: WebSocket) -> bool:
 
 
 async def require_websocket_origin(websocket: WebSocket) -> bool:
-    """Require one WebSocket handshake Origin allowed by the CORS configuration."""
-    origins = websocket.headers.getlist("origin")
-    allowed_origins = get_settings().cors_origins
-    if len(origins) == 1 and _is_origin_allowed(origins[0], allowed_origins):
+    """Require one WebSocket handshake Origin that is allowed or the API's own."""
+    if _is_trusted_origin(websocket, websocket.headers.getlist("origin")):
         return True
 
     await websocket.close(code=status.WS_1008_POLICY_VIOLATION)

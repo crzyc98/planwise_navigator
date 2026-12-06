@@ -79,6 +79,9 @@ class APISettings(BaseSettings):
     # /api/docs, /api/redoc and /api/openapi.json (PLANALIGN_API_DOCS_ENABLED).
     # Off by default unless the API runs on loopback without a token.
     docs_enabled: bool = False
+    # Built Studio served from the API's own origin (PLANALIGN_API_STUDIO_DIR,
+    # set by `planalign studio --production`). Unset serves no Studio files.
+    studio_dir: Path | None = None
 
     # Storage
     workspaces_root: Path = Field(

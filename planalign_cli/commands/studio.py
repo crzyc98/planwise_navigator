@@ -384,6 +384,132 @@ def _warn_for_unsafe_bind(bind_host: str, settings: "APISettings") -> None:
     console.print()
 
 
+# Use --reload-dir to restrict file watching to source code only. Without
+# this, watchfiles monitors .venv/site-packages and triggers spurious reloads
+# when dbt writes to dbt_common during simulation, killing the subprocess with
+# exit code 130 (SIGINT).
+_RELOAD_ARGS = (
+    "--reload",
+    "--reload-dir",
+    "planalign_api",
+    "--reload-dir",
+    "planalign_evidence",
+    "--reload-dir",
+    "planalign_ensemble",
+    "--reload-dir",
+    "planalign_orchestrator",
+    "--reload-dir",
+    "config",
+)
+# Studio sources whose changes need a new build in production mode.
+_STUDIO_SOURCE_SUFFIXES = frozenset({".ts", ".tsx", ".css", ".html", ".js", ".json"})
+_STUDIO_SKIP_DIRS = frozenset({"node_modules", "dist", "scripts"})
+
+
+def _api_command(bind_host: str, api_port: int, *, reload: bool) -> list[str]:
+    """The uvicorn command line for the API, with auto-reload only when asked."""
+    reload_args = list(_RELOAD_ARGS) if reload else []
+    if sys.platform == "win32":
+        # planalign_api.run sets ProactorEventLoop before uvicorn creates its
+        # event loop (required for subprocess support).
+        return [
+            sys.executable,
+            "-m",
+            "planalign_api.run",
+            "--host",
+            bind_host,
+            "--port",
+            str(api_port),
+            *reload_args,
+        ]
+    return [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "planalign_api.main:app",
+        "--host",
+        bind_host,
+        "--port",
+        str(api_port),
+        # The API decides which proxies to trust (PLANALIGN_API_TRUSTED_PROXIES),
+        # so uvicorn must not rewrite the client address and scheme first.
+        "--no-proxy-headers",
+        *reload_args,
+    ]
+
+
+def _newest_studio_source(frontend_dir: Path) -> float:
+    """Modification time of the newest Studio source file, or 0.0."""
+    newest = 0.0
+    for directory, subdirs, files in os.walk(frontend_dir):
+        subdirs[:] = [d for d in subdirs if d not in _STUDIO_SKIP_DIRS]
+        for name in files:
+            if Path(name).suffix in _STUDIO_SOURCE_SUFFIXES and ".test." not in name:
+                newest = max(newest, (Path(directory) / name).stat().st_mtime)
+    return newest
+
+
+def _resolve_studio_build(frontend_dir: Path, configured: Path | None) -> Path:
+    """Return the Studio build to serve, or exit naming the build command.
+
+    A configured directory (PLANALIGN_API_STUDIO_DIR) is used as given. The
+    default build in planalign_studio/dist must be newer than every source file.
+    """
+    from planalign_api.studio_static import (
+        STUDIO_BUILD_COMMAND,
+        StudioBuildMissingError,
+        require_studio_build,
+    )
+
+    try:
+        build = require_studio_build(configured or frontend_dir / "dist")
+    except StudioBuildMissingError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise SystemExit(1) from exc
+    if configured:
+        return build
+    if (build / "index.html").stat().st_mtime < _newest_studio_source(frontend_dir):
+        console.print(
+            f"[red]The Studio build in {escape(str(build))} is older than the "
+            f"Studio sources. Rebuild it with `{STUDIO_BUILD_COMMAND}`.[/red]"
+        )
+        raise SystemExit(1)
+    return build
+
+
+def _warn_for_dev_servers_beyond_loopback(bind_host: str, production: bool) -> None:
+    """Note that development mode is not meant for serving other machines."""
+    if production or bind_host in _LOOPBACK_HOSTS:
+        return
+    console.print(
+        Panel.fit(
+            "[bold yellow]Development mode[/bold yellow]\n"
+            f"Studio is binding to [bold]{escape(bind_host)}[/bold] with API "
+            "auto-reload and the Vite development server.\n"
+            "These are meant for development. To serve other machines, build "
+            "Studio and run [bold]planalign studio --production[/bold].",
+            border_style="yellow",
+        )
+    )
+    console.print()
+
+
+def _print_allowed_host_hint(display_host: str, settings: "APISettings") -> None:
+    """In production mode, say when the address Studio prints is not allowed.
+
+    The browser reaches the API directly, so its Host must be allowed.
+    """
+    from planalign_api.trusted_hosts import normalize_host
+
+    allowed = {normalize_host(host) for host in settings.trusted_hosts}
+    if normalize_host(display_host) in allowed:
+        return
+    console.print(
+        f"[yellow]Add {escape(display_host.strip('[]'))} to "
+        "PLANALIGN_API_ALLOWED_HOSTS to open Studio at this address.[/yellow]"
+    )
+
+
 def launch_studio(
     api_port: int = 8000,
     frontend_port: int = 5173,
@@ -392,6 +518,7 @@ def launch_studio(
     frontend_only: bool = False,
     no_browser: bool = False,
     verbose: bool = False,
+    production: bool = False,
 ):
     """
     Launch PlanAlign Studio (API backend + React frontend).
@@ -404,7 +531,15 @@ def launch_studio(
         frontend_only: Only start the frontend
         no_browser: Don't open browser automatically
         verbose: Show detailed output from both servers
+        production: One API process without auto-reload that also serves the
+            built Studio (planalign_studio/dist or PLANALIGN_API_STUDIO_DIR);
+            no Vite or npm. With api_only, serves the API alone.
     """
+    if production and frontend_only:
+        console.print(
+            "[red]--production cannot be combined with --frontend-only.[/red]"
+        )
+        raise SystemExit(1)
     bind_host = _resolve_bind_host(host)
     display_host = _url_host(bind_host)
     # studio.py is at planalign_cli/commands/studio.py
@@ -423,6 +558,13 @@ def launch_studio(
         console.print(f"[red]API directory not found: {api_dir}[/red]")
         raise SystemExit(1)
 
+    serves_build = production and not api_only
+    studio_build = (
+        _resolve_studio_build(frontend_dir, api_settings.studio_dir)
+        if serves_build
+        else None
+    )
+
     # Register signal handlers for cleanup
     signal.signal(signal.SIGINT, _cleanup_processes)
     signal.signal(signal.SIGTERM, _cleanup_processes)
@@ -431,10 +573,11 @@ def launch_studio(
     console.print()
 
     _warn_for_unsafe_bind(bind_host, api_settings)
+    _warn_for_dev_servers_beyond_loopback(bind_host, production)
+    mode = "Serving the built Studio" if production else "Launching development servers"
     console.print(
         Panel.fit(
-            "[bold blue]PlanAlign Studio[/bold blue]\n"
-            "[dim]Launching development servers...[/dim]",
+            "[bold blue]PlanAlign Studio[/bold blue]\n" f"[dim]{mode}...[/dim]",
             border_style="blue",
         )
     )
@@ -465,61 +608,20 @@ def launch_studio(
             api_env = os.environ.copy()
             api_env["PLANALIGN_API_HOST"] = bind_host
             api_env["PLANALIGN_API_PORT"] = str(api_port)
-            # Studio's sign-in and telemetry are only accepted from allowed origins,
-            # so allow the address this command serves Studio from.
-            api_env.setdefault(
-                "PLANALIGN_API_CORS_ORIGINS",
-                _studio_cors_origins(display_host, frontend_port),
-            )
-            _print_allowed_origins(bind_host, api_env["PLANALIGN_API_CORS_ORIGINS"])
+            if studio_build is not None:
+                # Studio is served from the API's own origin, which the API
+                # already trusts, so no extra allowed origin is needed.
+                api_env["PLANALIGN_API_STUDIO_DIR"] = str(studio_build)
+            elif not production:
+                # Studio's sign-in and telemetry are only accepted from allowed
+                # origins, so allow the address the dev server serves from.
+                api_env.setdefault(
+                    "PLANALIGN_API_CORS_ORIGINS",
+                    _studio_cors_origins(display_host, frontend_port),
+                )
+                _print_allowed_origins(bind_host, api_env["PLANALIGN_API_CORS_ORIGINS"])
 
-            # On Windows, use planalign_api.run which sets ProactorEventLoop
-            # before uvicorn creates its event loop (required for subprocess support)
-            # Use --reload-dir to restrict file watching to source code only.
-            # Without this, watchfiles monitors .venv/site-packages and triggers
-            # spurious reloads when dbt writes to dbt_common during simulation,
-            # killing the subprocess with exit code 130 (SIGINT).
-            reload_args = [
-                "--reload",
-                "--reload-dir",
-                "planalign_api",
-                "--reload-dir",
-                "planalign_evidence",
-                "--reload-dir",
-                "planalign_ensemble",
-                "--reload-dir",
-                "planalign_orchestrator",
-                "--reload-dir",
-                "config",
-            ]
-
-            if sys.platform == "win32":
-                api_cmd = [
-                    sys.executable,
-                    "-m",
-                    "planalign_api.run",
-                    "--host",
-                    bind_host,
-                    "--port",
-                    str(api_port),
-                    *reload_args,
-                ]
-            else:
-                api_cmd = [
-                    sys.executable,
-                    "-m",
-                    "uvicorn",
-                    "planalign_api.main:app",
-                    "--host",
-                    bind_host,
-                    "--port",
-                    str(api_port),
-                    # The API decides which proxies to trust
-                    # (PLANALIGN_API_TRUSTED_PROXIES), so uvicorn must not
-                    # rewrite the client address and scheme first.
-                    "--no-proxy-headers",
-                    *reload_args,
-                ]
+            api_cmd = _api_command(bind_host, api_port, reload=not production)
 
             api_process = subprocess.Popen(
                 api_cmd,
@@ -533,6 +635,9 @@ def launch_studio(
             started_services.append(
                 ("API Backend", f"http://{display_host}:{api_port}")
             )
+            if studio_build is not None:
+                started_services.append(("Studio", f"http://{display_host}:{api_port}"))
+                _print_allowed_host_hint(display_host, api_settings)
 
             # Wait for API to start
             time.sleep(2)
@@ -546,8 +651,8 @@ def launch_studio(
                     f"[dim]    Docs: http://{display_host}:{api_port}/api/docs[/dim]"
                 )
 
-        # Start frontend
-        if not api_only:
+        # Start the Vite dev server (development mode only)
+        if not api_only and not production:
             if not _kill_port(frontend_port):
                 console.print(
                     f"[red]Frontend port {frontend_port} is still in use. "
@@ -635,7 +740,8 @@ def launch_studio(
             try:
                 import webbrowser
 
-                webbrowser.open(f"http://{display_host}:{frontend_port}")
+                studio_port = api_port if production else frontend_port
+                webbrowser.open(f"http://{display_host}:{studio_port}")
                 console.print("[dim]Opening browser...[/dim]")
             except Exception:
                 pass

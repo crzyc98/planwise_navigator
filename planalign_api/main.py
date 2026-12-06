@@ -78,6 +78,7 @@ from .routers.param_fits import router as param_fits_router
 from .routers.census_rollforward import router as census_rollforward_router
 from .routers.census_guide import router as census_guide_router
 from .session_sockets import run_while_authenticated
+from .studio_static import STUDIO_CSP, STUDIO_PAGE_SCOPE_KEY, StudioFiles
 from .token_throttle import forwarded_entries, parse_forwarded_ip
 from .websocket.handlers import simulation_websocket, batch_websocket
 from .services.bulk_export_store import BULK_EXPORT_PRUNE_INTERVAL_SECONDS
@@ -108,8 +109,8 @@ logging.getLogger("planalign_api").setLevel(logging.DEBUG)
 # /api/docs and /api/redoc render Swagger UI / ReDoc, which load their JS/CSS
 # from cdn.jsdelivr.net and (ReDoc) Google Fonts, plus an inline bootstrap
 # <script>/<style> FastAPI generates itself. They exist only when
-# settings.serves_docs; otherwise every route, those paths included, only ever
-# returns JSON and gets the fully locked-down policy.
+# settings.serves_docs. Studio files (PLANALIGN_API_STUDIO_DIR) get STUDIO_CSP;
+# every other response, those paths included, gets the locked-down policy.
 _DOCS_PATHS = frozenset({"/api/docs", "/api/redoc"})
 _DOCS_CSP = (
     "default-src 'none'; "
@@ -121,6 +122,18 @@ _DOCS_CSP = (
     "frame-ancestors 'none'"
 )
 _API_CSP = "default-src 'none'; frame-ancestors 'none'"
+
+
+def _content_security_policy(
+    request: Request, response: Response, docs_paths: frozenset[str]
+) -> str:
+    """Docs pages and Studio files get their own policy; all else is locked down."""
+    if request.url.path in docs_paths and response.status_code == 200:
+        return _DOCS_CSP
+    if request.scope.get(STUDIO_PAGE_SCOPE_KEY):
+        return STUDIO_CSP
+    return _API_CSP
+
 
 SCENARIO_READ_ROUTES = {
     "list_scenarios",
@@ -506,11 +519,8 @@ def create_app() -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        serves_docs_page = (
-            request.url.path in docs_paths and response.status_code == 200
-        )
-        response.headers["Content-Security-Policy"] = (
-            _DOCS_CSP if serves_docs_page else _API_CSP
+        response.headers["Content-Security-Policy"] = _content_security_policy(
+            request, response, docs_paths
         )
         return response
 
@@ -744,6 +754,11 @@ def create_app() -> FastAPI:
         if not await require_websocket_api_token(websocket):
             return
         await run_while_authenticated(websocket, batch_websocket(websocket, batch_id))
+
+    # Only requests no route matched reach Studio files, so /api and /ws
+    # routes always win.
+    if settings.studio_dir is not None:
+        app.router.default = StudioFiles(settings.studio_dir, app.router.default)
 
     # Added last so it runs first: reject unknown Host headers before any
     # other middleware or route sees the request.

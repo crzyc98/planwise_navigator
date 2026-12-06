@@ -126,6 +126,18 @@ This starts the API on http://localhost:8000 (interactive docs at `/api/docs` wh
 and the frontend on http://localhost:5173, then opens a browser. Both bind to
 `127.0.0.1` by default. See [runbook.md](runbook.md) for other start options.
 
+This is development mode: the API reloads when code changes and the Vite
+development server serves Studio. To serve Studio to other machines, build it
+and use production mode, which serves Studio from the API's port:
+
+```bash
+(cd planalign_studio && npm ci && npm run build)   # writes planalign_studio/dist
+planalign studio --production                     # Studio on http://localhost:8000
+```
+
+Rebuild after every upgrade; production mode refuses a build older than the
+Studio sources.
+
 ## Next steps
 
 - [development.md](development.md): tests, the dbt workflow, and the

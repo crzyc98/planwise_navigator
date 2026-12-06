@@ -9,7 +9,7 @@ provisioned, see [deployment.md](deployment.md).
 
 | Item | Value |
 |------|-------|
-| Studio frontend | port `5173` |
+| Studio frontend | port `5173` (development mode), or the API port with `--production` |
 | Studio API | port `8000`, docs at `/api/docs` (loopback without a token, or `PLANALIGN_API_DOCS_ENABLED=true`) |
 | Liveness check | `GET /api/health` (no token needed) |
 | Detailed status | `GET /api/system/status` (needs the token when one is set) |
@@ -33,7 +33,12 @@ planalign studio --api-only               # API only
 planalign studio --frontend-only          # frontend only
 planalign studio --api-port 8001 --frontend-port 3000
 planalign studio --host <address>         # bind beyond loopback (set a token first)
+planalign studio --production --no-browser  # server: built Studio on the API port, no reload
 ```
+
+Production mode needs a build: `(cd planalign_studio && npm ci && npm run build)`.
+It serves `planalign_studio/dist`, or the directory in
+`PLANALIGN_API_STUDIO_DIR`.
 
 Stop it with `Ctrl+C` in its terminal, or through the process manager on a
 server (see [deployment.md](deployment.md)).
@@ -128,6 +133,8 @@ seed. Compare those before treating a difference as a bug.
 | API won't start: token error | `PLANALIGN_API_TOKEN` is shorter than 16 characters, has fewer than 5 different characters, or is one block repeated. Generate a new one, or unset it on a loopback-only install. |
 | API won't start: CORS error | `PLANALIGN_API_CORS_ORIGINS` contains `*`. List the origins explicitly. |
 | Saving or running returns 403 "not an allowed origin" | The address Studio is open at is not in `PLANALIGN_API_CORS_ORIGINS`. Add it (comma-separated), or add the host to `PLANALIGN_STUDIO_ALLOWED_HOSTS` before `planalign studio`. Studio's dev server runs on port `5173` by default. |
+| `--production` exits: no Studio build, or build older than the sources | Run `(cd planalign_studio && npm ci && npm run build)`, then start again. |
+| `--production` prints "Add ... to PLANALIGN_API_ALLOWED_HOSTS" | Studio is served by the API, so the address you open must be an allowed host. Add it, or open Studio at `localhost`. |
 | Port already in use | Another copy is running. Find it with `lsof -i :8000` and stop it, or start on other ports. |
 
 ### `ModuleNotFoundError`
@@ -162,6 +169,7 @@ git checkout <release-tag>              # for example v3.6.0
 uv pip install -e ".[dev]"
 (cd dbt && dbt deps)
 (cd planalign_studio && npm ci)
+(cd planalign_studio && npm run build)  # production mode only
 planalign health
 ```
 

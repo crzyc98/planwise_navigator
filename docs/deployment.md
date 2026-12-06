@@ -12,8 +12,8 @@ How PlanAlign is deployed to a shared server. For a workstation install, see
 
 PlanAlign runs entirely on-premises. One host runs:
 
-- the **Studio API** (FastAPI, default port `8000`)
-- the **Studio frontend** (default port `5173`)
+- the **Studio API** (FastAPI, default port `8000`), which also serves the
+  built Studio frontend in production mode
 - simulations, which the API starts on the same host and which write one
   DuckDB file per run under the workspaces directory
 
@@ -82,7 +82,8 @@ because those are compiled into the public frontend bundle.
 | `PLANALIGN_API_ALLOWED_HOSTS` | TODO: the DNS names the API is reached by. |
 | `PLANALIGN_API_COOKIE_SECURE` | `true` when users reach Studio over HTTPS (required with more than one proxy in front). |
 | `PLANALIGN_API_TRUSTED_PROXIES` | The reverse proxy's IP, if it is not on loopback. Never a range that includes clients. |
-| `PLANALIGN_STUDIO_ALLOWED_HOSTS` | TODO: the DNS names the frontend is reached by. |
+| `PLANALIGN_STUDIO_ALLOWED_HOSTS` | Development mode only: the DNS names the Vite dev server is reached by. |
+| `PLANALIGN_API_STUDIO_DIR` | Optional. The built Studio to serve; `planalign studio --production` uses `planalign_studio/dist` by default. |
 | `PLANALIGN_API_WORKSPACES_ROOT` | TODO, if not the default `workspaces/`. |
 | `PLANALIGN_API_STORAGE_LIMIT_GB` | TODO. The default is `10`. Health warns above 90%. |
 | `PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS` | `1` unless the server has the memory for more. |
@@ -94,22 +95,43 @@ Follow the hardening checklist in [SECURITY.md](../SECURITY.md#hardening-checkli
 
 ## Serving the frontend
 
-TODO: decide how the frontend is served in production. Today `planalign studio`
-runs the Vite development server, which works but isn't intended for production
-traffic. The options:
+Build Studio on the server after each install or upgrade, then run production
+mode:
 
-- Keep `planalign studio` behind a reverse proxy (simplest, current behavior).
-- Build the frontend (`npm run build` in `planalign_studio/`) and serve the
-  static files from the reverse proxy, which also forwards `/api` and `/ws` to
-  the API. This needs a check that Studio works when served this way.
+```bash
+(cd planalign_studio && npm ci && npm run build)   # writes planalign_studio/dist
+planalign studio --production --no-browser
+```
+
+Production mode runs one API process without auto-reload and no Vite or npm
+process. The API serves the build at `/` on its own port, answers client-side
+routes with `index.html`, and keeps `/api/*` and `/ws/*` for the API. Studio
+calls the API and WebSockets on the address it was loaded from, so one build
+works under any host name; don't set `VITE_API_URL` or `VITE_WS_URL` when
+building. The command refuses to start when the build is missing or older than
+the Studio sources. To serve a build kept elsewhere, set
+`PLANALIGN_API_STUDIO_DIR` (then the age check is skipped).
+
+Because Studio and the API share one origin, Studio's own address needs no
+`PLANALIGN_API_CORS_ORIGINS` entry when users reach the API directly. Behind a
+TLS proxy the API sees plain HTTP, so list the `https://` address users open in
+`PLANALIGN_API_CORS_ORIGINS`.
+
+Hashed files under `/assets/` are cached for a year; `index.html` and other
+files are revalidated on every load. Studio pages carry
+`Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`.
+
+Development mode (`planalign studio` without `--production`) still works on a
+server but prints a note when it binds beyond loopback: it reloads the API on
+code changes and serves Studio from the Vite development server.
 
 ## TLS and reverse proxy
 
 The API serves plain HTTP. Put a reverse proxy (TODO: nginx, Caddy, or the
 corporate load balancer) in front to terminate TLS. The proxy must:
 
-- forward `/api/*` and the WebSocket paths `/ws/*` to the API, with WebSocket
-  upgrade enabled
+- forward all paths to the API (Studio, `/api/*`, and the WebSocket paths
+  `/ws/*` with WebSocket upgrade enabled)
 - pass the original `Host` header, which must appear in
   `PLANALIGN_API_ALLOWED_HOSTS`
 - keep the browser's `Origin` header; the address users open Studio at must
@@ -125,7 +147,7 @@ there. List proxy addresses only, never a range that also holds clients. Without
 a usable forwarded address the API cannot tell clients apart and does not
 limit them.
 
-The Vite development server that `planalign studio` runs is not throttled. Its
+The Vite development server that `planalign studio` runs in development mode is not throttled. Its
 proxy removes client-supplied forwarding headers and adds none, so the API sees
 every browser behind it as one client and does not limit any of them; it also
 does not serve the API docs. Wrong-token throttling needs clients to reach the
@@ -157,7 +179,7 @@ After=network.target
 User=TODO
 WorkingDirectory=TODO
 EnvironmentFile=TODO
-ExecStart=TODO/.venv/bin/planalign studio --no-browser
+ExecStart=TODO/.venv/bin/planalign studio --production --no-browser
 Restart=on-failure
 
 [Install]
@@ -194,6 +216,7 @@ The manual steps are in the runbook under
 - [ ] Service account created
 - [ ] Code installed at a release tag ([installation.md](installation.md) steps 1–2)
 - [ ] Environment variables set, token stored in the secret store
+- [ ] Studio built (`npm ci && npm run build` in `planalign_studio/`)
 - [ ] Reverse proxy with TLS configured
 - [ ] Service starts on boot and restarts on failure
 - [ ] `GET /api/health` returns `healthy: true` through the proxy

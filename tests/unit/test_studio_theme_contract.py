@@ -136,7 +136,11 @@ def test_bootstrap_provider_and_accessible_settings_share_one_contract() -> None
     provider = _read("theme/ThemeProvider.tsx")
     layout = _read("components/Layout.tsx")
 
-    assert html.index("planalign.theme.v1") < html.index('src="/index.tsx"')
+    # The bootstrap is a file (no inline script, for the Studio CSP) that the
+    # page loads before the app.
+    bootstrap = _read("public/theme-init.js")
+    assert "planalign.theme.v1" in bootstrap
+    assert html.index('src="/theme-init.js"') < html.index('src="/index.tsx"')
     assert 'name="color-scheme"' in html
     assert "ThemeProvider" in index
     assert index.index("<ThemeProvider>") < index.index("<App />")
