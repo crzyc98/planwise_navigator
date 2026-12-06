@@ -18,6 +18,8 @@ from planalign_core.constants import (
     KEY_WARNINGS,
     STATUS_RUNNING,
 )
+from planalign_core.path_ids import child_dir, require_path_id
+
 from .logger import ProductionLogger
 from .performance_monitor import PerformanceMonitor
 
@@ -94,11 +96,12 @@ class RunSummaryGenerator:
         Initialize run summary generator
 
         Args:
-            run_id: Unique identifier for this simulation run
+            run_id: Unique identifier for this simulation run; it names the
+                run's artifact directory, so it must be a valid path id
             logger: ProductionLogger instance for logging
             performance_monitor: Optional PerformanceMonitor for metrics
         """
-        self.run_id = run_id
+        self.run_id = require_path_id(run_id, label="Run id")
         self.prod_logger = logger
         self.performance_monitor = performance_monitor
         self.metadata = RunMetadata(run_id=run_id, start_time=datetime.now())
@@ -356,7 +359,7 @@ class RunSummaryGenerator:
         """Save summary artifacts to disk"""
         # Create run-specific artifact directory
         runs_root = Path("var/artifacts/runs")
-        artifacts_dir = runs_root / self.run_id
+        artifacts_dir = child_dir(runs_root, self.run_id, label="Run id")
         artifacts_dir.mkdir(parents=True, exist_ok=True)
         self._prune_old_run_artifacts(runs_root)
 

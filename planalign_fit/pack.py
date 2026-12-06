@@ -29,6 +29,7 @@ from typing import Any, Mapping, Optional, Sequence
 import yaml
 
 from _version import __version__
+from planalign_core.path_ids import PathIdError, require_path_id
 from planalign_fit.bands import (
     BandDefinitions,
     DEFERRAL_SEED_INCOME_SEGMENTS,
@@ -96,6 +97,13 @@ class PackManifest:
     notes: str = ""
     unfittable: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        # The pack id names the pack's directory and appears in generated files.
+        try:
+            require_path_id(self.pack_id, label="Pack id")
+        except PathIdError as exc:
+            raise PackError(str(exc)) from exc
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -425,13 +433,19 @@ def write_pack(
     return destination
 
 
+def comment_text(value: object) -> str:
+    """``value`` as text that stays on one ``#`` comment line."""
+    return " ".join(str(value).splitlines())
+
+
 def _render_fragment(pack: ParameterPack) -> str:
+    manifest = pack.manifest
     header = (
         "# Fitted parameter pack — config fragment\n"
-        f"# pack_id:     {pack.manifest.pack_id}\n"
-        f"# fingerprint: {pack.manifest.fingerprint}\n"
-        f"# fitted:      {pack.manifest.fit_date} from "
-        f"{', '.join(str(y) for y in pack.manifest.snapshot_years)}\n"
+        f"# pack_id:     {comment_text(manifest.pack_id)}\n"
+        f"# fingerprint: {comment_text(manifest.fingerprint)}\n"
+        f"# fitted:      {comment_text(manifest.fit_date)} from "
+        f"{comment_text(', '.join(str(y) for y in manifest.snapshot_years))}\n"
         "#\n"
         "# Deep-merged over the base config by `planalign simulate --params`.\n"
         "# Every value here was fitted from the source snapshots; anything absent\n"

@@ -26,10 +26,17 @@ from planalign_backtest.simulate import (
     run_seed,
 )
 from planalign_backtest.split import plan_split
+from planalign_backtest.errors import BacktestError
+from planalign_core.path_ids import (
+    PathIdError,
+    is_path_id,
+    require_path_id,
+    require_within,
+)
 from planalign_fit.apply import apply_pack
 from planalign_fit import progress
 from planalign_fit.pack import ParameterPack, write_pack
-from planalign_fit.runner import FitRun, fit_parameter_pack
+from planalign_fit.runner import FitOptions, FitRun, fit_parameter_pack
 from planalign_fit.snapshots import load_snapshots
 
 logger = logging.getLogger(__name__)
@@ -53,9 +60,7 @@ def run_backtest(
     with duckdb.connect(":memory:") as conn:
         snapshot_set = load_snapshots(snapshots_dir, conn)
     split = plan_split(snapshot_set, options.holdout_years)
-    fit_options = replace(options.fit_options, only_years=split.fit_years)
-    if options.output is not None and fit_options.pack_id is None:
-        fit_options = replace(fit_options, pack_id=options.output.name)
+    fit_options = _fit_options(options, split.fit_years)
     fit_run = fit_parameter_pack(snapshots_dir, fit_options)
 
     # Absolute: the orchestrator invokes dbt with the dbt project as its working
@@ -131,9 +136,27 @@ def run_backtest(
     )
 
 
+def _fit_options(options: BacktestOptions, fit_years: tuple[int, ...]) -> FitOptions:
+    """The fit behind a backtest, named after its output directory if valid.
+
+    An output directory whose name is not a valid pack id keeps the fit's
+    default id.
+    """
+    fit_options = replace(options.fit_options, only_years=fit_years)
+    output = options.output
+    if output is not None and fit_options.pack_id is None and is_path_id(output.name):
+        fit_options = replace(fit_options, pack_id=output.name)
+    return fit_options
+
+
 def _default_workdir(pack_id: str) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return Path("var/backtests") / f"{stamp}-{pack_id}"
+    base = Path("var/backtests")
+    try:
+        name = f"{stamp}-{require_path_id(pack_id, label='Pack id')}"
+        return require_within(base, base / name)
+    except PathIdError as exc:
+        raise BacktestError(str(exc)) from exc
 
 
 def _provenance(snapshot_set, split, pack: ParameterPack) -> BacktestProvenance:
