@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { baselineScenarioId, changedTerminationRates, costSummary, withSharedPayScale, growthMetricSettings, horizonSummaryLines, isMissingRunError, searchLimitsError, searchInputLines, searchLimitNotes } from './calibrationScenario';
+import { baselineScenarioId, changedTerminationRates, costSummary, withSharedPayScale, growthMetricSettings, horizonSummaryLines, isMissingRunError, percentToRate, ratePercent, rateToPercentText, snapRate, searchLimitsError, searchInputLines, searchLimitNotes } from './calibrationScenario';
 import { ApiError } from '../services/api';
 import CalibrationPanel from './CalibrationPanel';
 
@@ -146,6 +146,36 @@ describe('calibration scenario defaults', () => {
     expect(isMissingRunError(new ApiError(409, 'Conflict', 'The target workspace census is missing.'))).toBe(false);
     expect(isMissingRunError(new ApiError(422, 'Unprocessable', detail))).toBe(false);
     expect(isMissingRunError(new Error(detail))).toBe(false);
+  });
+});
+
+describe('rate fields', () => {
+  const payGrowth = { min: 0, max: 0.1, step: 0.001 };
+
+  it('turns a typed 3.4 into exactly 0.034', () => {
+    expect(percentToRate(3.4, payGrowth)).toBe(0.034);
+    expect(percentToRate(3.45, payGrowth)).toBe(0.035);
+    expect(snapRate(0.034000000000000002, payGrowth)).toBe(0.034);
+  });
+
+  it("clamps to the slider's range", () => {
+    expect(percentToRate(12, payGrowth)).toBe(0.1);
+    expect(percentToRate(-1, payGrowth)).toBe(0);
+    expect(percentToRate(-7, { min: -0.05, max: 0.1, step: 0.001 })).toBe(-0.05);
+  });
+
+  it('shows one decimal so 3.4% never reads as 3% or 3.5%', () => {
+    expect(rateToPercentText(0.034)).toBe('3.4');
+    expect(rateToPercentText(0.03)).toBe('3.0');
+    expect(ratePercent(0.034)).toBe(3.4);
+  });
+
+  it('labels each typed rate field', () => {
+    const html = renderToStaticMarkup(createElement(CalibrationPanel));
+    const field = html.match(/<label id="([^"]+)-label" for="([^"]+)">Average Pay Growth/);
+    expect(field?.[2]).toBe(`${field?.[1]}-field`);
+    expect(html).toContain(`id="${field?.[2]}"`);
+    expect(html).toContain('value="3.5"');
   });
 });
 

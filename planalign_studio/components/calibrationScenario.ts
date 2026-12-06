@@ -193,3 +193,24 @@ export function costSummary(rows: CostEstimateRow[]) {
     horizonCost: [sum(row => row.current_employer_cost), sum(row => row.estimated_employer_cost)] as const,
   };
 }
+
+export interface RateBounds {
+  min: number;
+  max: number;
+  step: number;
+}
+
+/** Clamp a decimal rate to its slider and round it to the step, so 3.4% is sent as 0.034, not 0.034000000000000002. */
+export function snapRate(rate: number, { min, max, step }: RateBounds): number {
+  const clamped = Math.min(max, Math.max(min, rate));
+  return Math.round(clamped / step) / Math.round(1 / step);
+}
+
+/** A typed percent (3.4) as a decimal rate on the slider's grid. */
+export const percentToRate = (percent: number, bounds: RateBounds): number => snapRate(percent / 100, bounds);
+
+/** A decimal rate as the one-decimal percent the field shows (0.034 -> "3.4"). */
+export const rateToPercentText = (rate: number): string => (rate * 100).toFixed(1);
+
+/** A decimal rate as a percent without binary noise (0.034 -> 3.4, not 3.4000000000000004). */
+export const ratePercent = (rate: number): number => Number((rate * 100).toFixed(10));

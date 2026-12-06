@@ -465,7 +465,10 @@ def _merge_calibration_candidate(
         simulation["target_growth_rate"] = params.workforce_growth_rate
 
     compensation = merged.setdefault("compensation", {})
-    compensation["target_compensation_growth_percent"] = request.target_comp_growth_pct
+    # The optimizer reports target * 100, so 0.034 arrives as 3.4000000000000004.
+    compensation["target_compensation_growth_percent"] = round(
+        request.target_comp_growth_pct, 10
+    )
     # Scenario overrides inherit the workspace's budget without repeating it.
     has_budget = inherited_budget or _has_raise_budget(compensation)
     for field in ("cola_rate", "merit_budget", "promotion_increase"):

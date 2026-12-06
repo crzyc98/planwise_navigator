@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useId, useMemo, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
   LineChart, Line, BarChart, Bar,
@@ -32,8 +32,9 @@ import {
 } from '../services/api';
 import { extractCensusPath } from './config/ConfigContext';
 import { MAX_NEW_HIRE_SCALE, MIN_SEARCH_SCALE } from './config/constants';
+import { NumericInput } from './config/NumericInput';
 import { useChartTheme } from '../hooks/useChartTheme';
-import { baselineScenarioId, changedTerminationRates, costSummary, growthMetricSettings, horizonSummaryLines, isMissingRunError, searchInputLines, searchLimitsError, searchLimitNotes, withSharedPayScale, type SearchLimits, type GrowthMetric, type SolveMode, type TerminationRates } from './calibrationScenario';
+import { baselineScenarioId, changedTerminationRates, costSummary, growthMetricSettings, horizonSummaryLines, isMissingRunError, percentToRate, ratePercent, rateToPercentText, snapRate, searchInputLines, searchLimitsError, searchLimitNotes, withSharedPayScale, type SearchLimits, type GrowthMetric, type SolveMode, type TerminationRates } from './calibrationScenario';
 
 interface CalibrationOutletContext {
   activeWorkspace: Workspace | null;
@@ -67,15 +68,15 @@ interface SliderConfig {
   step: number;
 }
 
-const WORKFORCE_GROWTH_SLIDER: SliderConfig = { key: 'workforce_growth_rate', label: 'Employee Growth', hint: 'headcount change each year', min: -0.05, max: 0.1, step: 0.005 };
-const PAY_GROWTH_SLIDER: SliderConfig = { key: 'target_growth_pct', label: 'Average Pay Growth', hint: 'the target calibration solves for', min: 0, max: 0.1, step: 0.005 };
+const WORKFORCE_GROWTH_SLIDER: SliderConfig = { key: 'workforce_growth_rate', label: 'Employee Growth', hint: 'headcount change each year', min: -0.05, max: 0.1, step: 0.001 };
+const PAY_GROWTH_SLIDER: SliderConfig = { key: 'target_growth_pct', label: 'Average Pay Growth', hint: 'the target calibration solves for', min: 0, max: 0.1, step: 0.001 };
 const POLICY_SLIDERS: SliderConfig[] = [
-  { key: 'cola_rate', label: 'COLA', min: 0, max: 0.1, step: 0.005 },
-  { key: 'merit_budget', label: 'Merit', min: 0, max: 0.1, step: 0.005 },
+  { key: 'cola_rate', label: 'COLA', min: 0, max: 0.1, step: 0.001 },
+  { key: 'merit_budget', label: 'Merit', min: 0, max: 0.1, step: 0.001 },
 ];
 
 // A set budget travels in the merit field with COLA at zero; see CompensationSettings.
-const RAISE_BUDGET_SLIDER: SliderConfig = { key: 'merit_budget', label: 'Raise Budget', min: 0, max: 0.1, step: 0.005 };
+const RAISE_BUDGET_SLIDER: SliderConfig = { key: 'merit_budget', label: 'Raise Budget', min: 0, max: 0.1, step: 0.001 };
 
 
 /**
@@ -178,7 +179,7 @@ function confidenceBadge(confidence: string) {
   );
 }
 
-/** A single labeled percentage slider used across steps. */
+/** A labeled percentage slider with a typed field for exact tenths (3.4%). */
 function SliderRow({
   s,
   value,
@@ -188,14 +189,25 @@ function SliderRow({
   value: number;
   onChange: (v: number) => void;
 }) {
+  const id = useId();
   return (
     <div>
-      <div className="flex justify-between text-sm font-medium text-ink-muted">
-        <span>
+      <div className="flex justify-between gap-2 text-sm font-medium text-ink-muted">
+        <label id={`${id}-label`} htmlFor={`${id}-field`}>
           {s.label}
           {s.hint && <span className="ml-2 text-xs font-normal text-ink-subtle">{s.hint}</span>}
+        </label>
+        <span className="flex flex-wrap items-center justify-end gap-1 text-brand-ink [&>[role=alert]]:order-last [&>[role=alert]]:basis-full [&>[role=alert]]:text-right">
+          <NumericInput
+            id={`${id}-field`}
+            min={s.min * 100}
+            max={s.max * 100}
+            value={rateToPercentText(value)}
+            onChange={(e) => onChange(percentToRate(Number(e.target.value), s))}
+            className="w-14 rounded-md border border-border-strong bg-surface-raised px-1.5 py-0.5 text-right text-sm focus:border-brand-green focus:ring-brand-green"
+          />
+          <span aria-hidden="true">%</span>
         </span>
-        <span className="text-brand-ink">{pct(value)}</span>
       </div>
       <input
         type="range"
@@ -203,7 +215,8 @@ function SliderRow({
         max={s.max}
         step={s.step}
         value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
+        aria-labelledby={`${id}-label`}
+        onChange={(e) => onChange(snapRate(Number(e.target.value), s))}
         className="w-full accent-brand-green"
       />
     </div>
@@ -578,11 +591,11 @@ export default function CalibrationPanel() {
     setMaxIterations(settings.max_iterations ?? maxIterations);
     setSearchStartScale(settings.initial_scale ?? searchStartScale);
     setScaleMax(settings.scale_max ?? scaleMax);
-    setSalaryGrowthMaxPct((settings.salary_growth_max ?? salaryGrowthMaxPct / 100) * 100);
-    setRaiseMinPct((settings.raise_min ?? raiseMinPct / 100) * 100);
-    setRaiseMaxPct((settings.raise_max ?? raiseMaxPct / 100) * 100);
-    setRatioMinPct((settings.hire_pay_ratio_min ?? ratioMinPct / 100) * 100);
-    setRatioMaxPct((settings.hire_pay_ratio_max ?? ratioMaxPct / 100) * 100);
+    setSalaryGrowthMaxPct(ratePercent(settings.salary_growth_max ?? salaryGrowthMaxPct / 100));
+    setRaiseMinPct(ratePercent(settings.raise_min ?? raiseMinPct / 100));
+    setRaiseMaxPct(ratePercent(settings.raise_max ?? raiseMaxPct / 100));
+    setRatioMinPct(ratePercent(settings.hire_pay_ratio_min ?? ratioMinPct / 100));
+    setRatioMaxPct(ratePercent(settings.hire_pay_ratio_max ?? ratioMaxPct / 100));
     setSolveSalaryGrowth(settings.solve_salary_growth ?? solveSalaryGrowth);
     setSolveRaiseBudget(settings.solve_raise_budget ?? solveRaiseBudget);
     setGrowthMetric(settings.growth_metric ?? growthMetric);
@@ -1622,15 +1635,15 @@ export default function CalibrationPanel() {
             {horizonSearch && (
               <div className="flex flex-wrap items-end gap-4">
                 {([
-                  ['Lowest raises (%)', raiseMinPct, setRaiseMinPct, 0, 25],
-                  ['Highest raises (%)', raiseMaxPct, setRaiseMaxPct, 0, 25],
-                  ['Highest hire pay growth (%/yr)', salaryGrowthMaxPct, setSalaryGrowthMaxPct, 0.5, 25],
-                  ['Lowest hire pay vs. staff (%)', ratioMinPct, setRatioMinPct, 50, 150],
-                  ['Highest hire pay vs. staff (%)', ratioMaxPct, setRatioMaxPct, 50, 150],
-                ] as const).map(([label, value, setValue, min, max]) => (
+                  ['Lowest raises (%)', raiseMinPct, setRaiseMinPct, 0, 25, 0.1],
+                  ['Highest raises (%)', raiseMaxPct, setRaiseMaxPct, 0, 25, 0.1],
+                  ['Highest hire pay growth (%/yr)', salaryGrowthMaxPct, setSalaryGrowthMaxPct, 0.5, 25, 0.1],
+                  ['Lowest hire pay vs. staff (%)', ratioMinPct, setRatioMinPct, 50, 150, 0.5],
+                  ['Highest hire pay vs. staff (%)', ratioMaxPct, setRatioMaxPct, 50, 150, 0.5],
+                ] as const).map(([label, value, setValue, min, max, step]) => (
                   <label key={label} className="block text-xs text-info-ink">
                     {label}
-                    <input type="number" step="0.5" min={min} max={max} value={value} disabled={autoLoading}
+                    <input type="number" step={step} min={min} max={max} value={value} disabled={autoLoading}
                       onChange={event => setValue(Number(event.target.value))}
                       className="mt-1 w-24 rounded-md border border-border-strong bg-surface-raised p-1.5 text-sm shadow-sm" />
                   </label>
@@ -1654,7 +1667,7 @@ export default function CalibrationPanel() {
                 {solveSalaryGrowth && (
                   <label className="block text-xs text-info-ink">
                     Starting-pay growth limit (%/yr)
-                    <input type="number" step="0.5" min={0.5} max={25} value={salaryGrowthMaxPct} disabled={autoLoading}
+                    <input type="number" step="0.1" min={0.5} max={25} value={salaryGrowthMaxPct} disabled={autoLoading}
                       onChange={event => setSalaryGrowthMaxPct(Number(event.target.value))}
                       className="mt-1 w-24 rounded-md border border-border-strong bg-surface-raised p-1.5 text-sm shadow-sm" />
                   </label>

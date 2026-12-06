@@ -881,6 +881,35 @@ def test_merge_candidate_salary_growth(rate) -> None:
     assert original["new_hire"]["salary_growth_rate"] == 0.03
 
 
+def test_tenth_of_a_point_target_round_trips_unchanged() -> None:
+    # #1380: Studio sends 3.4% as 0.034; nothing may snap it to a 0.5-point grid.
+    from planalign_orchestrator.calibration_optimizer import AutoCalibrationSettings
+
+    settings = AutoCalibrationSettings.model_validate_json(
+        '{"target_comp_growth": 0.034, "target_workforce_growth": 0.034}'
+    )
+    assert settings.target_comp_growth == 0.034
+    assert settings.target_workforce_growth == 0.034
+    request = calibration_router.CalibrationApplyRequest(
+        context=calibration_router.CalibrationContext(
+            workspace_id="workspace",
+            source_scenario_id="scenario",
+            source_run_id="run",
+            config_fingerprint="config",
+            census_fingerprint="census",
+            random_seed=42,
+            start_year=2025,
+            end_year=2027,
+        ),
+        best_params={"workforce_growth_rate": settings.target_workforce_growth},
+        # What the optimizer reports for a 0.034 target: 3.4000000000000004.
+        target_comp_growth_pct=settings.target_comp_growth * 100,
+    )
+    merged = calibration_router._merge_calibration_candidate({}, request)
+    assert merged["compensation"]["target_compensation_growth_percent"] == 3.4
+    assert merged["simulation"]["target_growth_rate"] == 0.034
+
+
 @pytest.mark.parametrize("shared", [None, False])
 def test_horizon_without_shared_pay_scale_returns_409_before_lookup(
     client, shared
