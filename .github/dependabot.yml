@@ -58,3 +58,13 @@ updates:
       github-actions:
         patterns:
           - "*"
+
+  - package-ecosystem: pip
+    directory: /.github/ci-tools
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      ci-tools:
+        patterns:
+          - "*"
