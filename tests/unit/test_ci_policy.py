@@ -117,6 +117,29 @@ def test_a_failed_run_on_main_opens_an_issue() -> None:
     assert alert["permissions"] == {"issues": "write"}
 
 
+def test_pr_review_waits_for_subagents_and_must_post() -> None:
+    """The action stops at Claude's first result, so background subagents lose their work (#1374)."""
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/claude-review.yml").read_text()
+    )
+    steps = workflow["jobs"]["review"]["steps"]
+    action = next(
+        i for i, s in enumerate(steps) if "claude-code-action" in s.get("uses", "")
+    )
+    assert steps[action]["env"]["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+    assert "REVIEW_STARTED" in steps[action - 1]["run"]
+    guard = steps[action + 1]
+    assert guard["name"] == "Check that the review was posted"
+    assert "if" not in guard and "exit 1" in guard["run"]
+    assert workflow["jobs"]["review"]["permissions"] == {
+        "contents": "read",
+        "pull-requests": "write",
+        "id-token": "write",
+    }
+    review_eval = (ROOT / "scripts/review_eval.py").read_text()
+    assert '"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"' in review_eval
+
+
 def test_runner_context_is_step_scoped_and_dbt_stays_isolated() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     for job in workflow["jobs"].values():
