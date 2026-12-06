@@ -20,6 +20,16 @@ class SQLSecurityError(ValueError):
     pass
 
 
+def quote_identifier(name: str) -> str:
+    """``name`` as a double-quoted DuckDB identifier, inner quotes doubled.
+
+    For names read back from the database (for example ``SHOW TABLES``),
+    which need not match ``VALID_IDENTIFIER_PATTERN``.
+    """
+    escaped = name.replace('"', '""')
+    return f'"{escaped}"'
+
+
 def validate_column_name(column_name: str, context: str = "column") -> str:
     """
     Validate a column name is safe for SQL interpolation.

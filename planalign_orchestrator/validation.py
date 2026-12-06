@@ -18,6 +18,7 @@ from planalign_core.constants import (
     COL_SIMULATION_YEAR,
     TABLE_FCT_YEARLY_EVENTS,
 )
+from planalign_core.sql_identifiers import validate_column_name
 from .utils import DatabaseConnectionManager
 
 
@@ -160,9 +161,9 @@ class RowCountDriftRule(ValidationRule):
         severity: ValidationSeverity = ValidationSeverity.ERROR,
         name: str = "row_count_drift",
     ):
-        self.source_table = source_table
-        self.target_table = target_table
-        self.year_column = year_column
+        self.source_table = validate_column_name(source_table, "table")
+        self.target_table = validate_column_name(target_table, "table")
+        self.year_column = validate_column_name(year_column, "column")
         self.threshold = threshold
         self.severity = severity
         self.name = name
@@ -212,9 +213,9 @@ class HireTerminationRatioRule(ValidationRule):
         severity: ValidationSeverity = ValidationSeverity.WARNING,
         name: str = "hire_termination_ratio",
     ):
-        self.table = table
-        self.event_col = event_col
-        self.year_col = year_col
+        self.table = validate_column_name(table, "table")
+        self.event_col = validate_column_name(event_col, "column")
+        self.year_col = validate_column_name(year_col, "column")
         self.max_ratio = max_ratio
         self.min_ratio = min_ratio
         self.severity = severity
@@ -273,13 +274,13 @@ class EventSequenceRule(ValidationRule):
         severity: ValidationSeverity = ValidationSeverity.ERROR,
         name: str = "event_sequence_validation",
     ):
-        self.table = table
-        self.event_col = event_col
-        self.date_col = date_col
-        self.year_col = year_col
-        self.scenario_col = scenario_col
-        self.plan_design_col = plan_design_col
-        self.employee_col = employee_col
+        self.table = validate_column_name(table, "table")
+        self.event_col = validate_column_name(event_col, "column")
+        self.date_col = validate_column_name(date_col, "column")
+        self.year_col = validate_column_name(year_col, "column")
+        self.scenario_col = validate_column_name(scenario_col, "column")
+        self.plan_design_col = validate_column_name(plan_design_col, "column")
+        self.employee_col = validate_column_name(employee_col, "column")
         self.severity = severity
         self.name = name
 
@@ -337,8 +338,8 @@ class EventSpikeRule(ValidationRule):
         severity: ValidationSeverity = ValidationSeverity.WARNING,
         name: str = "event_spike_detection",
     ):
-        self.table = table
-        self.year_col = year_col
+        self.table = validate_column_name(table, "table")
+        self.year_col = validate_column_name(year_col, "column")
         self.spike_ratio = spike_ratio
         self.severity = severity
         self.name = name

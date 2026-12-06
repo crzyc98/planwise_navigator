@@ -15,6 +15,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Dict
 
+from planalign_core.sql_identifiers import validate_column_name
+
 from planalign_orchestrator.exceptions import YearDependencyError
 from planalign_orchestrator.state_accumulator.registry import StateAccumulatorRegistry
 
@@ -164,10 +166,13 @@ class YearDependencyValidator:
             Number of rows matching the year filter.
         """
 
+        table = validate_column_name(table_name, "table")
+        column = validate_column_name(year_column, "column")
+
         def _query(conn):
             try:
                 result = conn.execute(
-                    f"SELECT COUNT(*) FROM {table_name} WHERE {year_column} = ?", [year]
+                    f"SELECT COUNT(*) FROM {table} WHERE {column} = ?", [year]
                 ).fetchone()[0]
                 return int(result)
             except Exception as e:
