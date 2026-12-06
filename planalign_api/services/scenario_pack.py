@@ -31,8 +31,8 @@ PACK_CHANGED_MESSAGE = (
 )
 PACK_MISSING_MESSAGE = (
     "This scenario records an applied parameter pack, but the pack's files are "
-    "not in this workspace (sync does not copy them), so the run uses the "
-    "shipped seeds. Apply the pack again here to use its fitted seeds."
+    "not in this workspace, so the run uses the shipped seeds. Apply the pack "
+    "again here to use its fitted seeds."
 )
 
 Warn = Callable[[str], None]
@@ -74,7 +74,7 @@ def resolve_scenario_pack(
 
     Everything a run reads from the pack is read here, so a check that passes
     this also passes the run. A folder without a record is ignored. A record
-    without a folder (what a sync pull leaves) runs on the shipped seeds and
+    without a folder (a workspace copied without its packs) runs on the shipped seeds and
     calls ``warn``.
 
     Raises:

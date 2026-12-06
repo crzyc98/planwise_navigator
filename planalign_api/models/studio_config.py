@@ -426,8 +426,8 @@ _MAX_REPORTED_ERRORS = 5
 def validate_studio_config(config: Mapping[str, Any]) -> None:
     """Validate a whole config read from disk with the field-typed model.
 
-    Workspace base configs and run configs (including ones pulled through sync
-    or imported from an archive) get the same checks as scenario edits made
+    Workspace base configs and run configs (including ones imported from an
+    archive) get the same checks as scenario edits made
     through the API. Unknown keys are kept, as everywhere in ``StudioConfig``.
 
     Raises:

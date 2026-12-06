@@ -147,15 +147,6 @@ class APISettings(BaseSettings):
     # ceiling keeps the validate preview's seed-phase sampling bounded.
     optimizer_max_runs: int = Field(default=200, ge=1, le=10_000)
 
-    # Git remote sync policy (SSRF / outbound-network control)
-    # Allowed URL schemes for sync remotes; widen only deliberately.
-    git_remote_allowed_schemes: List[str] = ["https", "ssh"]
-    # Optional exact-host/suffix allowlist. Empty list permits any public host.
-    git_remote_allowed_hosts: List[str] = []
-    # Opt-in to loopback/private/link-local destinations (e.g., self-hosted
-    # internal Git servers). Keep disabled unless the network is trusted.
-    git_remote_allow_private_networks: bool = False
-
     @field_validator("api_token")
     @classmethod
     def validate_api_token(cls, value: str | None) -> str | None:
@@ -166,8 +157,6 @@ class APISettings(BaseSettings):
         "allowed_hosts",
         "cors_origins",
         "trusted_proxies",
-        "git_remote_allowed_schemes",
-        "git_remote_allowed_hosts",
         mode="before",
     )
     @classmethod

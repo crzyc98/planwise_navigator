@@ -21,7 +21,6 @@ from planalign_api.models.workspace import WorkspaceCreate
 from planalign_api.routers import (
     bands as bands_router,
     imports as imports_router,
-    sync as sync_router,
 )
 from planalign_api.services.calibration_jobs import JobRunner, JobStore
 from planalign_api.services.calibration_process import ProcessRegistry
@@ -128,17 +127,6 @@ def test_malformed_request_id_is_replaced_with_generated_one(tmp_path, monkeypat
 # ---------------------------------------------------------------------------
 # Per-router generic handlers
 # ---------------------------------------------------------------------------
-
-
-def test_sync_status_failure_is_sanitized(tmp_path, monkeypatch):
-    client = _client(tmp_path, monkeypatch)
-    monkeypatch.setattr(sync_router, "get_sync_service", _raise_secret)
-
-    response = client.get("/api/sync/status")
-
-    assert response.status_code == 500
-    assert response.json()["detail"] == "Failed to retrieve sync status"
-    _assert_no_leak(response.text)
 
 
 def test_band_config_read_failure_is_sanitized(tmp_path, monkeypatch):

@@ -39,7 +39,7 @@ def _repair_workspaces_on_startup() -> None:
     Run workspace repair on startup to fix any corrupted JSON files.
 
     This ensures the studio can start even if workspaces were corrupted
-    by crashes, sync issues, or other problems.
+    by crashes or other problems.
     """
     try:
         from planalign_api.storage.workspace_storage import WorkspaceStorage

@@ -18,7 +18,7 @@ PlanAlign runs entirely on-premises. One host runs:
   DuckDB file per run under the workspaces directory
 
 There is no external database or message queue, and nothing is sent off the
-host except optional workspace sync to a Git remote. See the
+host. See the
 [architecture diagram](architecture.md#system-overview).
 
 TODO: describe our topology. For example: hostnames, which environments exist
@@ -176,10 +176,7 @@ The manual steps are in the runbook under
 ## Firewall and network
 
 - TODO: which client networks may reach the Studio ports.
-- Outbound access is only needed for workspace sync (if used) and for
-  installing packages during deployment. To use workspace sync with an internal
-  Git server, set `PLANALIGN_API_GIT_REMOTE_ALLOWED_HOSTS` and
-  `PLANALIGN_API_GIT_REMOTE_ALLOW_PRIVATE_NETWORKS=true`.
+- Outbound access is only needed for installing packages during deployment.
 
 ## Backups and monitoring
 

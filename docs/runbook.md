@@ -142,6 +142,21 @@ environment, run `planalign health` once, which imports the orchestrator and
 installs it. Outside one, run `python scripts/install_sqlparse_fix.py`. Don't
 patch sqlparse by hand.
 
+### Files left by workspace sync
+
+Workspace sync (`planalign sync`) was removed. If it was set up, the
+workspaces folder still has a `.git/` folder, `.gitignore`,
+`.planalign-sync.yaml` and `.planalign-sync-log.json`. PlanAlign doesn't read,
+change or export them, and the API logs a line about them at startup. They may
+hold commits that were never pushed, so check them with Git before you delete
+them. To share a workspace, use **Export** and **Import Workspace** in
+Studio's workspace manager.
+
+If the API's `.env` file sets `PLANALIGN_API_GIT_REMOTE_ALLOWED_SCHEMES`,
+`PLANALIGN_API_GIT_REMOTE_ALLOWED_HOSTS` or
+`PLANALIGN_API_GIT_REMOTE_ALLOW_PRIVATE_NETWORKS`, remove those lines: the API
+doesn't start with unknown `PLANALIGN_API_` settings in `.env`.
+
 ## Backups
 
 Back up these directories:

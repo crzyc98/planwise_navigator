@@ -7,6 +7,7 @@ Run with:
 
 import asyncio
 import logging
+import os
 import platform
 import sys
 from contextlib import asynccontextmanager
@@ -70,7 +71,6 @@ from .routers import (
     report_router,
 )
 from .routers.vesting import router as vesting_router
-from .routers.sync import router as sync_router
 from .routers.calibration import router as calibration_router
 from .routers.optimizer import router as optimizer_router
 from .routers.ensembles import router as ensembles_router
@@ -407,6 +407,24 @@ def warn_if_root_reads_as_pattern(workspaces_root: Path) -> None:
         )
 
 
+# Files the removed workspace sync feature left in the workspaces folder.
+_SYNC_LEFTOVERS = (".git", ".planalign-sync.yaml")
+
+
+def note_leftover_sync_files(workspaces_root: Path) -> None:
+    """Say once at startup that files left by workspace sync are not used.
+
+    The files are left as they are: they may hold history that was never
+    pushed. Hidden names are never workspaces, so nothing else reads them.
+    """
+    if any(os.path.lexists(workspaces_root / name) for name in _SYNC_LEFTOVERS):
+        logging.getLogger(__name__).info(
+            "The workspaces folder has files from workspace sync, which was "
+            "removed. PlanAlign no longer uses them and leaves them as they are. "
+            "See 'Files left by workspace sync' in docs/runbook.md."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler for startup/shutdown."""
@@ -421,6 +439,7 @@ async def lifespan(app: FastAPI):
     # Startup: ensure workspaces directory exists
     settings.workspaces_root.mkdir(parents=True, exist_ok=True)
     warn_if_root_reads_as_pattern(settings.workspaces_root)
+    note_leftover_sync_files(settings.workspaces_root)
     get_job_runner().recover()
     storage = WorkspaceStorage(settings.workspaces_root)
     fail_interrupted_simulations(storage)
@@ -620,12 +639,6 @@ def create_app() -> FastAPI:
         templates_router,
         prefix="/api/templates",
         tags=["Templates"],
-        dependencies=protected_dependencies,
-    )
-    app.include_router(
-        sync_router,
-        prefix="/api",
-        tags=["Sync"],
         dependencies=protected_dependencies,
     )
     app.include_router(
