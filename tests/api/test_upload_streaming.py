@@ -126,3 +126,95 @@ def test_census_upload_rejects_oversized_upload_before_parsing(
     )
 
     assert response.status_code == 413
+
+
+CENSUS_CSV = (
+    b"employee_id,employee_hire_date,employee_gross_compensation,"
+    b"employee_birth_date,active\n"
+    b"E1,2020-01-15,75000,1985-06-01,true\n"
+)
+
+
+def _census_workspace(client) -> str:
+    workspace = client.post("/api/workspaces", json={"name": "Census upload"})
+    assert workspace.status_code == 201
+    return workspace.json()["id"]
+
+
+def _data_dir(workspace_id: str):
+    from pathlib import Path
+
+    import planalign_api.config as api_config
+
+    return Path(api_config.settings.workspaces_root) / workspace_id / "data"
+
+
+def test_census_file_upload_streams_into_the_workspace(client_factory) -> None:
+    client = client_factory(None)
+    workspace_id = _census_workspace(client)
+
+    response = client.post(
+        f"/api/workspaces/{workspace_id}/upload",
+        files={"file": ("census.csv", CENSUS_CSV, "text/csv")},
+    )
+
+    assert response.status_code == 201, response.text
+    assert list(_data_dir(workspace_id).glob("_temp_upload*")) == []
+
+
+def test_oversized_census_file_stream_leaves_nothing_behind(
+    tmp_path, monkeypatch
+) -> None:
+    import planalign_api.routers.files as files_router
+
+    monkeypatch.setattr(files_router, "MAX_UPLOAD_SIZE", 8)
+    monkeypatch.setattr(upload_stream, "UPLOAD_CHUNK_BYTES", 4)
+    file = ChunkedUpload(CENSUS_CSV)
+    file.filename = "census.csv"  # type: ignore[attr-defined]
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(files_router._stream_census_upload(file, tmp_path))  # type: ignore[arg-type]
+
+    assert error.value.status_code == 413
+    assert error.value.detail == "File exceeds 0MB limit"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_overlapping_census_uploads_each_read_their_own_file(
+    tmp_path, monkeypatch
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from planalign_api.services import file_service as file_service_module
+    from planalign_api.services.file_service import FileService
+
+    service = FileService(tmp_path)
+    (tmp_path / "ws").mkdir()
+    both_written = threading.Barrier(2, timeout=10)
+    seen: dict[str, int] = {}
+    original = file_service_module._load_census_table
+
+    def load_after_both_are_written(conn, suffix, path):
+        both_written.wait()
+        columns = original(conn, suffix, path)
+        row = conn.execute("SELECT count(*) FROM census").fetchone()
+        seen[threading.current_thread().name] = row[0] if row else -1
+        return columns
+
+    def upload(rows: int) -> int:
+        threading.current_thread().name = f"rows-{rows}"
+        body = CENSUS_CSV + b"E2,2021-03-01,80000,1990-02-15,true\n" * (rows - 1)
+        service.save_uploaded_file("ws", body, "census.csv")
+        return rows
+
+    monkeypatch.setattr(
+        file_service_module, "_load_census_table", load_after_both_are_written
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(upload, [1, 3]))
+
+    assert results == [1, 3]
+    assert seen == {"rows-1": 1, "rows-3": 3}
+    leftovers = [p.name for p in (tmp_path / "ws" / "data").iterdir()]
+    assert leftovers == ["census.parquet"]

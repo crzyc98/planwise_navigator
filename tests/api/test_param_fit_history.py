@@ -134,3 +134,39 @@ def test_unknown_workspace_is_404(harness, three_years):
 def test_path_like_history_id_is_404(harness):
     response = harness.client.get(harness.url("/fit-history/..%2F..%2Fetc"))
     assert response.status_code == 404
+
+
+@pytest.fixture
+def upload_tmp(tmp_path, monkeypatch) -> Path:
+    from planalign_api.services import upload_stream
+
+    root = tmp_path / "upload_tmp"
+    root.mkdir()
+    monkeypatch.setattr(upload_stream.tempfile, "tempdir", str(root))
+    return root
+
+
+def test_uploads_stream_to_disk_and_leave_no_temp_files(
+    harness, three_years, upload_tmp
+):
+    response = harness.upload(three_years)
+
+    assert response.status_code == 201, response.text
+    assert list(upload_tmp.iterdir()) == []
+
+
+def test_oversize_upload_is_413_and_leaves_no_temp_files(
+    harness, three_years, upload_tmp, monkeypatch
+):
+    from planalign_api.routers import param_fits
+
+    smallest = min(path.stat().st_size for path in three_years)
+    largest = max(path.stat().st_size for path in three_years)
+    assert smallest < largest
+    monkeypatch.setattr(param_fits, "MAX_UPLOAD_SIZE", smallest)
+
+    response = harness.upload(sorted(three_years, key=lambda p: p.stat().st_size))
+
+    assert response.status_code == 413
+    assert "Each file must be at most" in response.json()["detail"]
+    assert list(upload_tmp.iterdir()) == []

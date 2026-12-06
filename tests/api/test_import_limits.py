@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import struct
 import zipfile
+import zlib
 from pathlib import Path
 
 import pandas as pd
@@ -265,6 +267,33 @@ def test_xlsx_over_unpacked_limit_is_rejected(
     result = _upload(client, workspace_id, "big.xlsx", buffer.getvalue())
     assert result["status"] == 422
     assert "once unpacked" in str(result["body"])
+
+
+def _understate_part(data: bytes, name: str, declared: int) -> bytes:
+    """Declare a smaller size (with a matching checksum) for one archive part."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        real = archive.read(name)
+    patched = bytearray(data)
+    entry = patched.index(b"PK\x01\x02")
+    while bytes(patched[entry + 46 : entry + 46 + len(name)]) != name.encode():
+        entry = patched.index(b"PK\x01\x02", entry + 4)
+    struct.pack_into("<I", patched, entry + 16, zlib.crc32(real[:declared]))
+    struct.pack_into("<I", patched, entry + 24, declared)
+    return bytes(patched)
+
+
+def test_xlsx_part_never_unpacks_past_its_declared_size(
+    client: TestClient, workspace_id: str
+) -> None:
+    sheet = "xl/worksheets/sheet1.xml"
+    df = pd.DataFrame({"ID": [f"E{i}" for i in range(5_000)]})
+    data = _understate_part(_xlsx_bytes(df), sheet, 64)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive, archive.open(sheet) as part:
+        assert len(part.read()) == 64
+
+    result = _upload(client, workspace_id, "short.xlsx", data)
+
+    assert result["status"] == 422
 
 
 def test_small_xlsx_still_uploads(client: TestClient, workspace_id: str) -> None:

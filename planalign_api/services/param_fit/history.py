@@ -51,8 +51,10 @@ class HistoryError(ValueError):
 
 @dataclass(frozen=True)
 class UploadedFile:
+    """One uploaded snapshot, already written to ``path`` by the caller."""
+
     filename: str
-    content: bytes
+    path: Path
 
 
 class HistoryStore:
@@ -77,7 +79,7 @@ class HistoryStore:
             files_dir = staging / FILES_DIRNAME
             files_dir.mkdir()
             for name, upload in zip(names, files):
-                (files_dir / name).write_bytes(upload.content)
+                shutil.copyfile(upload.path, files_dir / name)
             snapshot_set = _load(files_dir)
             created_at = datetime.now(timezone.utc)
             record = {"history_id": history_id, "created_at": created_at.isoformat()}

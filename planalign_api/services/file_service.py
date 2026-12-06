@@ -1,10 +1,13 @@
 """File service for census file uploads and validation."""
 
 import logging
+import os
+import tempfile
 from dataclasses import asdict
 from datetime import datetime, date, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from uuid import uuid4
 
 import duckdb
 
@@ -57,6 +60,8 @@ logger = logging.getLogger(__name__)
 # small fraction of this; a file with thousands of columns runs out instead of
 # using gigabytes (about 34 KB per column).
 CSV_SNIFF_MEMORY_LIMIT = "256MB"
+# Uploads and their converted output use this prefix until they are saved.
+UPLOAD_TEMP_PREFIX = "_temp_upload"
 _CSV_READ_OPTIONS = "header=true, auto_detect=true, all_varchar=true"
 
 
@@ -294,6 +299,10 @@ class FileService:
         data_dir.mkdir(parents=True, exist_ok=True)
         return data_dir
 
+    def upload_directory(self, workspace_id: str) -> Path:
+        """Where an upload is written before ``save_uploaded_path`` reads it."""
+        return self._get_data_directory(workspace_id)
+
     def save_uploaded_file(
         self,
         workspace_id: str,
@@ -301,15 +310,40 @@ class FileService:
         filename: str,
         date_formats: Optional[Dict[str, str]] = None,
     ) -> Tuple[str, Dict, str]:
+        """``save_uploaded_path`` for an upload already held in memory."""
+        suffix = self._checked_suffix(filename)
+        with tempfile.NamedTemporaryFile(
+            dir=self.upload_directory(workspace_id),
+            prefix=UPLOAD_TEMP_PREFIX,
+            suffix=suffix,
+            delete=False,
+        ) as handle:
+            handle.write(file_content)
+            source = Path(handle.name)
+        try:
+            return self.save_uploaded_path(
+                workspace_id, source, filename, date_formats=date_formats
+            )
+        finally:
+            source.unlink(missing_ok=True)
+
+    def save_uploaded_path(
+        self,
+        workspace_id: str,
+        source: Path,
+        filename: str,
+        date_formats: Optional[Dict[str, str]] = None,
+    ) -> Tuple[str, Dict, str]:
         """
         Save an uploaded file, normalizing column names and filename.
 
         Census files are normalized to canonical column names and saved as
-        ``data/census.parquet`` regardless of the original filename.
+        ``data/census.parquet`` regardless of the original filename. The
+        caller owns ``source``, a file in ``upload_directory``, and removes it.
 
         Args:
             workspace_id: The workspace ID
-            file_content: Raw file bytes
+            source: The uploaded file on disk
             filename: Original filename
 
         Returns:
@@ -318,24 +352,16 @@ class FileService:
         Raises:
             ValueError: If file is invalid or missing required columns
         """
-        # Validate extension
-        suffix = Path(filename).suffix.lower()
-        if suffix not in self.SUPPORTED_EXTENSIONS:
-            raise ValueError(
-                f"Unsupported file type: {suffix}. "
-                f"Supported types: {', '.join(self.SUPPORTED_EXTENSIONS)}"
-            )
-
-        # Validate size
-        if len(file_content) > self.MAX_FILE_SIZE_BYTES:
+        suffix = self._checked_suffix(filename)
+        if source.stat().st_size > self.MAX_FILE_SIZE_BYTES:
             raise ValueError(
                 f"File exceeds maximum size of {self.MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB"
             )
 
         # Normalize columns and save as canonical parquet
-        data_dir = self._get_data_directory(workspace_id)
+        data_dir = self.upload_directory(workspace_id)
         canonical_path, column_renames = self._normalize_and_save_census(
-            data_dir, file_content, filename, date_formats=date_formats
+            data_dir, source, suffix, date_formats=date_formats
         )
 
         try:
@@ -374,39 +400,37 @@ class FileService:
     def _normalize_and_save_census(
         self,
         data_dir: Path,
-        file_content: bytes,
-        filename: str,
+        source: Path,
+        suffix: str,
         date_formats: Optional[Dict[str, str]] = None,
     ) -> Tuple[Path, List[Dict[str, str]]]:
         """
         Normalize column names and save as canonical parquet.
 
-        Writes raw bytes to a temp file, reads into DuckDB, renames alias
-        columns to canonical names, and exports as ``data/census.parquet``.
+        Reads the upload into DuckDB, renames alias columns to canonical
+        names, and exports as ``data/census.parquet``.
 
         Args:
             data_dir: Workspace data directory
-            file_content: Raw file bytes
-            filename: Original filename (used to determine format)
+            source: The uploaded file, inside ``data_dir``
+            suffix: The upload's file type (``.csv`` or ``.parquet``)
 
         Returns:
             Tuple of (canonical_path, list_of_renames) where each rename is
             ``{"original": alias, "canonical": canonical_name}``
         """
-        suffix = Path(filename).suffix.lower()
-        temp_path = data_dir / f"_temp_upload{suffix}"
         canonical_path = data_dir / "census.parquet"
+        # Each upload exports to its own file, then replaces census.parquet in
+        # one rename, so uploads running at once never share a file.
+        staged_path = data_dir / f"{UPLOAD_TEMP_PREFIX}{uuid4().hex}.parquet"
 
         try:
-            # Write raw bytes to temp file
-            temp_path.write_bytes(file_content)
-
             conn = duckdb.connect(":memory:")
             try:
-                # Validate temp file path for SQL safety
+                # Validate upload path for SQL safety
                 try:
                     safe_temp_path = validate_file_path_for_sql(
-                        temp_path, [data_dir.parent], context="census upload"
+                        source, [data_dir.parent], context="census upload"
                     )
                 except SQLSecurityError as e:
                     raise ValueError(str(e))
@@ -440,21 +464,30 @@ class FileService:
 
                 # Export as canonical parquet
                 try:
-                    safe_canonical_path = validate_file_path_for_sql(
-                        canonical_path, [data_dir.parent], context="census output"
+                    safe_staged_path = validate_file_path_for_sql(
+                        staged_path, [data_dir.parent], context="census output"
                     )
                 except SQLSecurityError as e:
                     raise ValueError(str(e))
 
-                conn.execute(f"COPY census TO '{safe_canonical_path}' (FORMAT PARQUET)")
-                logger.info(f"Saved normalized census to {canonical_path}")
-
-                return canonical_path, renames
+                conn.execute(f"COPY census TO '{safe_staged_path}' (FORMAT PARQUET)")
             finally:
                 conn.close()
+            os.replace(staged_path, canonical_path)
+            logger.info(f"Saved normalized census to {canonical_path}")
+            return canonical_path, renames
         finally:
-            # Clean up temp file
-            temp_path.unlink(missing_ok=True)
+            staged_path.unlink(missing_ok=True)
+
+    def _checked_suffix(self, filename: str) -> str:
+        """The upload's lower-case suffix; ValueError if it is not supported."""
+        suffix = Path(filename).suffix.lower()
+        if suffix not in self.SUPPORTED_EXTENSIONS:
+            raise ValueError(
+                f"Unsupported file type: {suffix}. "
+                f"Supported types: {', '.join(self.SUPPORTED_EXTENSIONS)}"
+            )
+        return suffix
 
     def _normalize_boolean_columns(
         self, conn: duckdb.DuckDBPyConnection, columns: set[str]

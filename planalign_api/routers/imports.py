@@ -145,7 +145,12 @@ def _pandas_source(source: bytes | Path) -> Path | io.BytesIO:
 
 
 def _check_xlsx_archive(source: bytes | Path) -> None:
-    """Reject workbooks whose archive is too large or has too many parts."""
+    """Reject workbooks whose archive is too large or has too many parts.
+
+    The sizes summed here bound what the workbook unpacks to: openpyxl reads
+    each part through ``zipfile``, which stops at the part's declared size and
+    rejects a part whose content does not match its declared checksum.
+    """
     limit = get_settings().import_xlsx_max_unpacked_bytes
     try:
         with zipfile.ZipFile(_pandas_source(source)) as archive:
@@ -183,7 +188,8 @@ def _parse_excel(
 ) -> tuple[pd.DataFrame, list[str]]:
     """Read one sheet, listing the sheets too when none was chosen."""
     _check_xlsx_archive(source)
-    with pd.ExcelFile(_pandas_source(source)) as workbook:
+    # openpyxl reads through zipfile, which honours the sizes checked above.
+    with pd.ExcelFile(_pandas_source(source), engine="openpyxl") as workbook:
         sheets = (
             [str(name) for name in workbook.sheet_names] if sheet_name is None else []
         )

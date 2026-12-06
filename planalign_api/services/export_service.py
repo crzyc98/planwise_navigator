@@ -882,7 +882,11 @@ class ExportService:
     def start_bulk_export(self, workspace_ids: List[str]) -> BulkExportStatus:
         """Register a pending bulk export and return its status."""
         self.bulk_exports.prune()
-        return self.bulk_exports.start(str(uuid.uuid4()), len(workspace_ids))
+        return self.bulk_exports.start(
+            str(uuid.uuid4()),
+            len(workspace_ids),
+            max_running=self.settings.max_concurrent_bulk_exports,
+        )
 
     def execute_bulk_export(
         self, operation_id: str, workspace_ids: List[str]
@@ -899,7 +903,11 @@ class ExportService:
             )
             succeeded = succeeded and result.status == ExportStatus.SUCCESS
             self.bulk_exports.add_result(operation_id, result, archive)
-        return self.bulk_exports.finish(operation_id, succeeded)
+        return self.bulk_exports.finish(
+            operation_id,
+            succeeded,
+            max_retained_bytes=self.settings.bulk_export_max_retained_bytes,
+        )
 
     def _export_for_bulk(
         self, operation_id: str, workspace_id: str, export_dir: Path

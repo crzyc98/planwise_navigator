@@ -220,3 +220,38 @@ def test_census_outside_workspaces_root_is_rejected(client_factory, tmp_path) ->
     assert status["census_year"] is None
     assert status["behind"] is False
     assert started.status_code == 409
+
+
+def test_finished_jobs_are_forgotten_by_age_and_count(monkeypatch) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    import planalign_api.config as api_config
+    from planalign_api.models.census_rollforward import RollForwardJob
+
+    settings = api_config.APISettings(
+        census_rollforward_job_ttl_seconds=60, census_rollforward_job_max_entries=2
+    )
+    monkeypatch.setattr(api_config, "settings", settings)
+    now = datetime.now(timezone.utc)
+    for job_id, status, seconds_ago in (
+        ("expired", "completed", 300),
+        ("old-running", "running", 300),
+        ("old-queued", "queued", 300),
+        ("oldest-kept", "failed", 3),
+        ("newer", "completed", 2),
+        ("newest", "completed", 1),
+    ):
+        moment = now - timedelta(seconds=seconds_ago)
+        jobs._jobs[job_id] = RollForwardJob(
+            id=job_id,
+            workspace_id="ws",
+            bridge_year=2024,
+            status=status,
+            submitted_at=moment,
+            completed_at=None if status in ("queued", "running") else moment,
+        )
+
+    with jobs._lock:
+        jobs._prune_finished_locked()
+
+    assert set(jobs._jobs) == {"old-running", "old-queued", "newer", "newest"}

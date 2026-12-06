@@ -17,18 +17,23 @@ async def stream_upload_to_tempfile(
     max_file_bytes: int,
     request_bytes_so_far: int = 0,
     max_request_bytes: int | None = None,
+    directory: Path | None = None,
+    prefix: str | None = None,
 ) -> tuple[Path, int]:
     """Write an upload to disk without retaining the complete body in memory.
 
-    The partially written file is removed if a size limit is exceeded or the
-    request is interrupted.
+    The file gets a unique name in ``directory`` (the system temp directory by
+    default). The partially written file is removed if a size limit is
+    exceeded or the request is interrupted.
     """
     temp_path: Path | None = None
     file_size = 0
     completed = False
 
     try:
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temp_file:
+        with tempfile.NamedTemporaryFile(
+            suffix=suffix, prefix=prefix, dir=directory, delete=False
+        ) as temp_file:
             temp_path = Path(temp_file.name)
             while chunk := await file.read(UPLOAD_CHUNK_BYTES):
                 file_size += len(chunk)

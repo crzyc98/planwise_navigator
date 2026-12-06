@@ -3,6 +3,7 @@
 import json
 import logging
 from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 import duckdb
@@ -29,10 +30,11 @@ from ..models.files import (
 from ..services.compensation_solver import CompensationSolver, WorkforceDynamics
 from ..services.census_activation import activate_census, prefill_as_of
 from ..services.census_as_of import suggest_census_as_of_date
-from ..services.file_service import FileService
+from ..services.file_service import UPLOAD_TEMP_PREFIX, FileService
 from ..services.import_service import ImportService
 from ..services.path_guard import resolve_workspace_file_path
 from ..services.sql_security import SQLSecurityError
+from ..services.upload_stream import stream_upload_to_tempfile
 from ..storage.workspace_storage import WorkspaceStorage
 
 logger = logging.getLogger(__name__)
@@ -113,51 +115,15 @@ async def upload_census_file(
             detail=f"File exceeds {MAX_UPLOAD_SIZE // (1024 * 1024)}MB limit",
         )
 
-    # Stream file in chunks to cap memory usage
+    upload_path = await _stream_census_upload(
+        file, service.upload_directory(workspace_id)
+    )
     try:
-        chunks: list[bytes] = []
-        total_size = 0
-        while chunk := await file.read(1024 * 1024):  # 1 MB chunks
-            total_size += len(chunk)
-            if total_size > MAX_UPLOAD_SIZE:
-                raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    detail=f"File exceeds {MAX_UPLOAD_SIZE // (1024 * 1024)}MB limit",
-                )
-            chunks.append(chunk)
-        content = b"".join(chunks)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=sanitize_error(logger, "Failed to read file"),
-        ) from e
-
-    # Save and validate file
-    try:
-        selected_formats = json.loads(date_formats)
-        if not isinstance(selected_formats, dict) or not all(
-            isinstance(key, str) and isinstance(value, str)
-            for key, value in selected_formats.items()
-        ):
-            raise ValueError("Date formats must map column names to format strings")
-        relative_path, metadata, absolute_path = service.save_uploaded_file(
-            workspace_id=workspace_id,
-            file_content=content,
-            filename=file.filename,
-            date_formats=selected_formats,
+        relative_path, metadata, absolute_path = _save_census_upload(
+            service, workspace_id, upload_path, file.filename, date_formats
         )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(e),
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=sanitize_error(logger, "Failed to save file"),
-        ) from e
+    finally:
+        upload_path.unlink(missing_ok=True)
 
     census_file_id, suggested_as_of = _register_and_activate_upload(
         workspace_id, absolute_path, metadata, file.filename
@@ -180,6 +146,60 @@ async def upload_census_file(
         census_file_id=census_file_id,
         census_as_of_date=suggested_as_of,
     )
+
+
+async def _stream_census_upload(file: UploadFile, directory: Path) -> Path:
+    """Stream an upload to a uniquely named file in the workspace data folder."""
+    suffix = Path(file.filename or "").suffix.lower()
+    try:
+        path, _ = await stream_upload_to_tempfile(
+            file,
+            suffix=suffix,
+            max_file_bytes=MAX_UPLOAD_SIZE,
+            directory=directory,
+            prefix=UPLOAD_TEMP_PREFIX,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=sanitize_error(logger, "Failed to read file"),
+        ) from e
+    return path
+
+
+def _save_census_upload(
+    service: FileService,
+    workspace_id: str,
+    upload_path: Path,
+    filename: str,
+    date_formats: str,
+) -> tuple[str, dict, str]:
+    """Convert and validate a streamed census upload; map failures to HTTP."""
+    try:
+        selected_formats = json.loads(date_formats)
+        if not isinstance(selected_formats, dict) or not all(
+            isinstance(key, str) and isinstance(value, str)
+            for key, value in selected_formats.items()
+        ):
+            raise ValueError("Date formats must map column names to format strings")
+        return service.save_uploaded_path(
+            workspace_id=workspace_id,
+            source=upload_path,
+            filename=filename,
+            date_formats=selected_formats,
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e),
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=sanitize_error(logger, "Failed to save file"),
+        ) from e
 
 
 def _suggested_as_of(census_path: str) -> Optional[date]:

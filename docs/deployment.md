@@ -87,6 +87,9 @@ because those are compiled into the public frontend bundle.
 | `PLANALIGN_API_WORKSPACES_ROOT` | TODO, if not the default `workspaces/`. |
 | `PLANALIGN_API_STORAGE_LIMIT_GB` | TODO. The default is `10`. Health warns above 90%. |
 | `PLANALIGN_API_MAX_CONCURRENT_SIMULATIONS` | `1` unless the server has the memory for more. |
+| `PLANALIGN_API_MAX_CONCURRENT_BULK_EXPORTS` | Bulk workspace exports that may run at once. The default is `2`; another request gets `429` until one finishes. |
+| `PLANALIGN_API_BULK_EXPORT_MAX_RETAINED_BYTES` | Total size of finished bulk export archives kept for download. The default is `10737418240` (10 GiB). Older exports are removed first; the newest is always kept. |
+| `PLANALIGN_API_CENSUS_ROLLFORWARD_JOB_TTL_SECONDS`, `PLANALIGN_API_CENSUS_ROLLFORWARD_JOB_MAX_ENTRIES` | Leave unset. How long (default `3600` seconds) and how many (default `100`) finished census roll-forward jobs the API remembers. |
 | `PLANALIGN_API_OPTIMIZER_MAX_RUNS` | The most runs one optimizer search may ask for. The default is `200`; the highest allowed is `10000`. Each run is a full simulation. |
 | `PLANALIGN_API_DOCS_ENABLED` | Leave unset. `true` serves `/api/docs`, `/api/redoc` and `/api/openapi.json` (still behind the token); they are otherwise served only to requests from the same machine when no token is set. |
 | `PLANALIGN_API_ALLOW_PROJECT_DB_FALLBACK` | Leave unset. |

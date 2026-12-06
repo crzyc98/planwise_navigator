@@ -8,6 +8,9 @@ import shutil
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Literal
@@ -36,8 +39,18 @@ _MAX_FINISHED_JOBS = 20
 TERMINAL = {"completed", "failed", "cancelled"}
 CommandFactory = Callable[[Path], list[str]]
 _store_lock = threading.RLock()
-_db_locks: dict[str, threading.Lock] = {}
 registry = ProcessRegistry()
+
+
+@dataclass
+class _DatabaseLock:
+    """One database's lock and how many jobs hold or wait for it."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    users: int = 0
+
+
+_db_locks: dict[str, _DatabaseLock] = {}
 
 
 class CalibrationQueueFullError(Exception):
@@ -152,13 +165,27 @@ def get_job_runner() -> JobRunner:
     return JobRunner(get_job_store(), registry, build_worker_command)
 
 
-def _db_lock_for(database_path: str | None) -> threading.Lock | None:
+@contextmanager
+def _database_lock(database_path: str | None) -> Iterator[threading.Lock | None]:
+    """The lock shared by every job using one database, while this job needs it.
+
+    The entry is dropped when its last user is done, so the registry holds
+    only databases that a job is using or waiting for.
+    """
     if database_path is None:
-        return None
+        yield None
+        return
+    key = str(Path(database_path).resolve())
     with _store_lock:
-        return _db_locks.setdefault(
-            str(Path(database_path).resolve()), threading.Lock()
-        )
+        entry = _db_locks.setdefault(key, _DatabaseLock())
+        entry.users += 1
+    try:
+        yield entry.lock
+    finally:
+        with _store_lock:
+            entry.users -= 1
+            if entry.users == 0:
+                del _db_locks[key]
 
 
 def _cleanup(directory: Path) -> None:
@@ -243,7 +270,10 @@ class JobRunner:
                 self._finish(job)
 
     def _run(self, job: CalibrationJob, database_path: str | None) -> None:
-        lock = _db_lock_for(database_path)
+        with _database_lock(database_path) as lock:
+            self._run_locked(job, lock)
+
+    def _run_locked(self, job: CalibrationJob, lock: threading.Lock | None) -> None:
         acquired = False
         try:
             acquired = self._acquire(job.run_id, lock)

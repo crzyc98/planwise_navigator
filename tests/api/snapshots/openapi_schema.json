@@ -24234,6 +24234,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many bulk exports are running"
           }
         },
         "summary": "Start Bulk Export",
