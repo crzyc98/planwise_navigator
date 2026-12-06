@@ -18,6 +18,12 @@
     {"name": "leading newline then plain text", "input": "\nBaseline", "expected": "'\nBaseline"},
     {"name": "leading tab", "input": "\t=1+1", "expected": "'\t=1+1"},
     {"name": "leading carriage return", "input": "\r=1+1", "expected": "'\r=1+1"},
-    {"name": "negative number given as text", "input": "-5", "expected": "'-5"}
+    {"name": "negative number given as text", "input": "-5", "expected": "'-5"},
+    {"name": "space then tab then equals", "input": " \t=1+1", "expected": "' \t=1+1"},
+    {"name": "space then newline then plus", "input": " \n+1", "expected": "' \n+1"},
+    {"name": "byte-order mark then equals", "input": "\ufeff=1+1", "expected": "'\ufeff=1+1"},
+    {"name": "full-width equals", "input": "\uff1d1+1", "expected": "'\uff1d1+1"},
+    {"name": "full-width at sign after a space", "input": " \uff20A1", "expected": "' \uff20A1"},
+    {"name": "non-breaking space then equals stays as written", "input": "\u00a0=1", "expected": "\u00a0=1"}
   ]
 }

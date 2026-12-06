@@ -4,10 +4,11 @@
  */
 
 // Spreadsheet apps read text as a formula when it starts with a tab, carriage
-// return or newline, or when its first non-space character is =, +, - or @.
-// Mirrors _FORMULA_START in
+// return or newline, or when the first character after any leading spaces,
+// tabs, line breaks or byte-order mark is =, +, - or @ (or the full-width form
+// of one). Mirrors _FORMULA_START in
 // planalign_core/spreadsheet_safety.py; keep the two in step.
-const FORMULA_PREFIX_RE = /^(?:[\t\r\n]| *[=+\-@])/;
+const FORMULA_PREFIX_RE = /^(?:[\t\r\n]|[ \t\r\n\ufeff]*[=+\-@\uff1d\uff0b\uff0d\uff20])/;
 
 /** Prefix formula-triggering strings with an apostrophe so they stay text. */
 export function neutralizeFormula(value: string): string {
