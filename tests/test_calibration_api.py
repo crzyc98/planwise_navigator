@@ -901,13 +901,32 @@ def test_tenth_of_a_point_target_round_trips_unchanged() -> None:
             start_year=2025,
             end_year=2027,
         ),
-        best_params={"workforce_growth_rate": settings.target_workforce_growth},
+        best_params={
+            "workforce_growth_rate": settings.target_workforce_growth,
+            "cola_rate": 0.007,
+            "merit_budget": 0.035,
+        },
         # What the optimizer reports for a 0.034 target: 3.4000000000000004.
         target_comp_growth_pct=settings.target_comp_growth * 100,
     )
     merged = calibration_router._merge_calibration_candidate({}, request)
-    assert merged["compensation"]["target_compensation_growth_percent"] == 3.4
+    compensation = merged["compensation"]
+    assert compensation["target_compensation_growth_percent"] == 3.4
     assert merged["simulation"]["target_growth_rate"] == 0.034
+    # Rates stay exact; their percent copies (0.007 * 100 = 0.7000000000000001) drop noise.
+    assert (compensation["cola_rate"], compensation["merit_budget"]) == (0.007, 0.035)
+    assert (
+        compensation["cola_rate_percent"],
+        compensation["merit_budget_percent"],
+    ) == (
+        0.7,
+        3.5,
+    )
+    budget: dict[str, float] = {}
+    calibration_router._merge_raise_budget(
+        budget, calibration_router.CalibrationParameterSet(merit_budget=0.035), True
+    )
+    assert budget == {"raise_budget": 0.035, "raise_budget_percent": 3.5}
 
 
 @pytest.mark.parametrize("shared", [None, False])
