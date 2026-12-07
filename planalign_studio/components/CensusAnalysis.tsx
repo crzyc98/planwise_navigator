@@ -10,6 +10,7 @@ import { LayoutContextType } from './Layout';
 import { extractCensusPath } from './config/ConfigContext';
 import { getWorkspace, analyzeCensus, CensusAnalysisRequest, CensusAnalysisResult, CensusSegmentMetrics, CensusDeferralRateBucket } from '../services/api';
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
+import { tsvCell } from '../services/spreadsheetSafety';
 import { useChartTheme } from '../hooks/useChartTheme';
 
 const formatCurrency = (value: number): string => {
@@ -168,9 +169,9 @@ function DeferralDistributionChart({ data, context }: { data: CensusDeferralRate
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-sm font-semibold text-ink">Deferral Rate Distribution</h3>
         <button type="button" className="text-sm text-brand-ink" onClick={() => void copy([
-          'Deferral Rate Distribution', context,
+          'Deferral Rate Distribution', tsvCell(context),
           'Deferral bucket\tEmployees\tPercent of eligible',
-          ...data.map(row => `${row.bucket}\t${row.count}\t${row.percentage}%`),
+          ...data.map(row => `${tsvCell(row.bucket)}\t${row.count}\t${row.percentage}%`),
         ].join('\n'))}>{copied ? 'Copied' : 'Copy data'}</button>
       </div>
       {error && <p role="alert" className="text-sm text-danger-ink">{error}</p>}

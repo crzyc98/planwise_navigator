@@ -25,6 +25,7 @@ from planalign_fit import (
     render_fit_report,
     write_pack,
 )
+from planalign_fit.apply import pack_workdir
 from planalign_fit.diagnostics import build_diagnostics
 from planalign_fit.promotion import (
     DEFAULT_LEVEL_COVERAGE_THRESHOLD,
@@ -205,7 +206,9 @@ def run_backtest_command(
             f"{', '.join(str(seed) for seed in options.seeds)}[/blue]"
         )
         run = run_backtest(snapshots_dir, options)
-        destination = output or Path("var/param_packs") / run.pack.manifest.pack_id
+        destination = output or pack_workdir(
+            Path("var/param_packs"), run.pack.manifest.pack_id
+        )
         progress.emit("stage", stage="writing_pack")
         _write_pack(run, destination, force)
         write_scorecard(run.scorecard, destination, force=force)

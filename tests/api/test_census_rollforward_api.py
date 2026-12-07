@@ -1,5 +1,6 @@
 """Rolling an old workspace census forward from Studio (#1078)."""
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Dict, List
@@ -103,6 +104,47 @@ def test_a_current_census_cannot_be_rolled_forward(client_factory, tmp_path) -> 
 
     assert status["behind"] is False
     assert started.status_code == 409
+
+
+def test_invalid_band_settings_are_a_clear_422(client_factory, tmp_path) -> None:
+    workspace_id = _workspace(tmp_path, census_year=2024)
+    storage = WorkspaceStorage(tmp_path / "workspaces")
+    base = storage.get_workspace(workspace_id).base_config
+    band = {"band_id": 1, "band_label": "18+", "min_value": 18, "max_value": 999}
+    base["age_bands"] = [{**band, "display_order": 1}]
+    storage.update_workspace(workspace_id, base_config=base)
+    client = client_factory("test-api-secret-token")
+
+    started = client.post(
+        f"/api/workspaces/{workspace_id}/census/roll-forward", headers=HEADERS
+    )
+
+    assert started.status_code == 422
+    assert "age_bands.band[0].min_value" in started.json()["detail"]
+    assert jobs._jobs == {}
+
+
+async def _settings_changed_cli(command: List[str], env: Dict[str, str]) -> None:
+    raise AssertionError("the CLI must not start")
+
+
+def test_settings_changed_after_queueing_fail_the_job_by_name(
+    client_factory, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(jobs, "run_cli", _settings_changed_cli)
+    workspace_id = _workspace(tmp_path, census_year=2024)
+    storage = WorkspaceStorage(tmp_path / "workspaces")
+    job = jobs.start_job(storage, workspace_id)
+    base = storage.get_workspace(workspace_id).base_config
+    band = {"band_id": 1, "band_label": "18+", "min_value": 18, "max_value": 999}
+    base["age_bands"] = [{**band, "display_order": 1}]
+    storage.update_workspace(workspace_id, base_config=base)
+
+    asyncio.run(jobs.run_job(storage, job.id))
+
+    failed = jobs.get_job(workspace_id, job.id)
+    assert failed is not None and failed.status == "failed"
+    assert "age_bands.band[0].min_value" in (failed.error_message or "")
 
 
 def test_roll_forward_saves_lists_and_activates_the_bridge(
@@ -220,3 +262,48 @@ def test_census_outside_workspaces_root_is_rejected(client_factory, tmp_path) ->
     assert status["census_year"] is None
     assert status["behind"] is False
     assert started.status_code == 409
+
+
+def test_finished_jobs_are_forgotten_by_age_and_count(monkeypatch) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    import planalign_api.config as api_config
+    from planalign_api.models.census_rollforward import RollForwardJob
+
+    settings = api_config.APISettings(
+        census_rollforward_job_ttl_seconds=60, census_rollforward_job_max_entries=2
+    )
+    monkeypatch.setattr(api_config, "settings", settings)
+    now = datetime.now(timezone.utc)
+    for job_id, status, seconds_ago in (
+        ("expired", "completed", 300),
+        ("old-running", "running", 300),
+        ("old-queued", "queued", 300),
+        ("oldest-kept", "failed", 3),
+        ("newer", "completed", 2),
+        ("newest", "completed", 1),
+    ):
+        moment = now - timedelta(seconds=seconds_ago)
+        jobs._jobs[job_id] = RollForwardJob(
+            id=job_id,
+            workspace_id="ws",
+            bridge_year=2024,
+            status=status,
+            submitted_at=moment,
+            completed_at=None if status in ("queued", "running") else moment,
+        )
+
+    with jobs._lock:
+        jobs._prune_finished_locked()
+
+    assert set(jobs._jobs) == {"old-running", "old-queued", "newer", "newest"}
+
+
+@pytest.mark.parametrize("ttl", [float("inf"), float("nan"), 31 * 24 * 3600.0])
+def test_rollforward_job_ttl_must_be_a_finite_sane_value(ttl: float) -> None:
+    from pydantic import ValidationError
+
+    import planalign_api.config as api_config
+
+    with pytest.raises(ValidationError):
+        api_config.APISettings(census_rollforward_job_ttl_seconds=ttl)

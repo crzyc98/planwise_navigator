@@ -12,6 +12,7 @@ import type {
 import {
   ANCHOR_NOTE,
   buildCostSummary,
+  compensationMatrixTSV,
   costMatrixTSV,
   formatCurrency,
   formatPercent,
@@ -214,6 +215,22 @@ describe('page tables render the summary figures', () => {
   it('copies the same figures to the clipboard', () => {
     const lines = costMatrixTSV(summary, NET_INPUTS.years, names, [], true).split('\n');
     expect(lines[5]).toBe(`Rich match\t-\t$180.0K\t$200.0K\t$380.0K\t+$20.0K`);
+  });
+
+  it('copies scenario names and preamble lines as text and figures as figures', () => {
+    const textNames = { base: 'Baseline', rich: ' =Rich' };
+    const preamble = ['# Effective year: 2026 (earlier years show =Base\'s figures)', '@note'];
+    const cost = costMatrixTSV(summary, NET_INPUTS.years, textNames, preamble, true).split('\n');
+    expect(cost[0]).toBe(preamble[0]);
+    expect(cost[1]).toBe("'@note");
+    expect(cost[7]).toBe(`' =Rich\t-\t$180.0K\t$200.0K\t$380.0K\t+$20.0K`);
+    expect(cost[8].startsWith("' =Rich — cost % of capped compensation\t")).toBe(true);
+    expect(cost[9]).toBe(`' =Rich — forfeiture offset\tno measurable basis\tno measurable basis\t-$7.5K\t-$7.5K\t--`);
+    expect(cost[10].startsWith("' =Rich — net employer cost\t")).toBe(true);
+
+    const compensation = compensationMatrixTSV(summary, NET_INPUTS.years, textNames, ['@note']).split('\n');
+    expect(compensation[0]).toBe("'@note");
+    expect(compensation[3]).toBe(`' =Rich\t-\t$2.10M\t$2.25M\t$4.35M\t${formatSigned(-1_950_000)}`);
   });
 });
 

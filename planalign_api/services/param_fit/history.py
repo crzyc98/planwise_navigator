@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
@@ -35,6 +36,8 @@ from planalign_fit.snapshots import (
 )
 
 from ..client_paths import redact_server_paths
+from ..path_guard import ProtectedPathError, require_unlinked_folder
+from ..upload_stream import is_upload_temp_file, remove_stale_upload_files
 from ...models.param_fit import HistorySet, SnapshotInfo, SplitOption, SplitPreview
 
 logger = logging.getLogger(__name__)
@@ -51,8 +54,11 @@ class HistoryError(ValueError):
 
 @dataclass(frozen=True)
 class UploadedFile:
+    """One uploaded snapshot, written by the caller to ``path`` in
+    ``HistoryStore.upload_dir``; ``create`` moves it into the new set."""
+
     filename: str
-    content: bytes
+    path: Path
 
 
 class HistoryStore:
@@ -62,10 +68,32 @@ class HistoryStore:
         self.workspaces_root = Path(workspaces_root)
 
     def root(self, workspace_id: str) -> Path:
-        return self.workspaces_root / workspace_id / HISTORY_DIRNAME
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return require_unlinked_folder(
+            self.workspaces_root, self.workspaces_root / workspace_id / HISTORY_DIRNAME
+        )
+
+    def set_dir(self, workspace_id: str, history_id: str) -> Path:
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return require_unlinked_folder(
+            self.workspaces_root, self.root(workspace_id) / history_id
+        )
 
     def files_dir(self, workspace_id: str, history_id: str) -> Path:
-        return self.root(workspace_id) / history_id / FILES_DIRNAME
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return require_unlinked_folder(
+            self.workspaces_root, self.set_dir(workspace_id, history_id) / FILES_DIRNAME
+        )
+
+    def upload_dir(self, workspace_id: str) -> Path:
+        """Where uploads are streamed, beside the sets they become.
+
+        Leftovers from interrupted uploads are removed here first.
+        """
+        root = self.root(workspace_id)
+        root.mkdir(parents=True, exist_ok=True)
+        remove_stale_upload_files(root)
+        return root
 
     def create(self, workspace_id: str, files: Sequence[UploadedFile]) -> HistorySet:
         """Validate and persist an upload; nothing is kept if it is invalid."""
@@ -77,7 +105,7 @@ class HistoryStore:
             files_dir = staging / FILES_DIRNAME
             files_dir.mkdir()
             for name, upload in zip(names, files):
-                (files_dir / name).write_bytes(upload.content)
+                os.replace(upload.path, files_dir / name)
             snapshot_set = _load(files_dir)
             created_at = datetime.now(timezone.utc)
             record = {"history_id": history_id, "created_at": created_at.isoformat()}
@@ -93,16 +121,25 @@ class HistoryStore:
         created_at = self._created_at(workspace_id, history_id)
         if created_at is None:
             return None
-        snapshot_set = _load(self.files_dir(workspace_id, history_id))
+        try:
+            files_dir = self.files_dir(workspace_id, history_id)
+        except ProtectedPathError:
+            logger.warning("Skipped linked fit history files of %s", history_id)
+            return None
+        snapshot_set = _load(files_dir)
         return _to_model(history_id, created_at, snapshot_set)
 
     def list_sets(self, workspace_id: str) -> list[HistorySet]:
-        root = self.root(workspace_id)
+        try:
+            root = self.root(workspace_id)
+        except ProtectedPathError:
+            logger.warning("Skipped linked fit history folder in %s", workspace_id)
+            return []
         if not root.is_dir():
             return []
         found: list[HistorySet] = []
         for entry in root.iterdir():
-            if entry.name.startswith("."):
+            if entry.name.startswith(".") or is_upload_temp_file(entry):
                 continue
             try:
                 history = self.get(workspace_id, entry.name)
@@ -118,7 +155,7 @@ class HistoryStore:
     def delete(self, workspace_id: str, history_id: str) -> bool:
         if not self.exists(workspace_id, history_id):
             return False
-        shutil.rmtree(self.root(workspace_id) / history_id)
+        shutil.rmtree(self.set_dir(workspace_id, history_id))
         return True
 
     def current_digest(self, workspace_id: str, history_id: str) -> Optional[str]:
@@ -132,7 +169,11 @@ class HistoryStore:
     def _created_at(self, workspace_id: str, history_id: str) -> Optional[datetime]:
         if not history_id.replace("_", "").isalnum():
             return None
-        record = self.root(workspace_id) / history_id / RECORD_FILENAME
+        try:
+            record = self.set_dir(workspace_id, history_id) / RECORD_FILENAME
+        except ProtectedPathError:
+            logger.warning("Skipped linked fit history folder %s", history_id)
+            return None
         if not record.is_file():
             return None
         try:

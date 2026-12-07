@@ -31,7 +31,14 @@ from rich.console import Console
 from planalign_api.config import get_settings
 from planalign_api.constants import DEFAULT_MAX_RUNS_PER_SCENARIO
 from planalign_api.services.calibration_temp import find_orphaned_calibration_databases
+from planalign_api.services.current_result import CurrentResultIntegrityError
+from planalign_api.services.path_guard import PathGuardError, ProtectedPathError
 from planalign_api.storage.workspace_storage import WorkspaceStorage
+from planalign_core.path_ids import (
+    PathIdError,
+    is_unlinked_within,
+    require_unlinked_within,
+)
 
 console = Console()
 
@@ -95,8 +102,8 @@ def find_stale_param_fit_scratch(
     found = [
         Reclaimable(path, _path_bytes(path))
         for path in sorted(workspaces_root.glob("*/param_fits/*/work"))
-        if path.is_dir()
-        and not path.is_symlink()
+        if is_unlinked_within(workspaces_root, path)
+        and path.is_dir()
         and path.stat().st_mtime < cutoff
         and _param_fit_job_finished(path.parent)
     ]
@@ -119,7 +126,7 @@ def _param_fit_job_finished(job_dir: Path) -> bool:
 
 def delete_artifacts(items: List[Reclaimable]) -> None:
     for item in items:
-        if item.path.is_dir():
+        if item.path.is_dir() and not item.path.is_symlink():
             shutil.rmtree(item.path)
         else:
             item.path.unlink(missing_ok=True)
@@ -128,21 +135,52 @@ def delete_artifacts(items: List[Reclaimable]) -> None:
 def prune_workspace_runs(
     workspaces_root: Path, max_runs: int, dry_run: bool
 ) -> Dict[str, int]:
-    """Apply the per-scenario run cap across every Studio workspace."""
+    """Apply the per-scenario run cap across every Studio workspace.
+
+    A scenario folder that cannot be pruned is named with the reason and
+    skipped; the rest are still pruned.
+    """
     totals = {"runs": 0, "bytes": 0}
     if not workspaces_root.is_dir():
         return totals
     storage = WorkspaceStorage(workspaces_root=workspaces_root)
     for scenario_dir in sorted(workspaces_root.glob("*/scenarios/*")):
-        if not scenario_dir.is_dir() or scenario_dir.is_symlink():
+        if not scenario_dir.is_dir():
             continue
-        workspace_id = scenario_dir.parent.parent.name
-        result = storage.cleanup_old_runs(
-            workspace_id, scenario_dir.name, max_runs=max_runs, dry_run=dry_run
-        )
+        result, reason = _prune_scenario(storage, scenario_dir, max_runs, dry_run)
+        if result is None:
+            shown = scenario_dir.relative_to(workspaces_root).as_posix()
+            console.print(f"Skipped {shown}: {reason}")
+            continue
         totals["runs"] += result["removed_count"]
         totals["bytes"] += result["bytes_freed"]
     return totals
+
+
+_LINKED = "a folder on the way to its runs is a symbolic link"
+
+
+def _prune_scenario(
+    storage: WorkspaceStorage, scenario_dir: Path, max_runs: int, dry_run: bool
+) -> tuple[Dict[str, Any] | None, str]:
+    """The scenario's prune result, or None and why it must be left alone."""
+    try:
+        require_unlinked_within(storage.workspaces_root, scenario_dir / "runs")
+        result = storage.cleanup_old_runs(
+            scenario_dir.parent.parent.name,
+            scenario_dir.name,
+            max_runs=max_runs,
+            dry_run=dry_run,
+        )
+    except PathGuardError:
+        return None, "its name is not a valid id"
+    except (PathIdError, ProtectedPathError):
+        return None, _LINKED
+    except CurrentResultIntegrityError:
+        return None, "its current result record is damaged or names a missing run"
+    except OSError as exc:
+        return None, f"its folder could not be read ({exc.strerror or exc})"
+    return result, ""
 
 
 def load_storage_config(config_path: Path) -> Dict[str, Any]:

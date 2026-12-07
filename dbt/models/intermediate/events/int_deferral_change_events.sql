@@ -119,12 +119,12 @@ rate_inputs AS (
       mr.effective_date, ne.effective_date) AS DATE) + 1 AS window_start,
     LEAST(DATE '{{ simulation_year }}-12-31', t.termination_date) AS window_end,
     CASE WHEN {{ aip_in_scope }}
-      THEN {{ var('deferral_rate_changes_with_escalation_increase_probability', 0.085) }}
-      ELSE {{ var('deferral_rate_changes_without_escalation_increase_probability', 0.085) }}
+      THEN {{ require_number(var('deferral_rate_changes_with_escalation_increase_probability', 0.085), 'deferral_rate_changes_with_escalation_increase_probability') }}
+      ELSE {{ require_number(var('deferral_rate_changes_without_escalation_increase_probability', 0.085), 'deferral_rate_changes_without_escalation_increase_probability') }}
     END AS base_increase_probability,
     CASE WHEN {{ aip_in_scope }}
-      THEN {{ var('deferral_rate_changes_with_escalation_decrease_probability', 0.067) }}
-      ELSE {{ var('deferral_rate_changes_without_escalation_decrease_probability', 0.067) }}
+      THEN {{ require_number(var('deferral_rate_changes_with_escalation_decrease_probability', 0.067), 'deferral_rate_changes_with_escalation_decrease_probability') }}
+      ELSE {{ require_number(var('deferral_rate_changes_without_escalation_decrease_probability', 0.067), 'deferral_rate_changes_without_escalation_decrease_probability') }}
     END AS base_decrease_probability,
     {{ enrollment_behavior_draw('w.employee_id', simulation_year, '-deferral-change-') }} AS choice_draw,
     {{ enrollment_behavior_draw('w.employee_id', simulation_year, '-deferral-restart-') }} AS restart_draw,
@@ -167,11 +167,11 @@ probabilities AS (
     last_nonzero_deferral_rate, rate_cap, window_start, window_end, escalation_date,
     choice_draw, restart_draw, step_draw, timing_draw,
     {{ deferral_change_rescaled_probability('raw_increase_probability', 'raw_decrease_probability',
-      var('deferral_rate_changes_stop_probability', 0.015)) }} AS increase_probability,
+      require_number(var('deferral_rate_changes_stop_probability', 0.015), 'deferral_rate_changes_stop_probability')) }} AS increase_probability,
     -- Bound the second band by the remaining mass, including floating-point roundoff.
     LEAST({{ deferral_change_rescaled_probability('raw_decrease_probability', 'raw_increase_probability',
-      var('deferral_rate_changes_stop_probability', 0.015)) }},
-      GREATEST(0.0, 1.0 - {{ var('deferral_rate_changes_stop_probability', 0.015) }}
+      require_number(var('deferral_rate_changes_stop_probability', 0.015), 'deferral_rate_changes_stop_probability')) }},
+      GREATEST(0.0, 1.0 - {{ require_number(var('deferral_rate_changes_stop_probability', 0.015), 'deferral_rate_changes_stop_probability') }}
         - increase_probability)) AS decrease_probability
   FROM multiplied_probabilities
 ),
@@ -181,10 +181,10 @@ choices AS (
     decrease_probability, step_draw, last_nonzero_deferral_rate,
     CASE WHEN previous_deferral_rate = 0 THEN
       CASE WHEN previous_rate = 0
-        AND restart_draw < {{ var('deferral_rate_changes_restart_probability', 0.40) }}
+        AND restart_draw < {{ require_number(var('deferral_rate_changes_restart_probability', 0.40), 'deferral_rate_changes_restart_probability') }}
         THEN 'restart' END
       ELSE {{ deferral_change_category('choice_draw', 'increase_probability', 'decrease_probability',
-        'escalation_date IS NOT NULL', var('deferral_rate_changes_stop_probability', 0.015)) }}
+        'escalation_date IS NOT NULL', require_number(var('deferral_rate_changes_stop_probability', 0.015), 'deferral_rate_changes_stop_probability')) }}
     END AS category,
     window_start, window_end, escalation_date, timing_draw
   FROM probabilities
@@ -196,7 +196,7 @@ steps AS (
     decrease_probability, category, last_nonzero_deferral_rate,
     {{ deferral_change_date('window_start',
       "CASE WHEN category = 'aip_response_decrease' THEN LEAST(window_end, escalation_date + "
-      ~ var('deferral_rate_changes_post_escalation_decrease_window_days', 90)
+      ~ require_number(var('deferral_rate_changes_post_escalation_decrease_window_days', 90), 'deferral_rate_changes_post_escalation_decrease_window_days')
       ~ ') ELSE window_end END', 'timing_draw') }} AS change_date,
     CASE WHEN category IN ('stop', 'restart') THEN 0
       WHEN category = 'proactive_increase'
@@ -235,8 +235,8 @@ SELECT
   {{ assign_age_band('current_age') }}::VARCHAR AS age_band,
   {{ assign_tenure_band('current_tenure') }}::VARCHAR AS tenure_band,
   (CASE WHEN category = 'proactive_increase' THEN increase_probability
-    WHEN category = 'stop' THEN {{ var('deferral_rate_changes_stop_probability', 0.015) }}
-    WHEN category = 'restart' THEN {{ var('deferral_rate_changes_restart_probability', 0.40) }}
+    WHEN category = 'stop' THEN {{ require_number(var('deferral_rate_changes_stop_probability', 0.015), 'deferral_rate_changes_stop_probability') }}
+    WHEN category = 'restart' THEN {{ require_number(var('deferral_rate_changes_restart_probability', 0.40), 'deferral_rate_changes_restart_probability') }}
     ELSE decrease_probability END)::DECIMAL(5,4) AS event_probability,
   category::VARCHAR AS event_category
 FROM changes

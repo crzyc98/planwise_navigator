@@ -8,6 +8,9 @@ import shutil
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Literal
@@ -19,6 +22,7 @@ from ..config import get_settings
 from ..errors import sanitize_job_error
 from ..models.calibration import CalibrationJob
 from .calibration_temp import remove_calibration_scratch
+from .path_guard import ProtectedPathError, require_unlinked_folder
 from .child_env import build_child_env
 from .process_groups import new_session_kwargs
 from .calibration_process import (
@@ -36,8 +40,18 @@ _MAX_FINISHED_JOBS = 20
 TERMINAL = {"completed", "failed", "cancelled"}
 CommandFactory = Callable[[Path], list[str]]
 _store_lock = threading.RLock()
-_db_locks: dict[str, threading.Lock] = {}
 registry = ProcessRegistry()
+
+
+@dataclass
+class _DatabaseLock:
+    """One database's lock and how many jobs hold or wait for it."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    users: int = 0
+
+
+_db_locks: dict[str, _DatabaseLock] = {}
 
 
 class CalibrationQueueFullError(Exception):
@@ -48,12 +62,14 @@ class JobStore:
     """Records under an injectable workspace root; no in-memory result cache."""
 
     def __init__(self, workspaces_root: Path) -> None:
-        self.root = Path(workspaces_root).resolve() / "calibration_jobs"
+        self._base = Path(workspaces_root).resolve()
+        self.root = self._base / "calibration_jobs"
 
     def job_dir(self, run_id: str) -> Path:
+        """Raises ProtectedPathError when the job or jobs folder is a symlink."""
         if not run_id or not run_id.replace("_", "").isalnum():
             raise ValueError("Invalid calibration job id")
-        return self.root / run_id
+        return require_unlinked_folder(self._base, self.root / run_id)
 
     def save(self, job: CalibrationJob) -> None:
         with _store_lock:
@@ -67,6 +83,9 @@ class JobStore:
             job = CalibrationJob.model_validate_json(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
+        except ProtectedPathError:
+            logger.warning("Skipped linked calibration job folder %s", run_id)
+            return None
         except (OSError, ValueError):
             logger.warning("Unreadable calibration record %s", run_id, exc_info=True)
             return None
@@ -76,6 +95,9 @@ class JobStore:
         return job
 
     def list_jobs(self) -> list[CalibrationJob]:
+        if self.root.is_symlink():
+            logger.warning("Skipped linked calibration jobs folder")
+            return []
         return [
             job
             for path in self.root.glob("*/job.json")
@@ -108,7 +130,11 @@ class JobStore:
         atomic_write_json(self.job_dir(run_id) / "process.json", {"pid": pid})
 
     def recorded_process(self, run_id: str) -> int | None:
-        path = self.job_dir(run_id) / "process.json"
+        try:
+            path = self.job_dir(run_id) / "process.json"
+        except ProtectedPathError:
+            logger.warning("Skipped linked calibration job folder %s", run_id)
+            return None
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -123,6 +149,12 @@ class JobStore:
             else None
         )
 
+    def clear_process(self, run_id: str) -> None:
+        try:
+            (self.job_dir(run_id) / "process.json").unlink(missing_ok=True)
+        except ProtectedPathError:
+            logger.warning("Skipped linked calibration job folder %s", run_id)
+
     def prune_finished(self, protect: set[str]) -> None:
         with _store_lock:
             finished = sorted(
@@ -132,6 +164,7 @@ class JobStore:
             )
             for job in finished[_MAX_FINISHED_JOBS:]:
                 if job.run_id not in protect:
+                    # list_jobs only returns jobs whose folders passed job_dir.
                     shutil.rmtree(self.job_dir(job.run_id))
 
 
@@ -152,13 +185,29 @@ def get_job_runner() -> JobRunner:
     return JobRunner(get_job_store(), registry, build_worker_command)
 
 
-def _db_lock_for(database_path: str | None) -> threading.Lock | None:
+@contextmanager
+def _database_lock(database_path: str | None) -> Iterator[threading.Lock | None]:
+    """The lock shared by every job using one database, while this job needs it.
+
+    The entry is dropped when its last user is done, so the registry holds
+    only databases that a job is using or waiting for.
+    """
     if database_path is None:
-        return None
+        yield None
+        return
+    key = str(Path(database_path).resolve())
     with _store_lock:
-        return _db_locks.setdefault(
-            str(Path(database_path).resolve()), threading.Lock()
-        )
+        entry = _db_locks.get(key)
+        if entry is None:
+            entry = _db_locks[key] = _DatabaseLock()
+        entry.users += 1
+    try:
+        yield entry.lock
+    finally:
+        with _store_lock:
+            entry.users -= 1
+            if entry.users == 0 and _db_locks.get(key) is entry:
+                del _db_locks[key]
 
 
 def _cleanup(directory: Path) -> None:
@@ -243,7 +292,10 @@ class JobRunner:
                 self._finish(job)
 
     def _run(self, job: CalibrationJob, database_path: str | None) -> None:
-        lock = _db_lock_for(database_path)
+        with _database_lock(database_path) as lock:
+            self._run_locked(job, lock)
+
+    def _run_locked(self, job: CalibrationJob, lock: threading.Lock | None) -> None:
         acquired = False
         try:
             acquired = self._acquire(job.run_id, lock)
@@ -332,7 +384,7 @@ class JobRunner:
 
     def _finish(self, job: CalibrationJob) -> None:
         try:
-            (self.store.job_dir(job.run_id) / "process.json").unlink(missing_ok=True)
+            self.store.clear_process(job.run_id)
         finally:
             self.registry.release(job.run_id)
         self.store.prune_finished(self.registry.owned())
@@ -357,5 +409,5 @@ class JobRunner:
                 error="API restarted during calibration",
                 error_status=500,
             )
-            (self.store.job_dir(job.run_id) / "process.json").unlink(missing_ok=True)
+            self.store.clear_process(job.run_id)
         self.store.prune_finished(self.registry.owned())

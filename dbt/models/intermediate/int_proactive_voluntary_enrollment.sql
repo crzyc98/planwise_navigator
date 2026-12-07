@@ -7,22 +7,22 @@
 {% set employer_match_status = var('employer_match_status', 'deferral_based') %}
 {# Always-on deferral_based ceiling: the formula-derived var (exported whenever a #}
 {# match is configured); falls back to the configured match_tiers below when unset. #}
-{% set precomputed_match_max = var('employer_match_max_deferral_rate', none) %}
+{% set precomputed_match_max = require_number(var('employer_match_max_deferral_rate', none), 'employer_match_max_deferral_rate', allow_none=true) %}
 {% set match_tiers = var('match_tiers', [
     {'employee_min': 0.00, 'employee_max': 0.03, 'match_rate': 1.00},
     {'employee_min': 0.03, 'employee_max': 0.05, 'match_rate': 0.50}
 ]) %}
-{% set voluntary_max_deferral_rate = var('voluntary_max_deferral_rate', 0.15) %}
+{% set voluntary_max_deferral_rate = require_number(var('voluntary_max_deferral_rate', 0.15), 'voluntary_max_deferral_rate') %}
 
 {# Issue #652: when the analyst sets a flat new-hire voluntary rate, this model
    must contribute NO enrollment decision. Historically new hires were drawn
    here AND in int_voluntary_enrollment_decision against different hash seeds,
    then a dedup priority picked a winner -- two draws at probability p yield
    1-(1-p)^2, not p, which is why no single setting matched the output. #}
-{% set flat_new_hire_voluntary_rate = var('voluntary_enrollment_rate', none) %}
+{% set flat_new_hire_voluntary_rate = require_number(var('voluntary_enrollment_rate', none), 'voluntary_enrollment_rate', allow_none=true) %}
 
 {# Issue #652: upward-only deferral spread. 0 disables it. #}
-{% set deferral_spread_max_lift = var('deferral_spread_max_lift', 4) %}
+{% set deferral_spread_max_lift = require_number(var('deferral_spread_max_lift', 4), 'deferral_spread_max_lift') %}
 
 {# Scalar ceiling used only for deferral_based mode; other modes resolve per-employee. #}
 {% if precomputed_match_max is not none %}
@@ -111,8 +111,8 @@ parameter_rows AS (
 {% else %}
   SELECT
     '{{ var('plan_design_id', 'default') }}'::VARCHAR AS plan_design_id,
-    {{ var('auto_enrollment_default_deferral_rate', 0.02) }}::DECIMAL(10,6) AS auto_enrollment_default_deferral_rate,
-    {{ var('auto_enrollment_window_days', 45) }}::INTEGER AS auto_enrollment_window_days,
+    {{ require_number(var('auto_enrollment_default_deferral_rate', 0.02), 'auto_enrollment_default_deferral_rate') }}::DECIMAL(10,6) AS auto_enrollment_default_deferral_rate,
+    {{ require_number(var('auto_enrollment_window_days', 45), 'auto_enrollment_window_days') }}::INTEGER AS auto_enrollment_window_days,
     '{{ var('auto_enrollment_scope', 'all_eligible_employees') }}'::VARCHAR AS auto_enrollment_scope
 {% endif %}
 ),
@@ -185,9 +185,9 @@ auto_enrollment_window_calculation AS (
 
     -- Calculate proactive voluntary enrollment window (days 7-35 of auto-enrollment window)
     (plan_eligibility_date +
-     INTERVAL '{{ var("proactive_enrollment_min_days", 7) }}' DAY) as proactive_window_start,
+     INTERVAL '{{ require_number(var("proactive_enrollment_min_days", 7), "proactive_enrollment_min_days") }}' DAY) as proactive_window_start,
     (plan_eligibility_date +
-     INTERVAL '{{ var("proactive_enrollment_max_days", 35) }}' DAY) as proactive_window_end,
+     INTERVAL '{{ require_number(var("proactive_enrollment_max_days", 35), "proactive_enrollment_max_days") }}' DAY) as proactive_window_end,
 
     -- Auto-enrollment execution date (if no voluntary enrollment)
     (plan_eligibility_date + auto_enrollment_window_days * INTERVAL '1 day') as auto_enrollment_deadline
@@ -230,26 +230,26 @@ voluntary_enrollment_probability AS (
     *,
     -- Base enrollment rate by age (using Epic E053 configuration)
     CASE age_segment
-      WHEN 'young' THEN {{ var('voluntary_enrollment_base_rates_by_age_young', 0.30) }}
-      WHEN 'mid_career' THEN {{ var('voluntary_enrollment_base_rates_by_age_mid_career', 0.55) }}
-      WHEN 'mature' THEN {{ var('voluntary_enrollment_base_rates_by_age_mature', 0.70) }}
-      ELSE {{ var('voluntary_enrollment_base_rates_by_age_senior', 0.80) }}
+      WHEN 'young' THEN {{ require_number(var('voluntary_enrollment_base_rates_by_age_young', 0.30), 'voluntary_enrollment_base_rates_by_age_young') }}
+      WHEN 'mid_career' THEN {{ require_number(var('voluntary_enrollment_base_rates_by_age_mid_career', 0.55), 'voluntary_enrollment_base_rates_by_age_mid_career') }}
+      WHEN 'mature' THEN {{ require_number(var('voluntary_enrollment_base_rates_by_age_mature', 0.70), 'voluntary_enrollment_base_rates_by_age_mature') }}
+      ELSE {{ require_number(var('voluntary_enrollment_base_rates_by_age_senior', 0.80), 'voluntary_enrollment_base_rates_by_age_senior') }}
     END as base_enrollment_rate,
 
     -- Income multiplier for enrollment probability
     CASE income_segment
-      WHEN 'low' THEN {{ var('voluntary_enrollment_income_multipliers_low', 0.70) }}
-      WHEN 'moderate' THEN {{ var('voluntary_enrollment_income_multipliers_moderate', 1.00) }}
-      WHEN 'high' THEN {{ var('voluntary_enrollment_income_multipliers_high', 1.15) }}
-      ELSE {{ var('voluntary_enrollment_income_multipliers_executive', 1.25) }}
+      WHEN 'low' THEN {{ require_number(var('voluntary_enrollment_income_multipliers_low', 0.70), 'voluntary_enrollment_income_multipliers_low') }}
+      WHEN 'moderate' THEN {{ require_number(var('voluntary_enrollment_income_multipliers_moderate', 1.00), 'voluntary_enrollment_income_multipliers_moderate') }}
+      WHEN 'high' THEN {{ require_number(var('voluntary_enrollment_income_multipliers_high', 1.15), 'voluntary_enrollment_income_multipliers_high') }}
+      ELSE {{ require_number(var('voluntary_enrollment_income_multipliers_executive', 1.25), 'voluntary_enrollment_income_multipliers_executive') }}
     END as income_multiplier,
 
     -- Job level multiplier
     CASE job_level_segment
-      WHEN 'individual' THEN {{ var('voluntary_enrollment_job_level_multipliers_individual', 0.90) }}
-      WHEN 'senior' THEN {{ var('voluntary_enrollment_job_level_multipliers_senior', 1.00) }}
-      WHEN 'manager' THEN {{ var('voluntary_enrollment_job_level_multipliers_manager', 1.10) }}
-      ELSE {{ var('voluntary_enrollment_job_level_multipliers_executive', 1.20) }}
+      WHEN 'individual' THEN {{ require_number(var('voluntary_enrollment_job_level_multipliers_individual', 0.90), 'voluntary_enrollment_job_level_multipliers_individual') }}
+      WHEN 'senior' THEN {{ require_number(var('voluntary_enrollment_job_level_multipliers_senior', 1.00), 'voluntary_enrollment_job_level_multipliers_senior') }}
+      WHEN 'manager' THEN {{ require_number(var('voluntary_enrollment_job_level_multipliers_manager', 1.10), 'voluntary_enrollment_job_level_multipliers_manager') }}
+      ELSE {{ require_number(var('voluntary_enrollment_job_level_multipliers_executive', 1.20), 'voluntary_enrollment_job_level_multipliers_executive') }}
     END as job_level_multiplier,
 
     -- Deterministic random value for enrollment decision
@@ -267,31 +267,31 @@ deferral_rate_selection AS (
     CASE
       WHEN age_segment = 'young' THEN
         CASE income_segment
-          WHEN 'low' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_young_low', 0.03) }}
-          WHEN 'moderate' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_young_moderate', 0.03) }}
-          WHEN 'high' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_young_high', 0.04) }}
-          ELSE {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_young_executive', 0.06) }}
+          WHEN 'low' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_young_low', 0.03), 'voluntary_enrollment_deferral_rates_demographic_base_rates_young_low') }}
+          WHEN 'moderate' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_young_moderate', 0.03), 'voluntary_enrollment_deferral_rates_demographic_base_rates_young_moderate') }}
+          WHEN 'high' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_young_high', 0.04), 'voluntary_enrollment_deferral_rates_demographic_base_rates_young_high') }}
+          ELSE {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_young_executive', 0.06), 'voluntary_enrollment_deferral_rates_demographic_base_rates_young_executive') }}
         END
       WHEN age_segment = 'mid_career' THEN
         CASE income_segment
-          WHEN 'low' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_low', 0.04) }}
-          WHEN 'moderate' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_moderate', 0.06) }}
-          WHEN 'high' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_high', 0.08) }}
-          ELSE {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_executive', 0.10) }}
+          WHEN 'low' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_low', 0.04), 'voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_low') }}
+          WHEN 'moderate' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_moderate', 0.06), 'voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_moderate') }}
+          WHEN 'high' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_high', 0.08), 'voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_high') }}
+          ELSE {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_executive', 0.10), 'voluntary_enrollment_deferral_rates_demographic_base_rates_mid_career_executive') }}
         END
       WHEN age_segment = 'mature' THEN
         CASE income_segment
-          WHEN 'low' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_mature_low', 0.05) }}
-          WHEN 'moderate' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_mature_moderate', 0.08) }}
-          WHEN 'high' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_mature_high', 0.10) }}
-          ELSE {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_mature_executive', 0.12) }}
+          WHEN 'low' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_mature_low', 0.05), 'voluntary_enrollment_deferral_rates_demographic_base_rates_mature_low') }}
+          WHEN 'moderate' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_mature_moderate', 0.08), 'voluntary_enrollment_deferral_rates_demographic_base_rates_mature_moderate') }}
+          WHEN 'high' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_mature_high', 0.10), 'voluntary_enrollment_deferral_rates_demographic_base_rates_mature_high') }}
+          ELSE {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_mature_executive', 0.12), 'voluntary_enrollment_deferral_rates_demographic_base_rates_mature_executive') }}
         END
       ELSE -- senior
         CASE income_segment
-          WHEN 'low' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_senior_low', 0.06) }}
-          WHEN 'moderate' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_senior_moderate', 0.10) }}
-          WHEN 'high' THEN {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_senior_high', 0.12) }}
-          ELSE {{ var('voluntary_enrollment_deferral_rates_demographic_base_rates_senior_executive', 0.15) }}
+          WHEN 'low' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_senior_low', 0.06), 'voluntary_enrollment_deferral_rates_demographic_base_rates_senior_low') }}
+          WHEN 'moderate' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_senior_moderate', 0.10), 'voluntary_enrollment_deferral_rates_demographic_base_rates_senior_moderate') }}
+          WHEN 'high' THEN {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_senior_high', 0.12), 'voluntary_enrollment_deferral_rates_demographic_base_rates_senior_high') }}
+          ELSE {{ require_number(var('voluntary_enrollment_deferral_rates_demographic_base_rates_senior_executive', 0.15), 'voluntary_enrollment_deferral_rates_demographic_base_rates_senior_executive') }}
         END
     END as selected_deferral_rate,
 

@@ -41,7 +41,7 @@
 
 {% set simulation_year = var('simulation_year') | int %}
 {% set start_year = var('start_year', 2025) | int %}
-{% set new_hire_ineligible_pct = var('new_hire_ineligible_pct', 0.0) %}
+{% set new_hire_ineligible_pct = require_number(var('new_hire_ineligible_pct', 0.0), 'new_hire_ineligible_pct') %}
 {% set match_census = var('new_hire_eligibility_match_census', false) %}
 
 WITH census_source AS (

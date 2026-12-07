@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -134,3 +136,111 @@ def test_unknown_workspace_is_404(harness, three_years):
 def test_path_like_history_id_is_404(harness):
     response = harness.client.get(harness.url("/fit-history/..%2F..%2Fetc"))
     assert response.status_code == 404
+
+
+def _history_root(harness) -> Path:
+    return harness.storage.workspaces_root / harness.workspace_id / "fit_history"
+
+
+@pytest.fixture
+def upload_tmp(tmp_path, monkeypatch) -> Path:
+    from planalign_api.services import upload_stream
+
+    root = tmp_path / "upload_tmp"
+    root.mkdir()
+    monkeypatch.setattr(upload_stream.tempfile, "tempdir", str(root))
+    return root
+
+
+def test_uploads_stream_to_disk_and_leave_no_temp_files(
+    harness, three_years, upload_tmp, monkeypatch
+):
+    from planalign_api.routers import param_fits
+    from planalign_api.services.param_fit import ParamFitService
+
+    streamed: list[Path] = []
+    real_stream = param_fits.stream_upload_to_tempfile
+    real_create = ParamFitService.create_history
+
+    async def stream_spy(*args, **kwargs):
+        path, size = await real_stream(*args, **kwargs)
+        streamed.append(path)
+        return path, size
+
+    def create_spy(self, workspace_id, files):
+        assert [upload.path for upload in files] == streamed
+        assert all(upload.path.is_file() for upload in files)
+        return real_create(self, workspace_id, files)
+
+    monkeypatch.setattr(param_fits, "stream_upload_to_tempfile", stream_spy)
+    monkeypatch.setattr(ParamFitService, "create_history", create_spy)
+    root = _history_root(harness)
+    root.mkdir(parents=True, exist_ok=True)
+    leftover = root / "_temp_upload_old.csv"
+    leftover.write_bytes(b"interrupted upload")
+    os.utime(leftover, (time.time() - 7200, time.time() - 7200))
+
+    response = harness.upload(three_years)
+
+    assert response.status_code == 201, response.text
+    assert [path.parent for path in streamed] == [root] * 3
+    assert not any(path.exists() for path in streamed)
+    assert not leftover.exists()
+    assert list(upload_tmp.iterdir()) == []
+
+
+class _UnsizedUpload:
+    """An upload with no declared size, read in small pieces."""
+
+    def __init__(self, path: Path) -> None:
+        self.filename = path.name
+        self.size = None
+        self._content = path.read_bytes()
+        self._position = 0
+
+    async def read(self, size: int = -1) -> bytes:
+        chunk = self._content[self._position : self._position + size]
+        self._position += len(chunk)
+        return chunk
+
+
+def test_oversize_upload_is_413_while_streaming_and_leaves_no_temp_files(
+    harness, three_years, upload_tmp, monkeypatch
+):
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from planalign_api.routers import param_fits
+    from planalign_api.services import upload_stream
+
+    ordered = sorted(three_years, key=lambda p: p.stat().st_size)
+    assert ordered[0].stat().st_size < ordered[-1].stat().st_size
+    monkeypatch.setattr(param_fits, "MAX_UPLOAD_SIZE", ordered[0].stat().st_size)
+    monkeypatch.setattr(upload_stream, "UPLOAD_CHUNK_BYTES", 64)
+    streamed: list[Path] = []
+    real_stream = param_fits.stream_upload_to_tempfile
+
+    async def stream_spy(*args, **kwargs):
+        path, size = await real_stream(*args, **kwargs)
+        streamed.append(path)
+        return path, size
+
+    monkeypatch.setattr(param_fits, "stream_upload_to_tempfile", stream_spy)
+    uploads = [_UnsizedUpload(path) for path in ordered]
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            param_fits.upload_fit_history(
+                harness.workspace_id,
+                files=uploads,  # type: ignore[arg-type]
+                service=harness.service(),
+            )
+        )
+
+    assert error.value.status_code == 413
+    assert "Each file must be at most" in str(error.value.detail)
+    assert uploads[-1]._position < ordered[-1].stat().st_size
+    assert [path.parent for path in streamed] == [_history_root(harness)]
+    assert list(_history_root(harness).glob("_temp_upload*")) == []
+    assert list(upload_tmp.iterdir()) == []

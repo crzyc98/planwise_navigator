@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
-import shutil
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional, Sequence
 from uuid import uuid4
 
 import yaml
+
+from planalign_fit.pack import PackError
 
 from ...models.param_fit import (
     TERMINAL_STATUSES,
@@ -29,7 +31,11 @@ from ...models.scenario import Scenario, ScenarioCreate
 from ...models.studio_config import validate_studio_config
 from ...storage.workspace_storage import WorkspaceStorage
 from ..provenance.capture import config_fingerprint
-from ..seed_config_validator import validate_seed_configs
+from ..seed_config_validator import (
+    describe_seed_errors,
+    seed_errors_for_client,
+    validate_seed_configs,
+)
 from ..scenario_pack import ScenarioPackError, apply_scenario_pack
 from ..simulation.run_execution import write_seeds
 from ..simulation.run_slots import queue_capacity_exceeded
@@ -54,6 +60,10 @@ from .runner import (
 
 logger = logging.getLogger(__name__)
 CANCEL_WAIT_SECONDS = 8.0
+PACK_UNREADABLE = (
+    "This job's parameter pack is missing or unreadable, so its results cannot "
+    "be shown or applied. Run the job again to get a new pack."
+)
 
 # Services are built per request; the check-then-launch of the one-backtest-
 # per-workspace rule must still be atomic across them.
@@ -76,18 +86,17 @@ def _check_fit_config(merged: dict[str, Any]) -> None:
         validate_studio_config(merged)
     except ValueError as exc:
         raise ParamFitError(422, str(exc)) from exc
-    seed_errors = validate_seed_configs(merged)
+    _check_seed_settings(merged)
+
+
+def _check_seed_settings(config: dict[str, Any]) -> None:
+    """Refuse band or promotion hazard settings, naming each field."""
+    seed_errors = validate_seed_configs(config)
     if seed_errors:
-        details = "; ".join(
-            f"{err.section}.{err.field}: {err.message}" for err in seed_errors
-        )
         raise ParamFitError(
             422,
-            f"Invalid seed configuration: {details}",
-            errors=[
-                {"section": err.section, "field": err.field, "message": err.message}
-                for err in seed_errors
-            ],
+            f"Invalid seed configuration: {describe_seed_errors(seed_errors)}",
+            errors=seed_errors_for_client(seed_errors),
         )
 
 
@@ -123,13 +132,17 @@ class ParamFitService:
         except HistoryError as exc:
             raise ParamFitError(422, str(exc)) from exc
 
-    def check_history_upload(self, workspace_id: str, filenames: list[str]) -> None:
-        """Refuse an upload by workspace, file count and type before reading it."""
+    def check_history_upload(self, workspace_id: str, filenames: list[str]) -> Path:
+        """Refuse an upload by workspace, file count and type before reading it.
+
+        Returns the folder to stream the upload's files into.
+        """
         self._require_workspace(workspace_id)
         try:
             safe_upload_names(filenames)
         except HistoryError as exc:
             raise ParamFitError(422, str(exc)) from exc
+        return self.history.upload_dir(workspace_id)
 
     def list_history(self, workspace_id: str) -> list[HistorySet]:
         self._require_workspace(workspace_id)
@@ -181,9 +194,7 @@ class ParamFitService:
                 self.jobs.save(job)
             except BaseException:
                 self.registry.release(job.job_id)
-                shutil.rmtree(
-                    self.jobs.job_dir(workspace_id, job.job_id), ignore_errors=True
-                )
+                self.jobs.remove_job(workspace_id, job.job_id)
                 raise
         self.runner.start(job, paths)
         return job
@@ -192,8 +203,17 @@ class ParamFitService:
         self._require_workspace(workspace_id)
         job = self._reconciled(workspace_id, job_id)
         if job.status == "completed":
-            job.result = self._result(job)
+            self._attach_result(job)
         return job
+
+    def _attach_result(self, job: ParamFitJob) -> None:
+        """Add a completed job's result, or say why its pack cannot be read."""
+        try:
+            job.result = self._result(job)
+        except PackError as exc:
+            logger.warning("Param-fit job %s pack is unreadable: %s", job.job_id, exc)
+            job.result = None
+            job.error = JobError(kind="unexpected", message=PACK_UNREADABLE, status=409)
 
     def list_jobs(self, workspace_id: str) -> list[ParamFitJobSummary]:
         self._require_workspace(workspace_id)
@@ -212,11 +232,23 @@ class ParamFitService:
     def report(self, workspace_id: str, job_id: str, kind: str) -> str:
         job = self.get(workspace_id, job_id)
         # get() only returns a record stored under this job's own folder.
-        pack_dir = self.jobs.pack_dir(workspace_id, job_id)
-        path = report_path(pack_dir, kind) if job.status == "completed" else None
+        pack_dir = self.jobs.checked_pack_dir(workspace_id, job_id)
+        path = (
+            report_path(pack_dir, kind)
+            if pack_dir is not None and job.status == "completed"
+            else None
+        )
         if path is None:
             raise ParamFitError(404, f"no {kind} report for this job")
-        return path.read_text(encoding="utf-8")
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            logger.warning(
+                "Param-fit job %s %s report is unreadable: %s", job_id, kind, exc
+            )
+            raise ParamFitError(
+                409, f"this job's {kind} report cannot be read"
+            ) from exc
 
     # -- apply ---------------------------------------------------------------
 
@@ -258,6 +290,7 @@ class ParamFitService:
                 "scenario name already exists",
                 suggested_name=pack_apply.unique_name(request.name, existing),
             )
+        _check_seed_settings(context["overrides"])
         create = ScenarioCreate(
             name=request.name,
             description=request.description,
@@ -517,7 +550,9 @@ class ParamFitService:
         return updated or job
 
     def _result(self, job: ParamFitJob):
-        pack_dir = self.jobs.pack_dir(job.workspace_id, job.job_id)
+        pack_dir = self.jobs.checked_pack_dir(job.workspace_id, job.job_id)
+        if pack_dir is None:
+            raise PackError("the job's pack folder is a symbolic link")
         return load_result(
             job,
             pack_dir,
@@ -531,10 +566,9 @@ class ParamFitService:
 
     def _summary(self, job: ParamFitJob) -> ParamFitJobSummary:
         pack_id, verdict = (None, None)
-        if job.status == "completed":
-            pack_id, verdict = pack_summary(
-                self.jobs.pack_dir(job.workspace_id, job.job_id)
-            )
+        pack_dir = self.jobs.checked_pack_dir(job.workspace_id, job.job_id)
+        if job.status == "completed" and pack_dir is not None:
+            pack_id, verdict = pack_summary(pack_dir)
         return ParamFitJobSummary(
             job_id=job.job_id,
             mode=job.mode,

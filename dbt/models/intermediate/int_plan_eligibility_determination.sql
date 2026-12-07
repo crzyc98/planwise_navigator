@@ -16,7 +16,7 @@ WITH parameter_rows AS (
 {% else %}
   SELECT
     '{{ var('plan_design_id', 'default') }}'::VARCHAR AS plan_design_id,
-    {{ var('plan_eligibility_waiting_period_days', 0) }}::INTEGER
+    {{ require_number(var('plan_eligibility_waiting_period_days', 0), 'plan_eligibility_waiting_period_days') }}::INTEGER
       AS eligibility_waiting_period_days
 {% endif %}
 ),

@@ -200,8 +200,9 @@ class TestScenarioSeedIsolation:
                 {
                     "band_id": "custom",
                     "band_label": label,
-                    "min_value": 18,
-                    "max_value": 65,
+                    # Runs check seed settings; a band list must start at 0.
+                    "min_value": 0,
+                    "max_value": 999,
                     "display_order": 1,
                 }
             ]

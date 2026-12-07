@@ -334,18 +334,45 @@ def test_cancel_sleeping_worker(
 
 def test_cancel_queued_job(tmp_path: Path) -> None:
     runner = JobRunner(JobStore(tmp_path), ProcessRegistry(), result_command)
-    from planalign_api.services.calibration_jobs import _db_lock_for
+    from planalign_api.services.calibration_jobs import _database_lock
 
-    lock = _db_lock_for(str(tmp_path / "shared.duckdb"))
-    lock.acquire()
-    try:
-        job = runner.store.create("run")
-        runner.start(job, request(), str(tmp_path / "shared.duckdb"), None)
-        runner.cancel(job.run_id)
-        assert runner.store.load(job.run_id).status == "cancelled"
-        assert runner.store.recorded_process(job.run_id) is None
-    finally:
-        lock.release()
+    with _database_lock(str(tmp_path / "shared.duckdb")) as lock:
+        assert lock is not None
+        lock.acquire()
+        try:
+            job = runner.store.create("run")
+            runner.start(job, request(), str(tmp_path / "shared.duckdb"), None)
+            runner.cancel(job.run_id)
+            assert runner.store.load(job.run_id).status == "cancelled"
+            assert runner.store.recorded_process(job.run_id) is None
+        finally:
+            lock.release()
+
+
+def test_database_lock_is_shared_while_in_use_and_dropped_after(
+    tmp_path: Path,
+) -> None:
+    from planalign_api.services import calibration_jobs
+
+    database = str(tmp_path / "shared.duckdb")
+    key = str(Path(database).resolve())
+    with calibration_jobs._database_lock(database) as first:
+        with calibration_jobs._database_lock(database) as second:
+            assert first is second
+        assert key in calibration_jobs._db_locks
+    assert key not in calibration_jobs._db_locks
+
+
+def test_finished_job_releases_its_database_lock_entry(tmp_path: Path) -> None:
+    from planalign_api.services import calibration_jobs
+
+    runner = JobRunner(JobStore(tmp_path), ProcessRegistry(), result_command)
+    database = tmp_path / "planalign_calibration_done.duckdb"
+    job = runner.store.create("run")
+    runner.start(job, request(), str(database), None)
+    wait_for(lambda: not runner.registry.owns(job.run_id))
+    assert runner.store.load(job.run_id).status == "completed"
+    wait_for(lambda: str(database.resolve()) not in calibration_jobs._db_locks)
 
 
 def test_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

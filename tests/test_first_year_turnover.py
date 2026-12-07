@@ -6,6 +6,7 @@ from pathlib import Path
 import duckdb
 import pytest
 from jinja2 import Environment
+from tests.helpers.dbt_jinja import require_number
 
 pytestmark = pytest.mark.fast
 MODEL = (
@@ -24,6 +25,7 @@ def render_first_year(year: int) -> str:
     }
     env = Environment()
     env.globals.update(
+        require_number=require_number,
         var=lambda name, default=None: variables.get(name, default),
         config=lambda **kwargs: "",
         ref=lambda name: name,

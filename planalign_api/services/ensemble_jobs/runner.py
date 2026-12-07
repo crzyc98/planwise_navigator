@@ -337,8 +337,8 @@ class EnsembleJobRunner:
         return _failed(_classify_failure(job, return_code, tail, paths))
 
     def _write_log(self, job: EnsembleJob, tail: deque[str]) -> None:
-        directory = self.store.job_dir(job.workspace_id, job.job_id)
-        if directory.is_dir():
+        directory = self.store.checked_job_dir(job.workspace_id, job.job_id)
+        if directory is not None and directory.is_dir():
             (directory / LOG_FILENAME).write_text("\n".join(tail) + "\n", "utf-8")
 
 

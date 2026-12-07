@@ -9,7 +9,9 @@ listed, so switching back is "Use as Census".
 
 Jobs take a simulation slot first, so they wait behind running simulations
 like any other run. Job state lives in memory; a restart forgets it, and the
-bridge census is only activated once the job has finished.
+bridge census is only activated once the job has finished. Finished jobs
+are forgotten after ``census_rollforward_job_ttl_seconds``, oldest first past
+``census_rollforward_job_max_entries``; queued and running jobs are kept.
 """
 
 import logging
@@ -18,12 +20,13 @@ import sys
 import threading
 import uuid
 from collections import deque
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 
 import duckdb
 
+from ..config import get_settings
 from ..models.census_rollforward import (
     CensusStatus,
     RollForwardJob,
@@ -33,6 +36,8 @@ from ..storage.workspace_storage import WorkspaceStorage
 from .census_activation import activate_census
 from .client_paths import relative_to_root
 from .import_service import ImportService
+from .path_guard import require_unlinked_folder
+from .seed_config_validator import describe_seed_errors, validate_seed_configs
 from .simulation.run_execution import (
     build_env,
     cleanup_failed_process,
@@ -53,10 +58,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 _jobs: Dict[str, RollForwardJob] = {}
 _lock = threading.Lock()
+_ACTIVE = ("queued", "running")
 
 
 class RollForwardUnavailable(Exception):
     """The workspace census can't be rolled forward right now."""
+
+
+class RollForwardInvalidSettings(Exception):
+    """The workspace's band or promotion hazard settings fail their checks."""
 
 
 class RollForwardQueueFull(Exception):
@@ -96,8 +106,7 @@ def active_job(workspace_id: str) -> Optional[RollForwardJob]:
             (
                 job
                 for job in _jobs.values()
-                if job.workspace_id == workspace_id
-                and job.status in ("queued", "running")
+                if job.workspace_id == workspace_id and job.status in _ACTIVE
             ),
             None,
         )
@@ -118,6 +127,11 @@ def start_job(storage: WorkspaceStorage, workspace_id: str) -> RollForwardJob:
         raise RollForwardUnavailable(
             "The census is no more than a year behind the start year"
         )
+    errors = validate_seed_configs(_workspace_config(storage, workspace_id))
+    if errors:
+        raise RollForwardInvalidSettings(
+            f"Invalid promotion hazard or band settings: {describe_seed_errors(errors)}"
+        )
     job = RollForwardJob(
         id=str(uuid.uuid4()),
         workspace_id=workspace_id,
@@ -126,8 +140,9 @@ def start_job(storage: WorkspaceStorage, workspace_id: str) -> RollForwardJob:
         submitted_at=datetime.now(timezone.utc),
     )
     with _lock:
+        _prune_finished_locked()
         if any(
-            j.workspace_id == workspace_id and j.status in ("queued", "running")
+            j.workspace_id == workspace_id and j.status in _ACTIVE
             for j in _jobs.values()
         ):
             raise RollForwardUnavailable("A roll-forward is already running")
@@ -143,18 +158,19 @@ def start_job(storage: WorkspaceStorage, workspace_id: str) -> RollForwardJob:
 
 async def run_job(storage: WorkspaceStorage, job_id: str) -> None:
     """Wait for a simulation slot, roll the census forward and activate it."""
+    from planalign_orchestrator.exceptions import ConfigurationError
+
     async with simulation_slot():
         job = _update(job_id, status="running")
         try:
             summary, census = await _roll_forward(storage, job)
             _activate(storage, job.workspace_id, summary, census)
+        except ConfigurationError as exc:
+            # Settings changed after the job was queued; the message names them.
+            _fail(job_id, exc.message)
+            return
         except Exception:
-            _update(
-                job_id,
-                status="failed",
-                completed_at=datetime.now(timezone.utc),
-                error_message=_failure_message(job_id),
-            )
+            _fail(job_id, _failure_message(job_id))
             return
         _update(
             job_id,
@@ -162,6 +178,15 @@ async def run_job(storage: WorkspaceStorage, job_id: str) -> None:
             completed_at=datetime.now(timezone.utc),
             summary=summary,
         )
+
+
+def _fail(job_id: str, message: str) -> None:
+    _update(
+        job_id,
+        status="failed",
+        completed_at=datetime.now(timezone.utc),
+        error_message=message,
+    )
 
 
 def _failure_message(job_id: str) -> str:
@@ -176,7 +201,29 @@ def _update(job_id: str, **changes: Any) -> RollForwardJob:
     with _lock:
         job = _jobs[job_id].model_copy(update=changes)
         _jobs[job_id] = job
+        _prune_finished_locked()
     return job
+
+
+def _prune_finished_locked() -> None:
+    """Forget expired finished jobs, then the oldest past the cap (holds _lock)."""
+    settings = get_settings()
+    cutoff = datetime.now(timezone.utc) - timedelta(
+        seconds=settings.census_rollforward_job_ttl_seconds
+    )
+    finished = sorted(
+        (job for job in _jobs.values() if job.status not in _ACTIVE),
+        key=_finished_at,
+    )
+    kept = [job for job in finished if _finished_at(job) >= cutoff]
+    excess = max(0, len(kept) - settings.census_rollforward_job_max_entries)
+    dropped = [job for job in finished if _finished_at(job) < cutoff] + kept[:excess]
+    for job in dropped:
+        del _jobs[job.id]
+
+
+def _finished_at(job: RollForwardJob) -> datetime:
+    return job.completed_at or job.submitted_at
 
 
 def _workspace_config(storage: WorkspaceStorage, workspace_id: str) -> Dict[str, Any]:
@@ -213,7 +260,9 @@ async def _roll_forward(
         raise RollForwardUnavailable("The workspace has no census")
     config.setdefault("setup", {})["census_parquet_path"] = str(census)
     workspace_dir = storage._workspace_path(job.workspace_id)
-    work = workspace_dir / "census_rollforward" / job.id
+    root = storage.workspaces_root
+    work = require_unlinked_folder(root, workspace_dir / "census_rollforward" / job.id)
+    data = require_unlinked_folder(root, workspace_dir / "data")
     work.mkdir(parents=True, exist_ok=True)
     try:
         write_config(config, work / "config.yaml")
@@ -226,7 +275,7 @@ async def _roll_forward(
             (work / "summary.json").read_text()
         )
         # Only a finished bridge reaches the workspace data folder.
-        final = workspace_dir / "data" / f"census_bridge_{job.bridge_year}.parquet"
+        final = data / f"census_bridge_{job.bridge_year}.parquet"
         final.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(work / "bridge.parquet"), final)
         shown = relative_to_root(final, workspace_dir)

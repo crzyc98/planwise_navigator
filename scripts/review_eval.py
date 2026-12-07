@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -143,8 +144,10 @@ def claude(prompt: str, model: str, cwd: Path, tools: str | None = None) -> str:
     args = ["claude", "-p", prompt, "--model", model, "--output-format", "json"]
     if tools:
         args += ["--allowedTools", tools]
+    # Same as claude-review.yml: subagents finish before the reply (#1374).
+    env = {**os.environ, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
     out = subprocess.run(
-        args, cwd=cwd, capture_output=True, text=True, check=True, timeout=1800
+        args, cwd=cwd, env=env, capture_output=True, text=True, check=True, timeout=1800
     )
     return str(json.loads(out.stdout)["result"])
 

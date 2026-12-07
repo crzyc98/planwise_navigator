@@ -224,10 +224,10 @@ class EnrollmentDecisionProjection:
                 FULL OUTER JOIN event_state e ON b.employee_id = e.employee_id
                 LEFT JOIN {assignment_relation} assignment
                   ON assignment.employee_id = COALESCE(b.employee_id, e.employee_id)
-                 AND assignment.scenario_id = '{scenario_id}'
-                 AND assignment.simulation_year = {decision_year - 1}
+                 AND assignment.scenario_id = ?
+                 AND assignment.simulation_year = ?
                 """,
-                parameters,
+                [*parameters, scenario_id, decision_year - 1],
             )
             has_enrollment_state = conn.execute(
                 "SELECT COUNT(*) > 0 FROM information_schema.tables "

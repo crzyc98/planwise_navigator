@@ -9,6 +9,7 @@ import duckdb
 from jinja2 import Environment, StrictUndefined
 from jinja2.nativetypes import NativeEnvironment
 import pytest
+from tests.helpers.dbt_jinja import require_number
 
 pytestmark = pytest.mark.fast
 MACROS = Path(__file__).resolve().parents[2] / "dbt/macros"
@@ -82,6 +83,7 @@ def _macros(neutral: bool = True, **variables: Any) -> EnrollmentMacros:
         .from_string(source)
         .make_module(
             {
+                "require_number": require_number,
                 "var": lambda name, default=None: variables.get(name, default),
                 "return": lambda x: x,
             }

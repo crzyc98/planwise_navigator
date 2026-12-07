@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import zipfile
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -37,7 +38,7 @@ from planalign_api.services.comparison_export_service import (
 from planalign_api.services.import_quality import flagged_rows_csv
 from planalign_api.services.report_pptx import CHART_NAME, render_pptx
 from planalign_cli.commands.analyze import _export_cost_excel
-from planalign_core.spreadsheet_safety import FORMULA_PREFIXES, neutralize_formula
+from planalign_core.spreadsheet_safety import neutralize_formula
 from planalign_orchestrator.excel_exporter import ExcelExporter
 from planalign_orchestrator.utils import DatabaseConnectionManager
 
@@ -45,6 +46,13 @@ pytestmark = pytest.mark.fast
 
 FORMULA_SUM = "=1+1"
 FORMULA_LINK = '=HYPERLINK("http://example.invalid","x")'
+
+# The same cases the Studio helper test reads (planalign_studio/services/spreadsheetSafety.test.ts).
+_SHARED_CASES: list[dict[str, str]] = json.loads(
+    (
+        Path(__file__).parents[1] / "fixtures" / "spreadsheet_safety_cases.json"
+    ).read_text(encoding="utf-8")
+)["cases"]
 
 
 def _assert_xlsx_has_no_formulas(source: Path | bytes) -> None:
@@ -135,24 +143,12 @@ def _create_sim_db(path: Path) -> Path:
 
 class TestSpreadsheetSafetyHelper:
     @pytest.mark.parametrize(
-        "raw",
-        [
-            FORMULA_SUM,
-            FORMULA_LINK,
-            "+SUM(A1:A2)",
-            "-1+1",
-            "@SUM(A1)",
-            "\t=1+1",
-            "\r=1+1",
-        ],
+        "case", _SHARED_CASES, ids=[case["name"] for case in _SHARED_CASES]
     )
-    def test_neutralize_formula_prefixes_trigger_characters(self, raw: str) -> None:
-        assert FORMULA_PREFIXES == ("=", "+", "-", "@", "\t", "\r")
-        assert neutralize_formula(raw) == f"'{raw}"
-
-    @pytest.mark.parametrize("raw", ["", "Baseline", "E0001", "a=b", "100%"])
-    def test_neutralize_formula_leaves_ordinary_text_unchanged(self, raw: str) -> None:
-        assert neutralize_formula(raw) == raw
+    def test_neutralize_formula_matches_shared_cases(
+        self, case: dict[str, str]
+    ) -> None:
+        assert neutralize_formula(case["input"]) == case["expected"]
 
 
 class TestImportQualityCsvSafety:

@@ -44,6 +44,7 @@ from .bulk_export_store import (
 from .import_service import sanitize_parquet_index
 from .imported_workspace import prepare_imported_workspace
 from .path_guard import PathGuardError, ProtectedPathError
+from .workspace_files import iter_workspace_files
 from ..storage.workspace_storage import WorkspaceStorage
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,13 @@ def normalize_extracted_permissions(root: Path) -> None:
             if file_path.is_symlink():
                 continue
             os.chmod(file_path, 0o600)
+
+
+def _scenario_name(scenario_json: Path) -> str:
+    """The scenario's name from its ``scenario.json``, else its folder name."""
+    with open(scenario_json) as f:
+        scenario_data = json.load(f)
+    return str(scenario_data.get("name", scenario_json.parent.name))
 
 
 class ExportWorkspaceNotFoundError(ValueError):
@@ -295,35 +303,22 @@ class ExportService:
         Returns:
             ExportManifest with inventory of workspace contents
         """
-        # Calculate contents inventory
-        scenarios = []
-        file_count = 0
-        total_size = 0
-
-        # Count scenarios
+        files = list(iter_workspace_files(workspace_path))
+        file_count = len(files)
+        total_size = sum(file_path.stat().st_size for file_path in files)
+        # Scenario names and the checksum come from the files the archive
+        # holds, so the manifest never describes anything left out of it.
         scenarios_path = workspace_path / "scenarios"
-        if scenarios_path.exists():
-            for scenario_dir in scenarios_path.iterdir():
-                if scenario_dir.is_dir():
-                    scenario_json = scenario_dir / "scenario.json"
-                    if scenario_json.exists():
-                        with open(scenario_json) as f:
-                            scenario_data = json.load(f)
-                        scenarios.append(scenario_data.get("name", scenario_dir.name))
-
-        # Count files and calculate total size
-        for file_path in workspace_path.rglob("*"):
-            if file_path.is_file():
-                file_count += 1
-                total_size += file_path.stat().st_size
-
-        # Calculate checksum of workspace.json
+        scenarios = [
+            _scenario_name(file_path)
+            for file_path in files
+            if file_path.name == "scenario.json"
+            and file_path.parent.parent == scenarios_path
+        ]
         workspace_json_path = workspace_path / "workspace.json"
-        if workspace_json_path.exists():
-            with open(workspace_json_path, "rb") as f:
-                checksum = hashlib.sha256(f.read()).hexdigest()
-        else:
-            checksum = ""
+        checksum = ""
+        if workspace_json_path in files:
+            checksum = hashlib.sha256(workspace_json_path.read_bytes()).hexdigest()
 
         contents = ManifestContents(
             scenario_count=len(scenarios),
@@ -375,11 +370,9 @@ class ExportService:
                 archive.write(manifest_path, "manifest.json")
 
                 # Add all workspace files
-                for file_path in workspace_path.rglob("*"):
-                    if file_path.is_file():
-                        # Calculate relative path from workspace root
-                        rel_path = file_path.relative_to(workspace_path)
-                        archive.write(file_path, str(rel_path))
+                for file_path in iter_workspace_files(workspace_path):
+                    rel_path = file_path.relative_to(workspace_path)
+                    archive.write(file_path, str(rel_path))
 
         return output_path.stat().st_size
 
@@ -882,7 +875,11 @@ class ExportService:
     def start_bulk_export(self, workspace_ids: List[str]) -> BulkExportStatus:
         """Register a pending bulk export and return its status."""
         self.bulk_exports.prune()
-        return self.bulk_exports.start(str(uuid.uuid4()), len(workspace_ids))
+        return self.bulk_exports.start(
+            str(uuid.uuid4()),
+            len(workspace_ids),
+            max_running=self.settings.max_concurrent_bulk_exports,
+        )
 
     def execute_bulk_export(
         self, operation_id: str, workspace_ids: List[str]
@@ -890,16 +887,22 @@ class ExportService:
         """Export each workspace into the operation's private directory.
 
         Returns None when the export was removed while it ran (shutdown).
+        The export is always marked finished, so it never keeps a slot.
         """
-        export_dir = self.bulk_exports.begin(operation_id)
-        succeeded = True
-        for workspace_id in workspace_ids:
-            result, archive = self._export_for_bulk(
-                operation_id, workspace_id, export_dir
-            )
-            succeeded = succeeded and result.status == ExportStatus.SUCCESS
-            self.bulk_exports.add_result(operation_id, result, archive)
-        return self.bulk_exports.finish(operation_id, succeeded)
+        cap = self.settings.bulk_export_max_retained_bytes
+        try:
+            export_dir = self.bulk_exports.begin(operation_id)
+            succeeded = True
+            for workspace_id in workspace_ids:
+                result, archive = self._export_for_bulk(
+                    operation_id, workspace_id, export_dir
+                )
+                succeeded = succeeded and result.status == ExportStatus.SUCCESS
+                self.bulk_exports.add_result(operation_id, result, archive)
+        except BaseException:
+            self.bulk_exports.finish(operation_id, False, max_retained_bytes=cap)
+            raise
+        return self.bulk_exports.finish(operation_id, succeeded, max_retained_bytes=cap)
 
     def _export_for_bulk(
         self, operation_id: str, workspace_id: str, export_dir: Path

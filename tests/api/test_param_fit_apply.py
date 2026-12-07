@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from planalign_api.models.scenario import ScenarioCreate
 from planalign_api.services.scenario_pack import apply_scenario_pack
 from planalign_api.services.simulation.run_execution import (
     write_seeds,
@@ -203,6 +204,26 @@ def test_missing_acknowledgements_are_refused(harness, completed):
     assert set(response.json()["missing_acknowledgements"]) == set(
         preview["required_acknowledgements"]
     )
+    assert len(harness.storage.list_scenarios(harness.workspace_id)) == count
+
+
+def test_invalid_band_settings_are_refused_by_name(harness, completed):
+    band = {"band_id": 1, "band_label": "18+", "min_value": 18, "max_value": 999}
+    source = harness.storage.create_scenario(
+        harness.workspace_id,
+        ScenarioCreate(
+            name="Bands",
+            config_overrides={"age_bands": [{**band, "display_order": 1}]},
+        ),
+    )
+    assert source is not None
+    preview = _preview(harness, completed["job_id"], source.id).json()
+    count = len(harness.storage.list_scenarios(harness.workspace_id))
+
+    response = _apply(harness, completed["job_id"], preview)
+
+    assert response.status_code == 422, response.text
+    assert "age_bands.band[0].min_value" in response.json()["detail"]
     assert len(harness.storage.list_scenarios(harness.workspace_id)) == count
 
 
@@ -411,3 +432,87 @@ def test_tampered_comparisons_do_not_count_as_a_backtest(
 
     assert job["result"]["scorecard_current"] is False
     assert "no_backtest" in required
+
+
+def test_a_job_whose_pack_cannot_be_read_opens_with_a_message(harness, completed):
+    job_id = completed["job_id"]
+    manifest_path = _job_pack(harness, job_id) / "manifest.json"
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["pack_id"] = "a/b"
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    response = harness.client.get(harness.url(f"/param-fits/{job_id}"))
+
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert job["status"] == "completed"
+    assert job["result"] is None
+    assert job["error"]["status"] == 409
+    assert "missing or unreadable" in job["error"]["message"]
+    assert str(harness.storage.workspaces_root) not in job["error"]["message"]
+    report = harness.client.get(harness.url(f"/param-fits/{job_id}/reports/fit"))
+    assert report.status_code == 200, report.text
+    preview = _preview(harness, job_id)
+    assert preview.status_code == 409, preview.text
+    assert "missing or unreadable" in preview.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("relative", "content"),
+    [
+        ("parameters.yaml", b"a: [1, 2\n"),
+        ("seeds/config_termination_hazard_base.csv", b"base_rate\n\xff\xfe\n"),
+        ("parameters.yaml", b"start: 2025-01-01\n"),
+        ("parameters.yaml", b"1: a\nb: c\n"),
+        ("manifest.json", b"[]"),
+    ],
+)
+def test_a_pack_file_that_cannot_be_read_gives_results_unavailable(
+    harness, completed, relative: str, content: bytes
+):
+    job_id = completed["job_id"]
+    preview = _preview(harness, job_id).json()
+    (_job_pack(harness, job_id) / relative).write_bytes(content)
+
+    response = harness.client.get(harness.url(f"/param-fits/{job_id}"))
+
+    assert response.status_code == 200, response.text
+    job = response.json()
+    assert job["result"] is None
+    assert job["error"]["status"] == 409
+    assert "missing or unreadable" in job["error"]["message"]
+    again = _preview(harness, job_id)
+    assert again.status_code == 409, again.text
+    applied = _apply(harness, job_id, preview)
+    assert applied.status_code == 409, applied.text
+    assert "missing or unreadable" in applied.json()["detail"]
+
+
+def test_odd_scorecard_and_list_values_keep_the_job_readable(harness, completed):
+    job_id = completed["job_id"]
+    pack_dir = _job_pack(harness, job_id)
+    (pack_dir / "backtest").mkdir(exist_ok=True)
+    (pack_dir / "backtest" / "scorecard.json").write_text("[1]", encoding="utf-8")
+    manifest_path = pack_dir / "manifest.json"
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    (pack_dir / "diagnostics.json").write_text(
+        '{"summary": 5, "groups": [], "warnings": "x"}', encoding="utf-8"
+    )
+
+    job = harness.client.get(harness.url(f"/param-fits/{job_id}"))
+    assert job.status_code == 200, job.text
+    assert job.json()["result"] is not None
+
+    payload["pack_id"] = 7
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    listed = harness.client.get(harness.url("/param-fits"))
+    assert listed.status_code == 200, listed.text
+    assert listed.json()[0]["pack_id"] is None
+
+
+def test_an_unreadable_report_gives_409(harness, completed):
+    job_id = completed["job_id"]
+    (_job_pack(harness, job_id) / "fit_report.md").write_bytes(b"\xff\xfe")
+    response = harness.client.get(harness.url(f"/param-fits/{job_id}/reports/fit"))
+    assert response.status_code == 409, response.text

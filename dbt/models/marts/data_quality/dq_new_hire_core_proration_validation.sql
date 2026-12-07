@@ -35,7 +35,7 @@
 */
 
 {% set simulation_year = var('simulation_year', 2025) | int %}
-{% set expected_core_rate = var('employer_core_contribution_rate', 0.01) %}
+{% set expected_core_rate = require_number(var('employer_core_contribution_rate', 0.01), 'employer_core_contribution_rate') %}
 {% set rate_tolerance = 0.001 %}  -- 0.1% tolerance for rate validation
 
 WITH new_hire_employees AS (

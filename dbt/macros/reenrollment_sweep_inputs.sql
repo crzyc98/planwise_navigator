@@ -7,22 +7,22 @@ parameter_rows AS (
 {% else %}
   SELECT
     '{{ var('plan_design_id', 'default') }}'::VARCHAR AS plan_design_id,
-    {{ var('auto_enrollment_default_deferral_rate', 0.02) }}::DECIMAL(10,6)
+    {{ require_number(var('auto_enrollment_default_deferral_rate', 0.02), 'auto_enrollment_default_deferral_rate') }}::DECIMAL(10,6)
       AS auto_enrollment_default_deferral_rate,
-    {{ var('auto_enrollment_window_days', 45) }}::INTEGER
+    {{ require_number(var('auto_enrollment_window_days', 45), 'auto_enrollment_window_days') }}::INTEGER
       AS auto_enrollment_window_days,
     '{{ var('auto_enrollment_scope', 'all_eligible_employees') }}'::VARCHAR
       AS auto_enrollment_scope,
     {{ var('reenrollment_sweep_enabled', false) }}::BOOLEAN AS reenrollment_sweep_enabled,
-    {{ var('reenrollment_sweep_interval_years', 3) }}::INTEGER AS reenrollment_sweep_interval_years,
-    {{ var('reenrollment_sweep_first_year', none) if var('reenrollment_sweep_first_year', none) is not none else 'NULL' }}::INTEGER AS reenrollment_sweep_first_year,
+    {{ require_number(var('reenrollment_sweep_interval_years', 3), 'reenrollment_sweep_interval_years') }}::INTEGER AS reenrollment_sweep_interval_years,
+    {{ require_number(var('reenrollment_sweep_first_year', none), 'reenrollment_sweep_first_year', allow_none=true) if require_number(var('reenrollment_sweep_first_year', none), 'reenrollment_sweep_first_year', allow_none=true) is not none else 'NULL' }}::INTEGER AS reenrollment_sweep_first_year,
     '{{ var('reenrollment_sweep_method', 'enroll_at_default') }}'::VARCHAR AS reenrollment_sweep_method,
     {{ var('reenrollment_sweep_include_non_contributors', true) }}::BOOLEAN AS reenrollment_sweep_include_non_contributors,
     {{ var('reenrollment_sweep_include_below_default', false) }}::BOOLEAN AS reenrollment_sweep_include_below_default,
     {{ var('reenrollment_sweep_include_below_aip_cap', false) }}::BOOLEAN AS reenrollment_sweep_include_below_aip_cap,
-    {{ var('reenrollment_sweep_decline_probability', 0.10) }}::DECIMAL(10,6) AS reenrollment_sweep_decline_probability,
-    {{ var('deferral_escalation_increment', 0.01) }}::DECIMAL(10,6) AS deferral_escalation_increment,
-    {{ var('deferral_escalation_cap', 0.10) }}::DECIMAL(10,6) AS deferral_escalation_cap
+    {{ require_number(var('reenrollment_sweep_decline_probability', 0.10), 'reenrollment_sweep_decline_probability') }}::DECIMAL(10,6) AS reenrollment_sweep_decline_probability,
+    {{ require_number(var('deferral_escalation_increment', 0.01), 'deferral_escalation_increment') }}::DECIMAL(10,6) AS deferral_escalation_increment,
+    {{ require_number(var('deferral_escalation_cap', 0.10), 'deferral_escalation_cap') }}::DECIMAL(10,6) AS deferral_escalation_cap
 {% endif %}
 ),
 

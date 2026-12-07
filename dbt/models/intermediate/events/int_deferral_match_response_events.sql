@@ -9,20 +9,20 @@
 
 {# E058: Match-responsive deferral adjustment configuration #}
 {% set mr_enabled = var('deferral_match_response_enabled', false) %}
-{% set upward_participation = var('deferral_match_response_upward_participation_rate', 0.40) %}
-{% set upward_maximize = var('deferral_match_response_upward_maximize_rate', 0.60) %}
-{% set upward_partial_factor = var('deferral_match_response_upward_partial_factor', 0.50) %}
+{% set upward_participation = require_number(var('deferral_match_response_upward_participation_rate', 0.40), 'deferral_match_response_upward_participation_rate') %}
+{% set upward_maximize = require_number(var('deferral_match_response_upward_maximize_rate', 0.60), 'deferral_match_response_upward_maximize_rate') %}
+{% set upward_partial_factor = require_number(var('deferral_match_response_upward_partial_factor', 0.50), 'deferral_match_response_upward_partial_factor') %}
 {% set downward_enabled = var('deferral_match_response_downward_enabled', true) %}
-{% set downward_participation = var('deferral_match_response_downward_participation_rate', 0.15) %}
-{% set downward_reduce_max = var('deferral_match_response_downward_reduce_to_max_rate', 0.70) %}
-{% set downward_partial_factor = var('deferral_match_response_downward_partial_factor', 0.50) %}
+{% set downward_participation = require_number(var('deferral_match_response_downward_participation_rate', 0.15), 'deferral_match_response_downward_participation_rate') %}
+{% set downward_reduce_max = require_number(var('deferral_match_response_downward_reduce_to_max_rate', 0.70), 'deferral_match_response_downward_reduce_to_max_rate') %}
+{% set downward_partial_factor = require_number(var('deferral_match_response_downward_partial_factor', 0.50), 'deferral_match_response_downward_partial_factor') %}
 
 {# Match configuration #}
 {% set employer_match_status = var('employer_match_status', 'deferral_based') %}
 {# Pre-computed match-maximizing rate from Python export (avoids Jinja scoping issues).
    Feature 102: reads the always-on `employer_match_max_deferral_rate` ceiling directly
    (the former `deferral_match_response_match_max_rate` alias was a redundant copy of it). #}
-{% set precomputed_match_max = var('employer_match_max_deferral_rate', none) %}
+{% set precomputed_match_max = require_number(var('employer_match_max_deferral_rate', none), 'employer_match_max_deferral_rate', allow_none=true) %}
 {% set match_tiers = var('match_tiers', [
     {'employee_min': 0.00, 'employee_max': 0.03, 'match_rate': 1.00},
     {'employee_min': 0.03, 'employee_max': 0.05, 'match_rate': 0.50}

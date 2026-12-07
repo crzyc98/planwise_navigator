@@ -55,3 +55,33 @@ def test_batch_uses_service_outcome_and_distinct_run_databases(
     assert len(run_dirs) == 2
     assert run_dirs[0] != run_dirs[1]
     assert run_dirs[0].parent.parent != run_dirs[1].parent.parent
+
+
+def test_invalid_band_settings_are_a_clear_422_before_any_run(
+    tmp_path, monkeypatch, client_factory
+):
+    storage = WorkspaceStorage(tmp_path / "workspaces")
+    workspace = storage.create_workspace(WorkspaceCreate(name="W"), {})
+    band = {"band_id": 1, "band_label": "18+", "min_value": 18, "max_value": 999}
+    bad = storage.create_scenario(
+        workspace.id,
+        ScenarioCreate(
+            name="Bands",
+            config_overrides={"age_bands": [{**band, "display_order": 1}]},
+        ),
+    )
+    assert bad
+    RecordingSimulationService.run_directories = []
+    monkeypatch.setattr(batch_router, "SimulationService", RecordingSimulationService)
+    client = client_factory("test-api-secret-token")
+
+    created = client.post(
+        f"/api/workspaces/{workspace.id}/run-all",
+        json={"scenario_ids": [bad.id]},
+        headers={"Authorization": "Bearer test-api-secret-token"},
+    )
+
+    assert created.status_code == 422
+    detail = created.json()["detail"]
+    assert "Bands" in detail and "age_bands.band[0].min_value" in detail
+    assert RecordingSimulationService.run_directories == []

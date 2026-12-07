@@ -19,6 +19,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, field_validator
 
 from planalign_core.constants import COL_SIMULATION_YEAR
+from planalign_core.sql_identifiers import validate_column_name
 
 
 class StateAccumulatorContract(BaseModel):
@@ -102,7 +103,7 @@ class StateAccumulatorContract(BaseModel):
     @field_validator("table_name")
     @classmethod
     def validate_table_name(cls, v: str) -> str:
-        """Validate table_name is non-empty.
+        """Validate table_name is a non-empty plain SQL identifier.
 
         Args:
             v: The table name value to validate
@@ -111,11 +112,17 @@ class StateAccumulatorContract(BaseModel):
             The validated table name
 
         Raises:
-            ValueError: If table_name is empty
+            ValueError: If table_name is empty or not a plain identifier
         """
         if not v:
             raise ValueError("table_name cannot be empty")
-        return v
+        return validate_column_name(v, "table")
+
+    @field_validator("prior_year_column")
+    @classmethod
+    def validate_prior_year_column(cls, v: str) -> str:
+        """Validate prior_year_column is a plain SQL identifier."""
+        return validate_column_name(v, "column")
 
     @field_validator("start_year_source")
     @classmethod

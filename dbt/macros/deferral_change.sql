@@ -31,7 +31,7 @@ CASE
   THEN LEAST(
     {{ match_rate }} + {{ increment }},
     GREATEST({{ match_rate }},
-      COALESCE({{ escalation_cap }}, {{ var('deferral_escalation_cap', 0.10) }})),
+      COALESCE({{ escalation_cap }}, {{ require_number(var('deferral_escalation_cap', 0.10), 'deferral_escalation_cap') }})),
     FLOOR({{ irs_402g_limit_for_age(age, irs_alias) }}::DECIMAL
       / {{ compensation }} * 10000) / 10000
   )::DECIMAL(5,4)
@@ -93,11 +93,11 @@ END
 {%- endmacro %}
 
 {% macro deferral_change_cap(compensation, age, irs_alias='il') -%}
-LEAST({{ plan_deferral_cap() }}, {{ var('voluntary_max_deferral_rate', 0.15) }},
+LEAST({{ plan_deferral_cap() }}, {{ require_number(var('voluntary_max_deferral_rate', 0.15), 'voluntary_max_deferral_rate') }},
   CASE WHEN {{ compensation }} > 0
     THEN FLOOR({{ irs_402g_limit_for_age(age, irs_alias) }}::DECIMAL
       / {{ compensation }} * 10000) / 10000
-    ELSE {{ var('voluntary_max_deferral_rate', 0.15) }} END)
+    ELSE {{ require_number(var('voluntary_max_deferral_rate', 0.15), 'voluntary_max_deferral_rate') }} END)
 {%- endmacro %}
 
 {% macro deferral_change_rate(previous_rate, category, step_pp, cap, last_nonzero='NULL') -%}

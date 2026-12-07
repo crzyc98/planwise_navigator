@@ -323,6 +323,22 @@ def test_missing_census_is_refused_before_queueing(client, harness, tmp_path) ->
     assert client.get(harness.jobs_url()).json() == []
 
 
+def test_invalid_band_settings_are_a_clear_422_before_queueing(client, harness) -> None:
+    band = {"band_id": 1, "band_label": "18+", "min_value": 18, "max_value": 999}
+    harness.storage.update_scenario(
+        harness.workspace_id,
+        harness.scenario_id,
+        config_overrides={"age_bands": [{**band, "display_order": 1}]},
+    )
+
+    response = client.post(harness.scenario_url(), json={"seed_count": 5})
+
+    assert response.status_code == 422, response.text
+    assert "age_bands.band[0].min_value" in response.json()["detail"]
+    assert client.get(harness.jobs_url()).json() == []
+    assert harness.commands.calls == []
+
+
 # ---------------------------------------------------------------------------
 # Cancel
 # ---------------------------------------------------------------------------

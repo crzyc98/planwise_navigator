@@ -14064,6 +14064,13 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description Too many bulk exports are running */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     get_bulk_export_status_api_workspaces_bulk_export__operation_id__get: {

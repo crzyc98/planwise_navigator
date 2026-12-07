@@ -37,6 +37,8 @@ _NON_NEG_INT_KEY_RE = re.compile(r"^\d+$", re.ASCII)
 _HEX_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 # Model names and selectors such as `staging.*`; no quotes, braces or controls.
 _EXECUTION_ID_RE = re.compile(r"[^'\"\\{}\x00-\x1f\x7f]{1,512}")
+# A directory path for DuckDB spill files: not blank, no quotes or controls.
+_DIRECTORY_PATH_RE = re.compile(r"(?=.*\S)[^'\"\x00-\x1f\x7f]{1,4096}")
 
 
 class DbtVarProblem(TypedDict):
@@ -407,11 +409,13 @@ def _problem(field: str, message: str) -> DbtVarProblem:
 
 
 def _is_finite_number(value: Any) -> TypeGuard[int | float]:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    """A finite int or float that fits in a float; booleans are not numbers."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int beyond the float range
+        return False
 
 
 def _is_whole_number(value: Any) -> TypeGuard[int | float]:
@@ -832,7 +836,7 @@ def _validate_list(field: str, value: Any) -> str | None:
 def _hire_age_problem(age: Any) -> str | None:
     if not isinstance(age, (int, float)) or isinstance(age, bool):
         return "each entry needs a numeric age"
-    if not math.isfinite(age) or age != int(age):
+    if not _is_finite_number(age) or age != int(age):
         return "new-hire ages must be whole numbers"
     if not MIN_NEW_HIRE_AGE <= age <= 100:
         return f"new-hire ages must be {MIN_NEW_HIRE_AGE}-100"
@@ -1021,6 +1025,11 @@ _SPECIAL_VALIDATORS: dict[str, _FieldCheck] = {
         _pattern_problem,
         _EXECUTION_ID_RE,
         "must not contain quotes, backslashes, braces or control characters",
+    ),
+    "temp_directory": partial(
+        _pattern_problem,
+        _DIRECTORY_PATH_RE,
+        "must be a non-blank directory path without quotes or control characters",
     ),
 }
 

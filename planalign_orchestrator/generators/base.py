@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from planalign_core.constants import COL_EMPLOYEE_ID, COL_AGE_BAND, COL_TENURE_BAND
+from planalign_core.sql_identifiers import validate_column_name
 
 if TYPE_CHECKING:
     from planalign_core.events import SimulationEvent
@@ -466,11 +467,13 @@ class HazardBasedEventGeneratorMixin:
                 "to use get_hazard_rate()"
             )
 
+        table = validate_column_name(self.hazard_table_name, "table")
+
         def _query(conn):
             return conn.execute(
                 f"""
                 SELECT hazard_rate
-                FROM {self.hazard_table_name}
+                FROM {table}
                 WHERE age_band = ?
                   AND tenure_band = ?
                   AND level_id = ?

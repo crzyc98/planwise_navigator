@@ -41,7 +41,11 @@ from ..models.workspace import (
     WorkspaceSummary,
     WorkspaceUpdate,
 )
-from ..services.bulk_export_store import DeleteOutcome, remove_orphan_export_dirs
+from ..services.bulk_export_store import (
+    BulkExportBusyError,
+    DeleteOutcome,
+    remove_orphan_export_dirs,
+)
 from ..services.export_service import (
     ExportService,
     ExportWorkspaceNotFoundError,
@@ -50,7 +54,10 @@ from ..services.export_service import (
     SINGLE_EXPORT_DIR_PREFIX,
 )
 from ..services.client_paths import workspace_paths
-from ..services.seed_config_validator import validate_seed_configs
+from ..services.seed_config_validator import (
+    seed_errors_for_client,
+    validate_seed_configs,
+)
 from ..services.path_guard import PathGuardError, ProtectedPathError
 from ..services.upload_stream import stream_upload_to_tempfile
 from ..services.workspace_service import new_workspace_defaults
@@ -192,10 +199,7 @@ def _validate_base_config_seeds(base_config: Optional[Dict[str, Any]]) -> None:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={
                 "message": "Validation failed",
-                "errors": [
-                    {"section": e.section, "field": e.field, "message": e.message}
-                    for e in errors
-                ],
+                "errors": seed_errors_for_client(errors),
             },
         )
 
@@ -404,7 +408,11 @@ def export_workspace(
     )
 
 
-@router.post("/bulk-export", response_model=BulkExportStatus)
+@router.post(
+    "/bulk-export",
+    response_model=BulkExportStatus,
+    responses={429: {"description": "Too many bulk exports are running"}},
+)
 def start_bulk_export(
     request: BulkExportRequest,
     export_service: ExportService = Depends(get_export_service),
@@ -415,7 +423,12 @@ def start_bulk_export(
     Returns an operation ID for tracking progress.
     Use GET /bulk-export/{operation_id} to check status.
     """
-    status_obj = export_service.start_bulk_export(request.workspace_ids)
+    try:
+        status_obj = export_service.start_bulk_export(request.workspace_ids)
+    except BulkExportBusyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
+        ) from exc
 
     # Execute export in background (synchronously for now)
     finished = export_service.execute_bulk_export(

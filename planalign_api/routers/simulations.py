@@ -1,13 +1,16 @@
 """Simulation execution endpoints."""
 
+import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
+
+from planalign_core.path_ids import is_unlinked_within
 
 from ..config import APISettings, get_settings
 from ..errors import sanitize_error
@@ -27,6 +30,7 @@ from ..services.telemetry_service import get_telemetry_service
 from ..services.current_result import (
     CurrentResultIntegrityError,
     RunNotFoundError,
+    RUN_METADATA_FILENAME,
     RunPathError,
     resolve_run_directory,
     resolve_scenario_read_context,
@@ -37,6 +41,10 @@ from ..models.run_health import RunHealthReport
 from ..models.scenario import Scenario
 from ..models.studio_config import validate_studio_config
 from ..services.scenario_pack import resolve_scenario_pack
+from ..services.seed_config_validator import (
+    describe_seed_errors,
+    validate_seed_configs,
+)
 from ..models.workspace import Workspace
 from ..models.census_tie_out import CensusTieOut
 from ..services.census_tie_out import CensusTieOutService
@@ -1060,6 +1068,53 @@ def _list_artifacts(scenario_path: Path) -> List[Artifact]:
     return sorted(artifacts, key=lambda a: a.name)
 
 
+def _run_metadata_paths(
+    workspaces_root: Path, scenario_path: Path, last_run_id: Optional[str]
+) -> Iterator[Path]:
+    """Where a scenario's last run metadata may be, best first.
+
+    The last run's folder, then the newest run folder, then the legacy
+    ``results/`` folder. Linked or unreadable run folders are left out.
+    """
+    runs_dir = scenario_path / "runs"
+    if last_run_id and is_safe_path_component(last_run_id):
+        yield runs_dir / last_run_id / RUN_METADATA_FILENAME
+    if is_unlinked_within(workspaces_root, runs_dir) and runs_dir.is_dir():
+        try:
+            run_dirs = sorted(
+                (d for d in runs_dir.iterdir() if d.is_dir() and not d.is_symlink()),
+                key=lambda d: d.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            logger.warning("Skipping unreadable runs folder of %s", scenario_path.name)
+            run_dirs = []
+        for run_dir in run_dirs:
+            yield run_dir / RUN_METADATA_FILENAME
+    yield scenario_path / "results" / RUN_METADATA_FILENAME
+
+
+def _read_run_metadata(
+    workspaces_root: Path, scenario_path: Path, last_run_id: Optional[str]
+) -> Optional[Dict[str, Any]]:
+    """The first non-empty run metadata with no symlink on the way to it."""
+    tried: set[Path] = set()
+    for path in _run_metadata_paths(workspaces_root, scenario_path, last_run_id):
+        if path in tried:
+            continue
+        tried.add(path)
+        if not is_unlinked_within(workspaces_root, path) or not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            logger.warning("Skipping unreadable run metadata in %s", path.parent.name)
+            continue
+        if isinstance(data, dict) and data:
+            return data
+    return None
+
+
 @router.get("/{scenario_id}/details", response_model=RunDetails)
 def get_run_details(
     scenario_id: str,
@@ -1070,8 +1125,6 @@ def get_run_details(
 
     Includes timing, configuration, artifacts, and results summary.
     """
-    import json
-
     try:
         workspace, scenario = _find_scenario_and_workspace(storage, scenario_id)
         if not scenario or not workspace:
@@ -1086,49 +1139,9 @@ def get_run_details(
         # Get scenario path
         scenario_path = storage._scenario_path(workspace.id, scenario_id)
 
-        # Try to load run metadata from file
-        run_metadata = None
-
-        # First try: Look in runs/{run_id}/ directory (new structure)
-        if scenario.last_run_id and is_safe_path_component(scenario.last_run_id):
-            metadata_path = (
-                scenario_path / "runs" / scenario.last_run_id / "run_metadata.json"
-            )
-            if metadata_path.exists():
-                try:
-                    with open(metadata_path) as f:
-                        run_metadata = json.load(f)
-                except Exception:
-                    pass
-
-        # Second try: Look in most recent run directory
-        if not run_metadata:
-            runs_dir = scenario_path / "runs"
-            if runs_dir.exists():
-                run_dirs = sorted(
-                    [d for d in runs_dir.iterdir() if d.is_dir()],
-                    key=lambda d: d.stat().st_mtime,
-                    reverse=True,
-                )
-                for run_dir in run_dirs:
-                    metadata_path = run_dir / "run_metadata.json"
-                    if metadata_path.exists():
-                        try:
-                            with open(metadata_path) as f:
-                                run_metadata = json.load(f)
-                            break
-                        except Exception:
-                            continue
-
-        # Third try: Legacy results/ directory
-        if not run_metadata:
-            metadata_path = scenario_path / "results" / "run_metadata.json"
-            if metadata_path.exists():
-                try:
-                    with open(metadata_path) as f:
-                        run_metadata = json.load(f)
-                except Exception:
-                    pass
+        run_metadata = _read_run_metadata(
+            storage.workspaces_root, scenario_path, scenario.last_run_id
+        )
 
         # Calculate duration - prefer metadata file, then active run
         duration_seconds = None
@@ -1289,6 +1302,13 @@ def _check_run_config(config: Dict[str, Any], scenario_path: Path) -> None:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
         ) from exc
+    seed_errors = validate_seed_configs(config)
+    if seed_errors:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid promotion hazard or band settings: "
+            + describe_seed_errors(seed_errors),
+        )
 
 
 def _ignore(_message: str) -> None:

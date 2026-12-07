@@ -12,6 +12,7 @@ from planalign_orchestrator.config import load_simulation_config
 from planalign_orchestrator.config.dbt_var_validation import validate_dbt_vars
 from planalign_orchestrator.config.export import to_dbt_vars
 from planalign_orchestrator.config.workforce import ReenrollmentSweepSettings
+from tests.helpers.dbt_jinja import require_number
 
 pytestmark = pytest.mark.fast
 DBT = Path(__file__).resolve().parents[2] / "dbt"
@@ -31,6 +32,7 @@ def render(source: str, **variables: Any) -> str:
         Environment(undefined=StrictUndefined)
         .from_string(macros + source)
         .render(
+            require_number=require_number,
             var=lambda name, default=None: variables.get(name, default),
             **{"return": lambda value: value},
             **NO_ACQUISITIONS,
@@ -231,6 +233,7 @@ def render_events(source: str, **variables: Any) -> str:
             + source
         )
         .render(
+            require_number=require_number,
             var=lambda name, default=None: variables.get(name, default),
             ref=lambda name: name,
             config=lambda **kwargs: "",
@@ -412,6 +415,7 @@ def _accumulator_rate_sql(first_year: bool) -> str:
             ref=lambda name: name,
             simulation_year=2027,
             scenario_id="default",
+            require_number=require_number,
             var=lambda name, default=None: default,
             irs_402g_limit_for_age=lambda *args: "23500",
         )

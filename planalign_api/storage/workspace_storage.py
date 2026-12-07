@@ -24,9 +24,14 @@ from ..models.scenario import Scenario, ScenarioCreate
 from ..services.path_guard import (
     is_safe_path_component,
     require_safe_path_component,
+    require_unlinked_folder,
     resolve_child_path,
 )
 from ..services.storage_usage import directory_bytes, iter_workspace_dirs
+from ..services.workspace_files import (
+    duckdb_spill_directory,
+    iter_workspace_files,
+)
 
 if TYPE_CHECKING:
     from ..services.current_result import ResolvedScenarioReadContext
@@ -41,6 +46,27 @@ _TEMPLATE_TO_FORMULA = {
     "safe_harbor": "safe_harbor_basic",
     "qaca": "qaca_safe_harbor",
 }
+
+
+def _delete_database_files(directory: Path) -> bool:
+    """Delete the database, its WAL and its DuckDB spill folder in ``directory``.
+
+    The spill folder is removed only when it is a real folder, never through a
+    symlink. Returns whether anything was deleted.
+    """
+    database = directory / DATABASE_FILENAME
+    deleted = False
+    for db_file in (database, directory / f"{DATABASE_FILENAME}.wal"):
+        if db_file.exists():
+            db_file.unlink()
+            deleted = True
+    spill = duckdb_spill_directory(database)
+    if spill.is_dir() and not spill.is_symlink():
+        # Scratch data: a file DuckDB removes or still holds must not fail the
+        # delete after the database itself is gone.
+        shutil.rmtree(spill, ignore_errors=True)
+        deleted = True
+    return deleted
 
 
 class WorkspaceStorage:
@@ -473,7 +499,10 @@ class WorkspaceStorage:
             return None
 
         scenario_id = str(uuid.uuid4())
-        scenario_path = self._scenario_path(workspace_id, scenario_id)
+        # Refuse a linked scenarios folder before anything is created there.
+        scenario_path = require_unlinked_folder(
+            self.workspaces_root, self._scenario_path(workspace_id, scenario_id)
+        )
         try:
             scenario_path.mkdir(parents=True)
 
@@ -620,7 +649,9 @@ class WorkspaceStorage:
         # Validate the workspace target first. Otherwise a symlinked workspace
         # directory could make the scenario root resolve into an external tree.
         workspace_path = self._resolve_workspace_for_deletion(str(canonical_workspace))
-        scenarios_root = workspace_path / "scenarios"
+        scenarios_root = require_unlinked_folder(
+            workspace_path, workspace_path / "scenarios"
+        )
         scenario_path = resolve_direct_child(scenarios_root, canonical_scenario)
         # The workspace marker was verified above and the scenario is its
         # direct child, so the folder fixes the workspace. A stored
@@ -656,12 +687,7 @@ class WorkspaceStorage:
 
         scenario_path = self._resolve_scenario_for_deletion(workspace_id, scenario_id)
 
-        deleted = False
-        for suffix in (DATABASE_FILENAME, f"{DATABASE_FILENAME}.wal"):
-            db_file = scenario_path / suffix
-            if db_file.exists():
-                db_file.unlink()
-                deleted = True
+        deleted = _delete_database_files(scenario_path)
 
         # Explicit all-result deletion invalidates the latest-success pointer first.
         pointer_path = scenario_path / "current_result.json"
@@ -687,11 +713,7 @@ class WorkspaceStorage:
                 except ProtectedPathError:
                     # Ignore stray/legacy run entries; never delete through them.
                     continue
-                for suffix in (DATABASE_FILENAME, f"{DATABASE_FILENAME}.wal"):
-                    db_file = contained_run / suffix
-                    if db_file.exists():
-                        db_file.unlink()
-                        deleted = True
+                deleted = _delete_database_files(contained_run) or deleted
 
         return deleted
 
@@ -716,6 +738,10 @@ class WorkspaceStorage:
 
         Returns:
             Dictionary with removed_count, bytes_freed, removed_runs list.
+
+        Raises:
+            ProtectedPathError: A folder from the workspace down to ``runs``
+                is a symlink.
         """
         result: Dict[str, Any] = {
             "removed_count": 0,
@@ -729,6 +755,8 @@ class WorkspaceStorage:
         runs_dir = self._scenario_path(workspace_id, scenario_id) / "runs"
         if not runs_dir.exists():
             return result
+        # Refuse to prune through a linked workspace, scenarios or runs folder.
+        require_unlinked_folder(self.workspaces_root, runs_dir)
 
         from ..services.current_result import read_current_result
 
@@ -785,12 +813,16 @@ class WorkspaceStorage:
     def allocate_run_directory(
         self, workspace_id: str, scenario_id: str, run_id: str
     ) -> Path:
-        """Exclusively allocate a contained managed-run directory."""
+        """Exclusively allocate a contained managed-run directory.
+
+        Refused when a folder from the workspace down to ``runs`` is a
+        symlink, so a run's seeds and dbt folders stay in the workspace.
+        """
         from ..services.current_result import allocate_run_directory
 
-        return allocate_run_directory(
-            self._scenario_path(workspace_id, scenario_id), run_id
-        )
+        scenario_path = self._scenario_path(workspace_id, scenario_id)
+        require_unlinked_folder(self.workspaces_root, scenario_path / "runs")
+        return allocate_run_directory(scenario_path, run_id)
 
     def publish_current_result(
         self, workspace_id: str, scenario_id: str, run_id: str
@@ -829,9 +861,12 @@ class WorkspaceStorage:
             verify_marker_identity,
         )
 
-        scenario_path = self._scenario_path(workspace_id, scenario_id)
         try:
-            run_dir = resolve_direct_child(scenario_path / "runs", run_id)
+            scenario_path = self._scenario_path(workspace_id, scenario_id)
+            runs_dir = require_unlinked_folder(
+                self.workspaces_root, scenario_path / "runs"
+            )
+            run_dir = resolve_direct_child(runs_dir, run_id)
             verify_marker_identity(
                 run_dir / "run_metadata.json",
                 {"run_id": run_dir.name},
@@ -1418,7 +1453,9 @@ class WorkspaceStorage:
             workspace_id: UUID of the workspace
 
         Returns:
-            List of Path objects for all files in the workspace directory
+            The workspace's regular files as ``iter_workspace_files`` walks
+            them: no symbolic links, nothing outside the workspace, and no
+            DuckDB spill or run ``dbt_project`` folders
 
         Raises:
             ValueError: If workspace does not exist
@@ -1427,12 +1464,7 @@ class WorkspaceStorage:
         if not workspace_path.exists():
             raise ValueError(f"Workspace not found: {workspace_id}")
 
-        files = []
-        for file_path in workspace_path.rglob("*"):
-            if file_path.is_file():
-                files.append(file_path)
-
-        return files
+        return list(iter_workspace_files(workspace_path))
 
     def is_simulation_running(self, workspace_id: str) -> bool:
         """Check if any simulation is currently running for a workspace.

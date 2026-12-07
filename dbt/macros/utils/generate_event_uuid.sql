@@ -155,7 +155,7 @@
             '|',
             CAST({{ var('simulation_year') }} AS VARCHAR),
             '|',
-            CAST({{ var('target_growth_rate', 0.03) }} AS VARCHAR)
+            CAST({{ require_number(var('target_growth_rate', 0.03), 'target_growth_rate') }} AS VARCHAR)
           )
         )
       )::VARCHAR,

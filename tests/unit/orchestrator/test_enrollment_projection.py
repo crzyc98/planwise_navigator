@@ -246,3 +246,29 @@ def test_ensure_table_preserves_current_schema_table_and_rows():
         ).fetchone() == (1,)
     finally:
         conn.close()
+
+
+@pytest.mark.fast
+@pytest.mark.unit
+def test_assignment_join_binds_scenario_and_prior_year(projection_db):
+    scenario = "o'brien"
+    projection_db.execute("""CREATE TABLE int_plan_design_assignment_accumulator (
+          employee_id VARCHAR, scenario_id VARCHAR, simulation_year INTEGER, plan_design_id VARCHAR
+        )""")
+    projection_db.execute(
+        "INSERT INTO int_plan_design_assignment_accumulator VALUES"
+        " ('baseline', ?, 2025, 'assigned'), ('new', ?, 2024, 'stale'),"
+        " ('new', 'other', 2025, 'other-scope')",
+        [scenario, scenario],
+    )
+    EnrollmentDecisionProjection(DirectConnectionManager(projection_db)).rebuild(
+        2026, scenario, None, default_plan_design_id="fallback"
+    )
+
+    assert projection_db.execute(
+        "SELECT employee_id, scenario_id, plan_design_id"
+        " FROM enrollment_decision_projection ORDER BY employee_id"
+    ).fetchall() == [
+        ("baseline", scenario, "assigned"),
+        ("new", scenario, "fallback"),
+    ]

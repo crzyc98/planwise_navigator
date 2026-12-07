@@ -269,3 +269,52 @@ def test_promote_rolls_back_partial_storage_failure(
         (storage.workspaces_root / workspace.id / "scenarios").iterdir()
     )
     assert [directory.name for directory in scenario_directories] == [source.id]
+
+
+def test_promote_refuses_invalid_band_settings_by_name(
+    client, storage_and_source
+) -> None:
+    storage, workspace, source = storage_and_source
+    band = {"band_id": 1, "band_label": "18+", "min_value": 18, "max_value": 999}
+    storage.update_scenario(
+        workspace.id,
+        source.id,
+        config_overrides={"age_bands": [{**band, "display_order": 1}]},
+    )
+    _seed_completed_job(
+        Candidate(
+            candidate_id="candidate-1",
+            lever_values={"auto_enrollment.default_deferral_rate": 0.08},
+            status="feasible",
+        )
+    )
+
+    response = _promote(client, workspace.id, source.id)
+
+    assert response.status_code == 422
+    assert "age_bands.band[0].min_value" in response.json()["detail"]
+    assert len(storage.list_scenarios(workspace.id)) == 1
+
+
+def test_promote_passes_a_refused_scenario_folder_through(
+    client, storage_and_source, monkeypatch
+) -> None:
+    """A refused folder is answered by the app's handler, not as a server error."""
+    from planalign_api.services.path_guard import ProtectedPathError
+
+    storage, workspace, source = storage_and_source
+    _seed_completed_job(
+        Candidate(
+            candidate_id="candidate-1",
+            lever_values={"auto_enrollment.default_deferral_rate": 0.08},
+            status="feasible",
+        )
+    )
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise ProtectedPathError("Target is not a permitted directory")
+
+    monkeypatch.setattr(type(storage), "create_scenario", refuse)
+
+    with pytest.raises(ProtectedPathError):
+        _promote(client, workspace.id, source.id)
