@@ -168,15 +168,18 @@ correctness workaround:
 
 ## Recommendations
 
-### Monitor lifecycle — implemented on the #567 branch
+### Monitor lifecycle — shipped in #567
 
 `PerformanceMonitor` now reuses one sampler across nested and short sequential
 operations, tracks all active metrics from that sampler, and lets the sampler
 exit after a brief idle period. Operation teardown no longer blocks on a thread
 join; explicit observability cleanup performs the final join. Peak-memory
-sampling remains available while an operation is active.
+sampling remains available while an operation is active
+(`planalign_orchestrator/monitoring/base.py`).
 
-The DuckDB connection/retry work below remains open.
+#567 is closed. The DuckDB retry path is unchanged (`year_executor.py` still
+calls `execute_with_retry`), and no further work on it is planned. The notes
+below record the open question.
 
 - **DB retry churn**: investigate what is actually contending for the
   DuckDB writer lock during `_clear_snapshot_rows_if_needed()` — is it a

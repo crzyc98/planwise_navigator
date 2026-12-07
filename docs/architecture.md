@@ -93,11 +93,12 @@ year through the stages defined in `planalign_orchestrator/pipeline/workflow.py`
 
 1. **INITIALIZATION** — load seeds and staging data
 2. **FOUNDATION** — baseline workforce and compensation
-3. **EVENT_GENERATION** — hire / termination / promotion / merit / enrollment events
-4. **STATE_ACCUMULATION** — accumulators, `fct_yearly_events`, snapshots
+3. **EVENT_GENERATION** — hire / termination / promotion / merit / enrollment
+   events; ends by publishing `fct_yearly_events`
+4. **STATE_ACCUMULATION** — accumulators, then contributions and match, then
+   `fct_workforce_snapshot`
 5. **VALIDATION** — data-quality checks (dbt tests)
 6. **REPORTING** — audit reports and run summaries
-7. **CLEANUP** — post-run cleanup
 
 Pipeline modules (`planalign_orchestrator/pipeline/`): `workflow.py` (stage
 definitions), `state_manager.py`, `year_executor.py`,
@@ -105,16 +106,20 @@ definitions), `state_manager.py`, `year_executor.py`,
 
 ## dbt layers
 
-~156 models in three tiers, built with `--threads 1`:
+Models live under `dbt/models/` in three tiers, built with `--threads 1`:
 
-| Tier | Prefix | Count | Role |
-|------|--------|-------|------|
-| Staging | `stg_*` | 38 | Clean raw/seed data |
-| Intermediate | `int_*` | 108 | Business logic, event generation, accumulators |
-| Marts | `fct_*`, `dim_*` | 10 | Final outputs |
+| Tier | Prefix | Role |
+|------|--------|------|
+| Staging | `stg_*` | Clean raw/seed data |
+| Intermediate | `int_*` | Business logic, event generation, accumulators |
+| Marts | `fct_*`, `dim_*` | Final outputs |
 
 Heavy models filter by `{{ var('simulation_year') }}` and use incremental
-materialization with `incremental_strategy='delete+insert'`.
+materialization. Many incremental models, including `fct_yearly_events`, use the
+custom `replace_simulation_year` strategy
+(`dbt/macros/utils/incremental_year_replace.sql`), which deletes and reinserts the
+simulated year's rows in one transaction. Older models, including
+`fct_workforce_snapshot`, still use `delete+insert`.
 
 **Circular-dependency rule:** `int_*` models must not read `fct_*` tables, with two
 sanctioned exceptions — `fct_yearly_events` (published during EVENT_GENERATION,
@@ -129,7 +134,7 @@ circular refs. Examples: `int_enrollment_state_accumulator`,
 `int_deferral_rate_state_accumulator`.
 
 Build order within a year:
-accumulators → `int_*` events → `fct_yearly_events` → `fct_workforce_snapshot`.
+`int_*` events → `fct_yearly_events` → accumulators → `fct_workforce_snapshot`.
 
 ## Error handling
 

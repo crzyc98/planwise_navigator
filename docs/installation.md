@@ -83,12 +83,15 @@ falls back to the shared dev database `dbt/simulation.duckdb` when it is unset.
 Defaults live in `config/simulation_config.yaml`. The main settings:
 
 ```yaml
-start_year: 2025
-end_year: 2029
-target_growth_rate: 0.03
-total_termination_rate: 0.12
-new_hire_termination_rate: 0.25
-random_seed: 42
+simulation:
+  start_year: 2025
+  end_year: 2029
+  random_seed: 42
+  target_growth_rate: 0.03
+
+workforce:
+  total_termination_rate: 0.12
+  new_hire_termination_rate: 0.25
 ```
 
 Studio users normally change these per workspace or scenario in the UI rather

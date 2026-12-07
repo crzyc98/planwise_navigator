@@ -4,7 +4,28 @@ Seed ensembles turn a single scenario result into a distribution over isolated,
 reproducible seed worlds. They are useful when a point estimate alone would hide
 the spread caused by termination, hiring, and promotion draws.
 
-## Run an ensemble
+## In Studio
+
+Open **Ensembles** under **Advanced** in the navigation.
+
+- **Run an ensemble:** pick a scenario from the active workspace and a seed count
+  (the form shows the allowed range), choose **Review estimate**, then
+  **Start ensemble**. Seeds run one at a time, the ensemble waits if another
+  simulation is running, and only the combined results are kept.
+- **Ensembles in this workspace:** lists each job with its status (Queued,
+  Running, Completed, Partial, Cancelled, Interrupted or Failed). A running job
+  can be cancelled, which discards the seeds already run. **Open results** loads a
+  finished job.
+- **Advanced: open an ensemble database:** opens an ensemble made outside Studio,
+  for example with the CLI below, by picking one found on the server or entering
+  its path, scenario ID and ensemble ID.
+
+Opened results show P10/P50/P90 ranges per metric and year. The
+**Threshold-exceedance risk** panel takes one or more metric and value pairs and
+reports how often seeds land above each; thresholds aren't saved. When the
+ensemble includes attribution, a diagnostic variance-attribution table is shown.
+
+## Run an ensemble from the CLI
 
 Activate the project environment and request a seed count. The command creates
 one DuckDB database per seed plus a separate aggregate database beneath a

@@ -72,12 +72,25 @@ employer aggregation and special transitions must use `unsupported` applicabilit
 The default is `mandatory_roth_enabled: false` / `not_evaluated`.
 
 For 2026 the rule uses prior-year wages **strictly greater than $150,000**.
-The version is `sec603_2026_good_faith_v1`; later years use
-`sec603_2027_v1`. The statutory start in 2026 is distinct from general final-rule
-applicability in 2027. Future wage thresholds require an explicit projection;
-missing thresholds produce `unresolved_threshold`. They are not extrapolated
-silently. The existing IRS seed supplies published/projected base, ordinary and
-ages-60–63 limits. Year-end age is derived from birth year; missing birth dates
+The rule version is per limit year: `sec603_2026_good_faith_v1` for 2026, then
+`'sec603_' || limit_year || '_v1'` (for example `sec603_2027_v1`), where
+`limit_year` is the year of the IRS seed row in use. The statutory
+start in 2026 is distinct from general final-rule applicability in 2027.
+
+Each year's wage threshold comes from `contribution_sources.projected_thresholds`
+when that list has an entry for the year; the threshold is then labelled
+`projected` with the provenance given there. Otherwise the engine uses the IRS
+seed's `roth_catch_up_wage_threshold` (`dbt/seeds/config_irs_limits.csv`). A seed
+row marked `is_estimated` is labelled `projected` with provenance "IRS seed
+planning estimate"; a published row is labelled `published`.
+
+When the seed has no row for the simulated year, the nearest seed year's row is
+used (`fct_workforce_snapshot.sql`), with that year's threshold and rule version.
+`unresolved_threshold` occurs only when that row's threshold is blank and no
+projected threshold is configured.
+
+The existing IRS seed supplies published/projected base, ordinary and ages-60–63
+limits. Year-end age is derived from birth year; missing birth dates
 produce `unresolved_age` when catch-up is used.
 
 Only **deferrals exceeding the base elective-deferral dollar limit** are treated

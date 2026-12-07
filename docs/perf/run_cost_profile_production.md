@@ -46,8 +46,10 @@ Warm-rep medians (a cold rep 0 is discarded):
 >
 > Do **not** overwrite these 38-invocation timings with later 20-invocation
 > measurements; they describe different schedules under different configs. Add new
-> rows with their own config identity instead. Current figures for the Studio config on
-> `main`: 617,382 events, 351,243 snapshots, 20 invocations, 91.5s.
+> rows with their own config identity instead. Figures for the Studio config on
+> `main` as of 2026-08-03: 617,382 events, 351,243 snapshots, 20 invocations, 91.5s.
+> Later figures are in the
+> [hash optimization results](deterministic-hash-optimization-results-2026-10-12.md).
 
 ## 2. Where the time goes (decomposition, warm medians)
 

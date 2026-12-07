@@ -9,12 +9,11 @@ views; run the selected test to see its full details and options.
 Reports read the selected successful run without updating its IRS seed or other
 archived data. The overview identifies the run and recorded limits, marks
 estimated years, and warns when limit values differ from the current seed.
-The separate dbt `dq_compliance_monitoring` model remains disabled. Its UNION
-columns now align and it compiles and runs against an isolated 2025–2027 run,
-but its administrative branch still treats the source's `NORMAL` and
-`IRS_LIMITED` quality flags as violations because it expects `VALID`. Its
-compensation branch also calls above-cap pay a violation rather than a review
-population. Re-enable it only after those reporting semantics are corrected.
+The separate dbt `dq_compliance_monitoring` model is enabled. Its 402(g) branch
+counts contributions above the applicable limit as violations, and its
+administrative branch counts only `INVALID_EMPLOYEE_ID` and `INVALID_RATE`
+deferral-source flags; capped requests and pay above the 401(a)(17) limit are
+not violations.
 Updated seed values apply to new simulations; rerun a scenario to adopt them.
 NDT tests also use read-only connections and never repair missing or outdated
 seed tables in an archive. Simulation initialization loads the required seeds;
@@ -110,3 +109,33 @@ any correction. It excludes earnings and uses compensation-based HCE classificat
 The retained `excess_hce_amount` field is an aggregate modeled estimate
 ((HCE average − threshold) × total HCE testing compensation), not a participant-level
 refund calculation.
+
+## 401(a)(4) reporting contract
+
+Successful 401(a)(4) `test_result` responses are `unavailable`, not `pass` or
+`fail`. Execution errors remain `error`. Clients must handle unavailable
+explicitly, never as fail or pass. The engine has not implemented statutory
+rate-group coverage or collected all required plan facts.
+
+`heuristic_result` preserves the legacy average/median comparison when computed;
+it is null for missing groups or no applicable contributions. It is not a
+qualification determination. Employee details and average/median contribution
+rates remain available for the selected contributing population. This population
+is not the full statutory nonexcludable population.
+
+Legacy compatibility fields remain: `applied_test=ratio` selects average-rate ratio
+and `general` selects median-rate ratio; neither names a statutory test. `ratio` is
+the NHCE/HCE average-rate ratio. `ratio_test_threshold=0.70` is the old heuristic
+threshold. `margin` is the selected heuristic ratio minus 0.70. Ratios and margins
+are meaningful only when `heuristic_result` is non-null; default zeros otherwise
+are not observations. The UI omits those default values and does not render
+heuristic pass/fail compliance cues.
+
+A counterexample shows why the heuristic is not a coverage test: an HCE rate of 10%
+and four NHCE rates of 9%, 9%, 9% and 1% give an average ratio of 70% and a median
+ratio of 90%, but none of the NHCEs belongs to the HCE's rate group. This disproves
+the equivalence of the heuristic and rate-group coverage. It does not establish
+failure of every permitted statutory alternative.
+
+Regression tests: `tests/test_ndt_401a4.py` for the service and
+`planalign_studio/components/NDT401a4.test.tsx` for rendering.

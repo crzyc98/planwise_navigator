@@ -110,8 +110,12 @@ more than one shard, and invalid timings.
 
 If one shard stays slow after a refresh, a single file is the floor. Split that
 file, or move its simulation to a `multi_year_invariants` suite so it gets its
-own runner. It records the source SHA, run URL, test count, and
-actual test-step elapsed seconds separately from pytest's per-test durations.
+own runner.
+
+`scripts/refresh_test_durations.py` merges the shard artifacts into
+`.test_durations` and writes `.test_durations.provenance.json`, which records the
+source run URL and head SHA, the file count, and each shard's actual test-step
+elapsed seconds, separately from pytest's per-file durations.
 
 After committing this workflow on an authorized branch:
 
@@ -156,31 +160,3 @@ to 29 minutes and the whole pipeline 30, against 70-85 before. The shards spent
 153 minutes in total, down from 294. `.test_durations` now holds that run's
 measured values (388 files); they predict seven shards near 19 minutes and one
 at 23, which is `test_integrated_core_contributions.py` on its own.
-
-## Issue #874 measurement status
-
-The BEFORE baseline is nightly main run
-[39954102337](https://github.com/crzyc98/planwise_navigator/actions/runs/39954102337)
-at `04bff1eb`; all four test shards succeeded. Their "Run Python tests" steps
-elapsed 71.8, 48.8, 63.9, and 42.5 minutes for shards 1–4 respectively. Shard 1
-was the critical path (4,308 seconds). `.test_durations` was refreshed from this
-run's four timing artifacts; `.test_durations.provenance.json` records the source
-SHA, run URL, test count, and step elapsed seconds.
-
-The AFTER run
-[40013973725](https://github.com/crzyc98/planwise_navigator/actions/runs/40013973725)
-used the refreshed timings (PR #981 head `c21324da`), and all four shards succeeded:
-
-| Shard | BEFORE (min) | AFTER (min) | Delta |
-| --- | ---: | ---: | ---: |
-| 1 | 71.8 | 68.0 | -3.8 |
-| 2 | 48.8 | 46.2 | -2.6 |
-| 3 | 63.9 | 28.4 | -35.5 |
-| 4 | 42.5 | 59.5 | +17.0 |
-
-The critical path dropped by 3.8 minutes, from 71.8 to 68.0 (about 5%). Total shard
-time fell from 227 to 202 minutes. The shards are still unbalanced: the slowest takes
-2.4x as long as the fastest. Per-test durations sum to only about 153 minutes, so
-roughly 50 minutes of shard time is fixture and setup cost that `least_duration`
-cannot see. Better balancing would need to account for that cost, not just refresh
-timings again. #874 closes on this measurement.

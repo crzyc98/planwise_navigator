@@ -2,18 +2,15 @@
 
 ## Setup
 
+Follow [installation.md](installation.md) to create the venv and install the
+packages. Then use the runner, which checks that the checkout and venv match and
+runs a command with that environment:
+
 ```bash
-uv venv .venv --python python3.12
-source .venv/bin/activate
-uv pip install -e ".[dev]"
-
-planalign health          # verify system readiness
+python3 scripts/dev.py --check                       # preflight: checkout + venv
+python3 scripts/dev.py -- python -m pytest -m fast   # any command after --
+python3 scripts/dev.py -- planalign health           # system readiness
 ```
-
-Python 3.12 is required. After recreating the venv, import the package once
-(`planalign health` suffices) to auto-install the sqlparse token-limit fix.
-Outside a virtualenv or conda environment nothing is installed on import; run
-`python scripts/install_sqlparse_fix.py` instead.
 
 ## Everyday commands
 
@@ -29,11 +26,13 @@ planalign status --detailed
 ## Testing
 
 ```bash
-pytest -m fast                       # ~1,500 unit tests, ~2 min
+pytest -m fast                       # fast suite: the TDD loop
 pytest -m "fast and orchestrator"    # component subsets: orchestrator/events/config
 pytest -m integration                # integration suite
 pytest --cov=planalign_orchestrator --cov=planalign_cli --cov-report=html
 ```
+
+Local Mac timings are unreliable; measure suite timing on CI.
 
 Fixtures live in `tests/fixtures/` (in-memory/populated/isolated databases, mock dbt
 runners, sample workforce data). Pre-commit runs black + ruff; CI additionally runs
@@ -77,9 +76,11 @@ dbt run --select tag:EVENT_GENERATION --vars "simulation_year: 2025" --threads 1
 dbt test --select tag:data_quality
 ```
 
-Incremental models use `incremental_strategy='delete+insert'` with a
-`unique_key` of `['scenario_id', 'plan_design_id', 'employee_id', 'simulation_year']`
-and a pre-hook deleting the current `simulation_year`.
+Year-partitioned incremental models, including `fct_yearly_events`, use the custom
+`incremental_strategy='replace_simulation_year'`
+(`dbt/macros/utils/incremental_year_replace.sql`), which deletes the simulated
+year's rows and inserts the new ones in one transaction. Older models, including
+`fct_workforce_snapshot`, still use `delete+insert` with a `unique_key`.
 
 ## Runtime outputs
 
@@ -103,10 +104,14 @@ Studio workspaces live in `workspaces/` (configurable via `planalign_api` settin
   `planalign health` detects locks.
 - **Multi-year run fails on Year 2+ with sqlparse token error** — in a
   virtualenv or conda env the fix auto-installs on first import of
-  `planalign_orchestrator`; just re-run. Otherwise run
+  `planalign_orchestrator`, so re-run the command. Otherwise run
   `python scripts/install_sqlparse_fix.py`.
 
-## Code standards (enforced by CI)
+## Code standards (enforced in review)
+
+CI's ruff lint selects only the `E4`, `E7`, `E9` and `F` rules (`pyproject.toml`);
+the rules below are checked in code review.
+
 
 - Cognitive complexity ≤ 15: guard clauses, extracted helpers, dictionary dispatch.
 - ≤ 13 function parameters — group with dataclasses/config objects.

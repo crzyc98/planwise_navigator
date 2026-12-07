@@ -27,15 +27,17 @@ Typical uses:
 | **PlanAlign Studio** | `planalign studio` — FastAPI backend (:8000) + React/Vite frontend (:5173) | Scenario management via web UI |
 | **Python API** | `build_orchestrator(ConstructionSpec(...))` | Programmatic / test use through the canonical seam |
 
-CLI commands: `simulate`, `calibrate`, `batch`, `analyze`, `validate`, `status`,
-`health`, `studio`.
+CLI commands (registered in `planalign_cli/main.py`; `planalign --help` lists
+them): `simulate`, `batch`, `calibrate`, `fit`, `backtest`, `optimize`,
+`analyze`, `report`, `evidence-pack`, `provenance`, `validate`,
+`validate-change`, `status`, `health`, `census`, `gc`, `studio`.
 
 ## Technology stack
 
 | Layer | Technology | Notes |
 |-------|-----------|-------|
 | Storage / engine | DuckDB | Column-store OLAP; one `.duckdb` file per scenario |
-| Transformation | dbt-core + dbt-duckdb | ~156 SQL models (38 staging, 108 intermediate, 10 marts) |
+| Transformation | dbt-core + dbt-duckdb | SQL models under `dbt/models/` (staging, intermediate, marts) |
 | Orchestration | `planalign_orchestrator` (Python 3.12) | Staged multi-year pipeline |
 | Domain model | `planalign_core` (Pydantic v2) | Event payloads, config schema, constants |
 | API | FastAPI (`planalign_api`) | REST + WebSocket telemetry |
@@ -52,4 +54,4 @@ CLI commands: `simulate`, `calibrate`, `batch`, `analyze`, `validate`, `status`,
   (`dbt/simulation.duckdb`) is never used to validate behavioral changes
   (see [development.md](development.md)).
 
-Current version: see `_version.py` (v2.1.0 "Studio & Compliance" at the time of writing).
+Current version: see `_version.py` and [CHANGELOG.md](../CHANGELOG.md).

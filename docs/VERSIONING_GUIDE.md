@@ -8,8 +8,8 @@ PlanAlign Engine follows [Semantic Versioning 2.0.0](https://semver.org/):
 - **PATCH** — backwards-compatible bug fixes
 
 The single source of truth is `_version.py` (`__version__`, `__release_date__`,
-`__release_name__`); `pyproject.toml`, the editable package in `uv.lock`, and
-`dbt/dbt_project.yml` must be kept in sync. The dbt project ships as part of the
+`__release_name__`); the release script keeps `pyproject.toml`, the editable
+package in `uv.lock`, and `dbt/dbt_project.yml` in sync with it. The dbt project ships as part of the
 engine and has no independent release version. Its `config-version: 2` is dbt's
 configuration format and must not be changed for an engine release. The CLI
 reports the engine version via `planalign --version`.
@@ -23,50 +23,40 @@ months apart share one version even when their results differ.
 
 ## Cutting a release
 
-Releases are automatic. After every feat/fix/perf merge, `release.yml` runs
-`scripts/release.py prepare` and keeps one `chore(release): X.Y.Z` PR open on
-`release/next` (feat bumps minor, fix/perf bumps patch, `type!:` bumps major).
-Merging that PR runs `scripts/release.py publish`, which tags the commit and
-publishes the GitHub release from its CHANGELOG section.
+Releases are automatic. `.github/workflows/release.yml` runs `scripts/release.py`
+on every push to `main`.
 
-The script covers steps 1, 2, the version numbers in 3, 4's supported-versions
-table, 7, 9 and 10. For a minor or major release, check docs against what shipped
-(step 5) before merging. To name a release, run
-`python3 scripts/release.py prepare --name "..."` locally and push to `release/next`.
+### What is automatic
 
-## Release checklist
+- After a merge that brings a `feat`, `fix` or `perf` commit (or any `type!:`
+  commit), `release.py prepare` computes the next version (`type!:` bumps major,
+  `feat` minor, `fix`/`perf` patch) and keeps one `chore(release): X.Y.Z` PR open
+  on `release/next`. The PR is refreshed after each such merge, so it covers
+  everything since the last tag.
+- `prepare` writes the version, release date and release name to `_version.py`;
+  the version to `pyproject.toml`, the editable entry in `uv.lock`,
+  `dbt/dbt_project.yml` and the version cells of README's technology table; moves CHANGELOG's
+  `## [Unreleased]` section under a dated version heading (or lists the merged
+  commit subjects if that section is empty); and, on a minor or major bump,
+  updates the supported-versions table in `SECURITY.md`. A patch release keeps
+  the current release name; a minor or major release starts unnamed.
+- Merging the release PR runs `release.py publish`, which tags the commit that set
+  the version, pushes the tag, and publishes the GitHub release with that
+  version's CHANGELOG section as its notes.
 
-1. Update `__version__`, `__release_date__`, and (for minor/major releases)
-   `__release_name__` in `_version.py`.
-2. Update `version` in `pyproject.toml`, the editable project entry in
-   `uv.lock`, and `dbt/dbt_project.yml` to match. Do not change dependency
-   versions for a release bump.
-3. Update the current version and component versions in `README.md` and the
-   versioning section in `CLAUDE.md`. Distinguish unreleased code from tagged releases.
-4. Reconcile the active release line in `SECURITY.md` with `_version.py` and
-   explicitly review which older lines receive fixes. Compare current stack
-   entries in README, SECURITY, and CLAUDE with `pyproject.toml`,
-   `requirements.txt`, and resolved `uv.lock` versions. Keep dated upgrade
-   validation records historical; do not relabel their tested versions.
-5. Review `docs/overview.md` and the feature guides against shipped features and configuration defaults,
-   including migration semantics. Update their
-   scope, assumptions, limitations, and links. Distinguish
-   checked-in sample settings from typed defaults and per-design overrides.
-6. Check README's profile key against `profile` in `dbt/dbt_project.yml` and
-   `dbt/profiles.yml`. Copy the README YAML into a fresh temporary profiles
-   directory and, from `dbt/`, run `dbt debug --profiles-dir <that-directory>` with `DATABASE_PATH` set to a fresh absolute database path and
-   `DBT_TARGET_PATH` / `DBT_LOG_PATH` set to isolated artifact directories.
-   Verify the logged database path and successful connection. Explicitly
-   distinguish this user-profile setup from `--profiles-dir .`.
-7. Add a dated entry to `CHANGELOG.md` describing the release changes.
-8. Verify: `python -c "from _version import get_version_dict; print(get_version_dict())"`,
-   `planalign --version`, `uv lock --check --offline`, and `git diff --check`.
-   Run the targeted checks required by any behavioral changes separately in
-   isolated databases; a profile connection check is not simulation validation.
-9. Commit, tag `v<MAJOR>.<MINOR>.<PATCH>`, and push the tag.
-10. Publish the GitHub release from that tag with the CHANGELOG entry as its
-    notes: `gh release create v<MAJOR>.<MINOR>.<PATCH> --title "v<MAJOR>.<MINOR>.<PATCH> — <name>" --notes-file <notes.md> --latest`.
-    Confirm `gh release list` shows it as Latest.
+### What stays manual
+
+- Use a conventional PR title (`feat`, `fix`, `perf`, `type!:` for breaking).
+- For feat/fix PRs, add a user-facing line under `## [Unreleased]` in
+  `CHANGELOG.md`.
+- Review and merge the release PR. For a minor or major release, check
+  `docs/overview.md` and the feature guides against what shipped first.
+- To name a release, run `python3 scripts/release.py prepare --name "..."`
+  locally and push to `release/next` just before merging the release PR. Any
+  merge to `main` after that rebuilds `release/next` without the name, so it
+  has to be done again.
+
+Never edit version numbers by hand.
 
 ## History
 
