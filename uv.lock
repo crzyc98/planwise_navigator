@@ -2707,7 +2707,7 @@ wheels = [
 
 [[package]]
 name = "planalign-engine"
-version = "3.8.0"
+version = "4.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "dbt-core" },
