@@ -13,7 +13,10 @@ from fastapi.testclient import TestClient
 from planalign_api.models.workspace import WorkspaceCreate
 from planalign_api.routers import scenarios as scenarios_router
 from planalign_api.routers.simulations import _check_run_config
-from planalign_api.services.simulation.run_execution import write_seeds
+from planalign_api.services.simulation.run_execution import (
+    hazard_label_warnings,
+    write_seeds,
+)
 from planalign_api.storage.workspace_storage import WorkspaceStorage
 from planalign_orchestrator.exceptions import ConfigurationError
 
@@ -113,9 +116,15 @@ def test_create_and_update_store_normal_values(api: Any) -> None:
     workspace_id = base.rsplit("/", 1)[-1]
     expected = copy.deepcopy(_hazard())
     expected["age_multipliers"][1]["multiplier"] = 1.0
-    created = _create(client, base, _hazard())
-    assert created.status_code == 201
-    assert _update(client, base, scenario_id, _hazard()).status_code == 200
+    overrides = _overrides(("< 25", "25-34"))
+    created = client.post(
+        f"{base}/scenarios", json={"name": "New", "config_overrides": overrides}
+    )
+    assert created.status_code == 201, created.text
+    updated = client.put(
+        f"{base}/scenarios/{scenario_id}", json={"config_overrides": overrides}
+    )
+    assert updated.status_code == 200, updated.text
     for sid in (created.json()["id"], scenario_id):
         stored = storage.get_scenario(workspace_id, sid)
         assert stored is not None
@@ -160,3 +169,119 @@ def test_run_start_answers_422_naming_the_band_field(tmp_path: Path) -> None:
         _check_run_config(config, tmp_path)
     assert raised.value.status_code == 422
     assert "age_bands.band[0].min_value" in str(raised.value.detail)
+
+
+def _bands(*labels: str) -> list[dict[str, Any]]:
+    """Consecutive ten-wide bands from 0, the last one open-ended."""
+    return [
+        {
+            "band_id": i + 1,
+            "band_label": label,
+            "min_value": i * 10,
+            "max_value": 999 if i == len(labels) - 1 else (i + 1) * 10,
+            "display_order": i + 1,
+        }
+        for i, label in enumerate(labels)
+    ]
+
+
+def _overrides(age_labels: tuple[str, ...]) -> dict[str, Any]:
+    return {
+        "promotion_hazard": _hazard(),
+        "age_bands": _bands(*age_labels),
+        "tenure_bands": _bands("< 2"),
+    }
+
+
+def test_save_refuses_hazard_rows_left_on_old_band_labels(api: Any) -> None:
+    """#1397: a renamed band has no multiplier row, so nobody in it is promoted."""
+    client, _, base, scenario_id = api
+    overrides = _overrides(("< 25", "Early career"))
+    created = client.post(
+        f"{base}/scenarios", json={"name": "New", "config_overrides": overrides}
+    )
+    updated = client.put(
+        f"{base}/scenarios/{scenario_id}", json={"config_overrides": overrides}
+    )
+    for response in (created, updated):
+        assert response.status_code == 422, response.text
+        assert [e["message"] for e in response.json()["detail"]["errors"]] == [
+            "age band 'Early career' has no promotion multiplier, "
+            "so nobody in it is promoted",
+            "promotion multiplier '25-34' matches no age band",
+        ]
+
+
+def test_save_accepts_hazard_rows_that_match_the_bands(api: Any) -> None:
+    client, _, base, scenario_id = api
+    response = client.put(
+        f"{base}/scenarios/{scenario_id}",
+        json={"config_overrides": _overrides(("< 25", "25-34"))},
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_save_compares_overridden_bands_with_inherited_hazard_rows(api: Any) -> None:
+    """Bands saved alone are checked against the rows the scenario inherits."""
+    client, _, base, scenario_id = api
+    ok = client.put(
+        f"{base}/scenarios/{scenario_id}",
+        json={"config_overrides": _overrides(("< 25", "25-34"))},
+    )
+    assert ok.status_code == 200, ok.text
+    renamed = {"age_bands": _bands("< 25", "Early career")}
+    response = client.put(
+        f"{base}/scenarios/{scenario_id}", json={"config_overrides": renamed}
+    )
+    assert response.status_code == 422, response.text
+
+
+def test_a_scenario_stored_with_mismatched_labels_can_be_saved_again(api: Any) -> None:
+    """Calibration and similar flows re-save a whole config; they must not be blocked."""
+    client, storage, base, scenario_id = api
+    workspace_id = base.rsplit("/", 1)[-1]
+    stale = _overrides(("< 25", "Early career"))
+    storage.update_scenario(workspace_id, scenario_id, config_overrides=stale)
+    again = {**stale, "simulation": {"random_seed": 7}}
+    response = client.put(
+        f"{base}/scenarios/{scenario_id}", json={"config_overrides": again}
+    )
+    assert response.status_code == 200, response.text
+    worse = {**again, "tenure_bands": _bands("New label")}
+    response = client.put(
+        f"{base}/scenarios/{scenario_id}", json={"config_overrides": worse}
+    )
+    assert response.status_code == 422, response.text
+    assert [e["field"] for e in response.json()["detail"]["errors"]] == [
+        "tenure_multipliers",
+        "tenure_multipliers",
+    ]
+
+
+def test_mismatched_labels_do_not_block_a_run(tmp_path: Path) -> None:
+    """A workspace saved before the check still runs; the run warns instead."""
+    _check_run_config(_overrides(("< 25", "Early career")), tmp_path)
+
+
+def test_run_seeds_warn_about_labels_that_do_not_pair_up(tmp_path: Path) -> None:
+    warnings: list[str] = []
+    write_seeds(_overrides(("< 25", "Early career")), tmp_path, warn=warnings.append)
+    assert warnings == [
+        "Age band 'Early career' has no promotion multiplier, "
+        "so nobody in it is promoted.",
+        "Promotion multiplier '25-34' matches no age band.",
+    ]
+
+
+def test_run_seeds_do_not_warn_when_labels_pair_up(tmp_path: Path) -> None:
+    warnings: list[str] = []
+    write_seeds(_overrides(("< 25", "25-34")), tmp_path, warn=warnings.append)
+    assert warnings == []
+
+
+def test_label_warnings_skip_a_seed_file_they_cannot_read(tmp_path: Path) -> None:
+    (tmp_path / "config_age_bands.csv").write_text("band_label\nA\n")
+    (tmp_path / "config_promotion_hazard_age_multipliers.csv").write_text(
+        "Age_Band,multiplier\nB,1\n"
+    )
+    assert hazard_label_warnings(tmp_path) == []

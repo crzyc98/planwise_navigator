@@ -3,10 +3,11 @@ import { useState } from 'react';
 import { AlertTriangle, Users, TrendingUp, Sparkles, Check } from 'lucide-react';
 import { useConfigContext } from './ConfigContext';
 import { useSuggestionPreview } from './useSuggestionPreview';
+import { hazardForReplacedBands, renameHazardBand } from './hazardBands';
 import { Band, BandValidationError, BandAnalysisResult, analyzeAgeBands, analyzeTenureBands } from '../../services/api';
 
 export function SegmentationSection() {
-  const { formData, bandConfig, setBandConfig, saveStatus, activeWorkspace, scenarioId, scenarioLoading } = useConfigContext();
+  const { formData, bandConfig, setBandConfig, promotionHazardConfig, setPromotionHazardConfig, saveStatus, activeWorkspace, scenarioId, scenarioLoading } = useConfigContext();
   const [bandValidationErrors, setBandValidationErrors] = useState<BandValidationError[]>([]);
   const [asOfYear, setAsOfYear] = useState('');
   const asOfDate = asOfYear ? `${asOfYear}-12-31` : undefined;
@@ -34,6 +35,9 @@ export function SegmentationSection() {
       return { ...band, [field]: parsedValue };
     });
     setBandConfig({ ...bandConfig, [bandsKey]: updatedBands });
+    if (field === 'band_label' && promotionHazardConfig) {
+      setPromotionHazardConfig(renameHazardBand(promotionHazardConfig, bandType, bandConfig[bandsKey], bandId, String(value)));
+    }
     setBandValidationErrors([]);
   };
 
@@ -42,6 +46,9 @@ export function SegmentationSection() {
   const handleApplyAgeBandSuggestions = () => agePreview.apply(analysis => {
     if (!bandConfig) return;
     setBandConfig({ ...bandConfig, age_bands: analysis.suggested_bands });
+    if (promotionHazardConfig) {
+      setPromotionHazardConfig(hazardForReplacedBands(promotionHazardConfig, 'age', bandConfig.age_bands, analysis.suggested_bands));
+    }
     setBandValidationErrors([]);
   });
   const handleMatchCensusTenureBands = () => tenurePreview.calculate(() =>
@@ -49,6 +56,9 @@ export function SegmentationSection() {
   const handleApplyTenureBandSuggestions = () => tenurePreview.apply(analysis => {
     if (!bandConfig) return;
     setBandConfig({ ...bandConfig, tenure_bands: analysis.suggested_bands });
+    if (promotionHazardConfig) {
+      setPromotionHazardConfig(hazardForReplacedBands(promotionHazardConfig, 'tenure', bandConfig.tenure_bands, analysis.suggested_bands));
+    }
     setBandValidationErrors([]);
   });
 

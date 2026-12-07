@@ -223,7 +223,7 @@ class SimulationService:
             config, scenario_path, scenario_id, workspace_id, run_warning(run_id)
         )
         write_config(config, config_path)
-        write_seeds(config, run_dir, pack_seeds)
+        write_seeds(config, run_dir, pack_seeds, run_warning(run_id))
 
         return scenario_path, start_year, end_year, total_years
 

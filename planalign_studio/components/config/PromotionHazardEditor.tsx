@@ -2,9 +2,10 @@ import { NumericInput } from './NumericInput';
 import { useState } from 'react';
 import { AlertTriangle, Check } from 'lucide-react';
 import { useConfigContext } from './ConfigContext';
+import { hazardBandMismatches, matchHazardToBands } from './hazardBands';
 
 export function PromotionHazardEditor() {
-  const { promotionHazardConfig, setPromotionHazardConfig, saveStatus } = useConfigContext();
+  const { promotionHazardConfig, setPromotionHazardConfig, bandConfig, saveStatus } = useConfigContext();
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
 
   const handleBaseChange = (field: 'base_rate' | 'level_dampener_factor', value: string) => {
@@ -47,6 +48,8 @@ export function PromotionHazardEditor() {
     );
   }
 
+  const mismatches = bandConfig ? hazardBandMismatches(promotionHazardConfig, bandConfig) : [];
+
   return (
     <div className="bg-surface-subtle p-6 rounded-lg border border-border mt-6">
       <h3 className="text-sm font-semibold text-ink mb-2">Promotion Hazard</h3>
@@ -67,6 +70,32 @@ export function PromotionHazardEditor() {
                   <li key={idx} className="text-xs text-danger-ink">{err}</li>
                 ))}
               </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mismatches.length > 0 && bandConfig && (
+        <div className="bg-warning-surface border border-warning-border rounded-lg p-3 mb-4">
+          <div className="flex items-start">
+            <AlertTriangle className="w-4 h-4 text-warning-ink mr-2 mt-0.5" />
+            <div>
+              <h4 className="text-warning-ink font-medium text-sm">These rows do not match the age and tenure bands</h4>
+              <p className="mt-1 text-xs text-warning-ink">
+                Matching keeps a multiplier where the label or position still fits and sets the rest to 1.
+              </p>
+              <ul className="mt-1 space-y-1">
+                {mismatches.map((message, idx) => (
+                  <li key={idx} className="text-xs text-warning-ink">{message}</li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                onClick={() => setPromotionHazardConfig(matchHazardToBands(promotionHazardConfig, bandConfig))}
+                className="mt-2 px-3 py-1 text-xs font-medium rounded border border-warning-border text-warning-ink hover:bg-surface"
+              >
+                Match rows to bands
+              </button>
             </div>
           </div>
         </div>
@@ -129,7 +158,7 @@ export function PromotionHazardEditor() {
             </thead>
             <tbody>
               {promotionHazardConfig.age_multipliers.map((m, idx) => (
-                <tr key={m.age_band} className="border-b border-border">
+                <tr key={idx} className="border-b border-border">
                   <td className="py-2 px-3 text-ink-muted">{m.age_band}</td>
                   <td className="py-2 px-3">
                     <NumericInput
@@ -161,7 +190,7 @@ export function PromotionHazardEditor() {
             </thead>
             <tbody>
               {promotionHazardConfig.tenure_multipliers.map((m, idx) => (
-                <tr key={m.tenure_band} className="border-b border-border">
+                <tr key={idx} className="border-b border-border">
                   <td className="py-2 px-3 text-ink-muted">{m.tenure_band}</td>
                   <td className="py-2 px-3">
                     <NumericInput

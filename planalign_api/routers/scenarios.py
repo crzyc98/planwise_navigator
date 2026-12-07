@@ -29,7 +29,9 @@ from ..services.database_path_resolver import (
 from ..services.current_result import CurrentResultIntegrityError
 from ..services.run_trust import engine_version_gap, read_engine_version
 from ..services.seed_config_validator import (
+    SeedConfigValidationError,
     seed_errors_for_client,
+    new_hazard_band_mismatches,
     validate_seed_configs,
 )
 from ..services.path_guard import PathGuardError, ProtectedPathError
@@ -71,9 +73,7 @@ def _with_result_selection(storage: WorkspaceStorage, scenario: Scenario) -> Sce
     )
 
 
-def _require_valid_seed_configs(config: Dict[str, Any]) -> None:
-    """Answer 422, naming each field, when a seed section is invalid."""
-    errors = validate_seed_configs(config)
+def _refuse_seed_errors(errors: List[SeedConfigValidationError]) -> None:
     if errors:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -82,6 +82,27 @@ def _require_valid_seed_configs(config: Dict[str, Any]) -> None:
                 "errors": seed_errors_for_client(errors),
             },
         )
+
+
+def _require_valid_seed_configs(config: Dict[str, Any]) -> None:
+    """Answer 422, naming each field, when a seed section is invalid."""
+    _refuse_seed_errors(validate_seed_configs(config))
+
+
+def _require_paired_band_labels(
+    storage: WorkspaceStorage,
+    workspace_id: str,
+    stored: Dict[str, Any],
+    overrides: Dict[str, Any],
+) -> None:
+    """Answer 422 when saving ``overrides`` leaves a band without a promotion
+    multiplier row that it had under the ``stored`` overrides (#1397)."""
+    _refuse_seed_errors(
+        new_hazard_band_mismatches(
+            storage.merge_overrides(workspace_id, stored),
+            storage.merge_overrides(workspace_id, overrides),
+        )
+    )
 
 
 def get_storage(settings: APISettings = Depends(get_settings)) -> WorkspaceStorage:
@@ -128,6 +149,7 @@ def create_scenario(
     with config_overrides applied on top.
     """
     _require_valid_seed_configs(data.config_overrides)
+    _require_paired_band_labels(storage, workspace_id, {}, data.config_overrides)
     overrides = _overrides_from_client(storage, workspace_id, data.config_overrides)
     data = data.model_copy(update={"config_overrides": overrides})
     scenario = storage.create_scenario(workspace_id, data)
@@ -245,6 +267,11 @@ def update_scenario(
     # Validate seed config sections in config_overrides if present
     if data.config_overrides:
         _require_valid_seed_configs(data.config_overrides)
+        stored = storage.get_scenario(workspace_id, scenario_id)
+        if stored is not None:
+            _require_paired_band_labels(
+                storage, workspace_id, stored.config_overrides, data.config_overrides
+            )
 
     scenario = storage.update_scenario(
         workspace_id,

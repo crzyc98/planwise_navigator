@@ -56,6 +56,7 @@ from ..services.export_service import (
 from ..services.client_paths import workspace_paths
 from ..services.seed_config_validator import (
     seed_errors_for_client,
+    new_hazard_band_mismatches,
     validate_seed_configs,
 )
 from ..services.path_guard import PathGuardError, ProtectedPathError
@@ -189,11 +190,20 @@ def list_recent_workspaces(
     return items
 
 
-def _validate_base_config_seeds(base_config: Optional[Dict[str, Any]]) -> None:
-    """Validate seed config sections in base_config atomically."""
+def _validate_base_config_seeds(
+    base_config: Optional[Dict[str, Any]],
+    stored: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Validate seed config sections in base_config atomically.
+
+    Also refuses a band left without a promotion multiplier row, unless the
+    ``stored`` config already had that mismatch (#1397).
+    """
     if not base_config:
         return
-    errors = validate_seed_configs(base_config)
+    errors = validate_seed_configs(base_config) or new_hazard_band_mismatches(
+        stored, base_config
+    )
     if errors:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -276,7 +286,8 @@ def update_workspace(
     Validates seed config sections (promotion_hazard, age_bands, tenure_bands)
     atomically — if any section is invalid, the entire update is rejected.
     """
-    _validate_base_config_seeds(data.base_config)
+    saved = storage.get_workspace(workspace_id)
+    _validate_base_config_seeds(data.base_config, saved.base_config if saved else None)
 
     workspace = storage.update_workspace(
         workspace_id,

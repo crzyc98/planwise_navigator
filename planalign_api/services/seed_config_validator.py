@@ -356,6 +356,81 @@ def validate_bands(bands: list, band_type: str) -> List[SeedConfigValidationErro
     return errors
 
 
+_HAZARD_BAND_LISTS = (
+    ("age", "age_multipliers", "age_band", "age_bands"),
+    ("tenure", "tenure_multipliers", "tenure_band", "tenure_bands"),
+)
+
+
+def _text_labels(rows: object, key: str) -> Optional[List[str]]:
+    """The text labels under ``key`` in ``rows``, or None when it is not a list."""
+    if not isinstance(rows, list):
+        return None
+    labels = [row.get(key) for row in rows if isinstance(row, dict)]
+    return [label for label in labels if isinstance(label, str)]
+
+
+def band_label_mismatches(
+    band_type: str, band_labels: List[str], row_labels: List[str]
+) -> List[str]:
+    """One message per band without a multiplier row and per row without a band.
+
+    Promotions join on the label, so nobody in a band without a row is promoted.
+    """
+    missing = [label for label in band_labels if label not in row_labels]
+    extra = [label for label in row_labels if label not in band_labels]
+    return [
+        *(
+            f"{band_type} band '{label}' has no promotion multiplier, "
+            "so nobody in it is promoted"
+            for label in missing
+        ),
+        *(
+            f"promotion multiplier '{label}' matches no {band_type} band"
+            for label in extra
+        ),
+    ]
+
+
+def hazard_band_mismatches(config: dict) -> List[SeedConfigValidationError]:
+    """Promotion hazard rows and bands in ``config`` whose labels do not pair up.
+
+    Compares only the lists ``config`` holds; an absent section falls back to
+    defaults that this function does not read.
+    """
+    hazard = config.get(_SECTION)
+    if not isinstance(hazard, dict):
+        return []
+    errors: List[SeedConfigValidationError] = []
+    for band_type, list_field, label_key, bands_key in _HAZARD_BAND_LISTS:
+        row_labels = _text_labels(hazard.get(list_field), label_key)
+        band_labels = _text_labels(config.get(bands_key), "band_label")
+        if row_labels is None or band_labels is None:
+            continue
+        errors.extend(
+            _ph_error(list_field, message)
+            for message in band_label_mismatches(band_type, band_labels, row_labels)
+        )
+    return errors
+
+
+def new_hazard_band_mismatches(
+    before: Optional[dict], after: Optional[dict]
+) -> List[SeedConfigValidationError]:
+    """Label mismatches in ``after`` that ``before`` did not already have.
+
+    A config saved before this check can hold mismatches. Saving it again is
+    allowed, so calibration and other flows that re-save a whole config keep
+    working; a save may not add a mismatch.
+    """
+    if after is None:
+        return []
+    known = {(e.field, e.message) for e in hazard_band_mismatches(before or {})}
+    return [
+        e for e in hazard_band_mismatches(after) if (e.field, e.message) not in known
+    ]
+
+
 def seed_errors_for_client(
     errors: List[SeedConfigValidationError],
 ) -> List[Dict[str, str]]:
