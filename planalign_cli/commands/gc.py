@@ -32,6 +32,7 @@ from planalign_api.config import get_settings
 from planalign_api.constants import DEFAULT_MAX_RUNS_PER_SCENARIO
 from planalign_api.services.calibration_temp import find_orphaned_calibration_databases
 from planalign_api.storage.workspace_storage import WorkspaceStorage
+from planalign_core.path_ids import PathIdError, require_unlinked_within
 
 console = Console()
 
@@ -81,6 +82,15 @@ def find_stale_artifacts(var_dir: Path, max_age_days: int) -> List[Reclaimable]:
     return sorted(found.values(), key=lambda item: item.path)
 
 
+def _unlinked_within(base: Path, path: Path) -> bool:
+    """Whether ``path`` is inside ``base`` with no symlink on the way to it."""
+    try:
+        require_unlinked_within(base, path)
+    except PathIdError:
+        return False
+    return True
+
+
 def find_stale_param_fit_scratch(
     workspaces_root: Path, max_age_days: int
 ) -> List[Reclaimable]:
@@ -95,8 +105,8 @@ def find_stale_param_fit_scratch(
     found = [
         Reclaimable(path, _path_bytes(path))
         for path in sorted(workspaces_root.glob("*/param_fits/*/work"))
-        if path.is_dir()
-        and not path.is_symlink()
+        if _unlinked_within(workspaces_root, path)
+        and path.is_dir()
         and path.stat().st_mtime < cutoff
         and _param_fit_job_finished(path.parent)
     ]
@@ -119,7 +129,7 @@ def _param_fit_job_finished(job_dir: Path) -> bool:
 
 def delete_artifacts(items: List[Reclaimable]) -> None:
     for item in items:
-        if item.path.is_dir():
+        if item.path.is_dir() and not item.path.is_symlink():
             shutil.rmtree(item.path)
         else:
             item.path.unlink(missing_ok=True)
@@ -134,7 +144,9 @@ def prune_workspace_runs(
         return totals
     storage = WorkspaceStorage(workspaces_root=workspaces_root)
     for scenario_dir in sorted(workspaces_root.glob("*/scenarios/*")):
-        if not scenario_dir.is_dir() or scenario_dir.is_symlink():
+        if not scenario_dir.is_dir() or not _unlinked_within(
+            workspaces_root, scenario_dir / "runs"
+        ):
             continue
         workspace_id = scenario_dir.parent.parent.name
         result = storage.cleanup_old_runs(

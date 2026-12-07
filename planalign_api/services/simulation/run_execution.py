@@ -32,6 +32,7 @@ from ..process_groups import (
 from ..provenance.capture import ProvenanceRecorder
 from ..sql_security import SQLSecurityError, validate_file_path_for_sql
 from ..telemetry_service import get_telemetry_service
+from ..workspace_files import DBT_PROJECT_DIRNAME
 from .log_writer import SimulationLogWriter
 from .output_parser import SimulationOutputParser
 from .subprocess_utils import create_subprocess, wait_subprocess
@@ -434,7 +435,7 @@ def run_warning(run_id: Optional[str]) -> Optional[Callable[[str], None]]:
 
 def prepare_dbt_project(run_dir: Path) -> Path:
     dbt_root = Path(__file__).parents[3] / "dbt"
-    overlay = run_dir / "dbt_project"
+    overlay = run_dir / DBT_PROJECT_DIRNAME
     overlay.mkdir(parents=True, exist_ok=True)
     shutil.copy2(dbt_root / "dbt_project.yml", overlay / "dbt_project.yml")
     for entry in (

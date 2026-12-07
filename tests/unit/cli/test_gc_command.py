@@ -173,6 +173,62 @@ def test_param_fit_scratch_of_a_running_job_is_never_reclaimed(tmp_path: Path):
     assert gc.find_stale_param_fit_scratch(workspaces, 0) == []
 
 
+def _symlink(link: Path, target: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlinks unavailable here: {exc}")
+
+
+@pytest.mark.cli
+@pytest.mark.parametrize("linked", ["workspace", "param_fits", "job"])
+def test_param_fit_scratch_behind_a_linked_folder_is_kept(tmp_path: Path, linked: str):
+    workspaces = tmp_path / "workspaces"
+    outside = tmp_path / "outside"
+    work = _touch(outside / "param_fits" / "fit_old" / "work" / "seed_42.duckdb")
+    os.utime(work.parent, (OLD, OLD))
+    targets = {
+        "workspace": (workspaces / "ws", outside),
+        "param_fits": (workspaces / "ws" / "param_fits", outside / "param_fits"),
+        "job": (
+            workspaces / "ws" / "param_fits" / "fit_old",
+            outside / "param_fits" / "fit_old",
+        ),
+    }
+    _symlink(*targets[linked])
+
+    assert gc.find_stale_param_fit_scratch(workspaces, 0) == []
+
+
+@pytest.mark.cli
+@pytest.mark.parametrize("linked", ["workspace", "scenarios", "runs"])
+def test_run_pruning_skips_a_linked_folder(tmp_path: Path, linked: str):
+    outside = tmp_path / "outside"
+    runs = _make_scenario_runs(outside, 5)
+    workspaces = tmp_path / "workspaces"
+    targets = {
+        "workspace": (workspaces / "ws-1", outside / "ws-1"),
+        "scenarios": (
+            workspaces / "ws-1" / "scenarios",
+            outside / "ws-1" / "scenarios",
+        ),
+        "runs": (workspaces / "ws-1" / "scenarios" / "sc-1", None),
+    }
+    link, target = targets[linked]
+    if target is None:
+        (link).mkdir(parents=True)
+        (link / "scenario.json").write_text("{}")
+        _symlink(link / "runs", runs)
+    else:
+        _symlink(link, target)
+
+    totals = gc.prune_workspace_runs(workspaces, max_runs=1, dry_run=False)
+
+    assert totals["runs"] == 0
+    assert len(list(runs.iterdir())) == 5
+
+
 def test_calibration_temp_discovery_keeps_live_jobs_and_unrelated_files(
     tmp_path: Path,
 ) -> None:

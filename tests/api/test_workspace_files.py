@@ -51,23 +51,24 @@ def test_walk_skips_spill_folders(tmp_path: Path) -> None:
     assert _relative(list(iter_workspace_files(workspace)), workspace) == EXPECTED
 
 
-def test_walk_keeps_file_links_and_does_not_enter_folder_links(
-    tmp_path: Path,
-) -> None:
+def test_walk_leaves_out_file_links_and_folder_links(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "data.csv").write_text("a")
     (workspace / "linked_dir").symlink_to(outside, target_is_directory=True)
     (workspace / "linked.csv").symlink_to(outside / "data.csv")
-    expected = EXPECTED | {"linked.csv"}
-    assert _relative(list(iter_workspace_files(workspace)), workspace) == expected
-    rglob_files = {
-        path
-        for path in workspace.rglob("*")
-        if path.is_file() and ".duckdb.tmp" not in path.as_posix()
-    }
-    assert set(iter_workspace_files(workspace)) == rglob_files
+    (workspace / "inner.json").symlink_to(workspace / "workspace.json")
+    assert _relative(list(iter_workspace_files(workspace)), workspace) == EXPECTED
+
+
+def test_walk_leaves_out_run_dbt_project_folders(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    overlay = workspace / "scenarios" / "s1" / "runs" / "r1" / "dbt_project"
+    (overlay / "target").mkdir(parents=True)
+    (overlay / "dbt_project.yml").write_text("name: x")
+    (overlay / "target" / "manifest.json").write_text("{}")
+    assert _relative(list(iter_workspace_files(workspace)), workspace) == EXPECTED
 
 
 def test_storage_export_file_list_skips_spill_folders(tmp_path: Path) -> None:

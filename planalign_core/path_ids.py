@@ -69,6 +69,25 @@ def require_within(base: Path, path: Path) -> Path:
     return path
 
 
+def require_unlinked_within(base: Path, path: Path) -> Path:
+    """Return ``path`` if no part of it below ``base`` is a symlink.
+
+    ``base`` itself may be reached through a symlink, as a configured root
+    can be. ``path`` must also resolve strictly inside ``base`` (see
+    :func:`require_within`).
+    """
+    try:
+        parts = path.relative_to(base).parts
+    except ValueError as exc:
+        raise PathIdError(f"{path} is not inside {base}.") from exc
+    current = base
+    for part in parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            raise PathIdError(f"{current} is a symbolic link.")
+    return require_within(base, path)
+
+
 def child_path(base: Path, name: str, *, label: str) -> Path:
     """``base / name`` once ``name`` is a valid id and the result is a direct child."""
     child = require_within(base, base / require_path_id(name, label=label))
