@@ -2270,6 +2270,7 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           },
@@ -2308,6 +2309,7 @@
           "files": {
             "items": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "type": "string"
             },
             "title": "Files",
@@ -2330,6 +2332,7 @@
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "Census file (.parquet or .csv)",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -2344,6 +2347,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -2360,6 +2364,7 @@
             "description": "2-5 annual census snapshots",
             "items": {
               "contentMediaType": "application/octet-stream",
+              "format": "binary",
               "type": "string"
             },
             "title": "Files",
@@ -2376,6 +2381,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }

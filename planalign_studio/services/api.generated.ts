@@ -3982,7 +3982,10 @@ export interface components {
         Body_import_workspace_api_workspaces_import_post: {
             /** Conflict Resolution */
             conflict_resolution?: string | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** New Name */
             new_name?: string | null;
@@ -4006,13 +4009,17 @@ export interface components {
             date_formats?: string;
             /**
              * File
+             * Format: binary
              * @description Census file (.parquet or .csv)
              */
             file: string;
         };
         /** Body_upload_file_api_workspaces__workspace_id__imports_upload_post */
         Body_upload_file_api_workspaces__workspace_id__imports_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_fit_history_api_workspaces__workspace_id__fit_history_post */
@@ -4025,7 +4032,10 @@ export interface components {
         };
         /** Body_validate_import_api_workspaces_import_validate_post */
         Body_validate_import_api_workspaces_import_validate_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /**
