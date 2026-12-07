@@ -350,9 +350,9 @@ vars:
 
   # E068E: Performance optimization variables
   # Storage and I/O settings
-  temp_directory: "/tmp/duckdb"           # DuckDB temporary directory (override in production)
+  # temp_directory has no default: DuckDB then keeps spill files beside the
+  # database (see macros/utils/duckdb_temp_directory.sql).
   enable_profiling: false                # Enable query profiling (dev only)
-  profile_output_dir: "/tmp/profiles"    # Query profile output directory
 
   # Memory and threading settings
   duckdb_memory_limit: "48GB"            # DuckDB memory limit (75% of 64GB system)
@@ -392,8 +392,8 @@ on-run-start:
   - "PRAGMA preserve_insertion_order=false"  # Allow reordering for optimization
   - "PRAGMA enable_progress_bar=false"  # Reduce logging overhead
 
-  # I/O optimization - use temp_directory variable with fallback
-  - "PRAGMA temp_directory='{{ var(\"temp_directory\", \"/tmp/duckdb\") }}'"
+  # Spill files go beside the database unless the temp_directory var is set
+  - "{{ duckdb_temp_directory() }}"
   - "PRAGMA default_null_order='nulls_last'"
 
   # Columnar storage optimization

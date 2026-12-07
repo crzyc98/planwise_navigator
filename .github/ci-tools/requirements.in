@@ -1,0 +1,6 @@
+# Tools CI installs outside the project dependencies. requirements.txt is
+# compiled from this file with hashes; CI installs it with --require-hashes.
+# Refresh after editing (Dependabot also updates it weekly):
+#   uv pip compile .github/ci-tools/requirements.in --universal --python-version 3.12 --generate-hashes -o .github/ci-tools/requirements.txt
+pip-audit==2.10.1
+coverage==7.*

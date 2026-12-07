@@ -142,7 +142,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install pip-audit
-        run: pip install pip-audit==2.10.1
+        run: pip install --require-hashes -r .github/ci-tools/requirements.txt
 
       - name: Audit runtime dependencies (requirements.txt)
         run: pip-audit -r requirements.txt
@@ -398,7 +398,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install coverage
-        run: pip install coverage==7.*
+        run: pip install --require-hashes -r .github/ci-tools/requirements.txt
 
       - name: Download shard coverage data
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
