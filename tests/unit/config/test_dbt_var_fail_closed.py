@@ -218,6 +218,23 @@ NEW_VARS: dict[str, tuple[list[Any], list[Any]]] = {
         ],
         ["", "x'y", 'x"y', "a\\b", "{x}", "a\n", "x" * 513, None],
     ),
+    "temp_directory": (
+        ["/var/spill/planalign", "relative/spill", "C:\\spill dir", "/runs/caf\xe9"],
+        [
+            "",
+            " ",
+            "   ",
+            "\xa0",
+            "/o'brien",
+            '/a"b',
+            "/a\x00b",
+            "/a\nb",
+            "/a\x7fb",
+            "/" * 4097,
+            None,
+            1,
+        ],
+    ),
 }
 
 
