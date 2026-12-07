@@ -61,7 +61,7 @@
     {'employee_min': 0.00, 'employee_max': 0.03, 'match_rate': 1.00},
     {'employee_min': 0.03, 'employee_max': 0.05, 'match_rate': 0.50}
 ]) %}
-{% set match_cap_percent = var('match_cap_percent', 0.04) %}
+{% set match_cap_percent = require_number(var('match_cap_percent', 0.04), 'match_cap_percent') %}
 {% set match_template = var('match_template', 'tiered') %}
 
 -- E010: Service-based match configuration

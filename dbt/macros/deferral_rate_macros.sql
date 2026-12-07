@@ -4,7 +4,7 @@ Provides standardized deferral rate configuration functions
 */
 
 {% macro default_deferral_rate() %}
-    {{ var('auto_enrollment_default_deferral_rate', 0.02) }}
+    {{ require_number(var('auto_enrollment_default_deferral_rate', 0.02), 'auto_enrollment_default_deferral_rate') }}
 {% endmacro %}
 
 {% macro plan_deferral_cap() %}

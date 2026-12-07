@@ -98,7 +98,7 @@ GLOB_CHARACTER_MESSAGE = (
     "the characters *, ? and [ are not allowed in a file or folder name, "
     "because DuckDB reads them as a pattern"
 )
-_DANGEROUS_PATTERNS = ("'", '"', ";", "--", "/*", "*/", "\\x00", "{", "}", "%")
+_DANGEROUS_PATTERNS = ("'", '"', ";", "--", "/*", "*/", "\x00", "{", "}", "%")
 
 
 def has_glob_character(path: str) -> bool:

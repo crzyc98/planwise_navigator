@@ -9,6 +9,7 @@ import pytest
 
 from planalign_orchestrator.config.workforce import OptOutRatesSettings
 from planalign_api.models.studio_config import StudioDCPlanConfig
+from tests.helpers.dbt_jinja import require_number
 
 pytestmark = pytest.mark.fast
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,7 +50,10 @@ def probabilities(
         "opt_out_rate_target": target,
         **{f"opt_out_multipliers_{k}": v for k, v in bands.items()},
     }
-    context = {"var": lambda key, default=None: variables.get(key, default)}
+    context = {
+        "require_number": require_number,
+        "var": lambda key, default=None: variables.get(key, default),
+    }
     module = env.from_string(macro_source).make_module(context)
     sql = env.from_string(sql).render(
         **context,

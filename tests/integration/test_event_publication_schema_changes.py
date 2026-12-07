@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +10,8 @@ import subprocess
 import duckdb
 import pytest
 import yaml
+
+from planalign_orchestrator.dbt_runner import dbt_vars_json
 
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.integration
@@ -103,7 +104,7 @@ def _run(path: Path, **variables: object) -> subprocess.CompletedProcess[str]:
             "--threads",
             "1",
             "--vars",
-            json.dumps(variables),
+            dbt_vars_json(variables),
         ],
         cwd=path,
         env=env,

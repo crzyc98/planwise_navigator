@@ -8,6 +8,7 @@ from typing import Any
 import duckdb
 from jinja2 import Environment, StrictUndefined
 import pytest
+from tests.helpers.dbt_jinja import require_number
 
 MACROS = Path(__file__).resolve().parents[2] / "dbt/macros"
 
@@ -24,6 +25,7 @@ def _compile(mode: str, **variables: Any) -> str:
         .from_string(source)
         .make_module(
             {
+                "require_number": require_number,
                 "var": lambda name, default=None: variables.get(name, default),
                 "exceptions": SimpleNamespace(raise_compiler_error=_compiler_error),
             }

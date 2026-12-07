@@ -63,6 +63,10 @@ from ..services.path_guard import (
     require_canonical_uuid,
     resolve_within_roots,
 )
+from ..services.seed_config_validator import (
+    describe_seed_errors,
+    validate_seed_configs,
+)
 from ..services.simulation.run_execution import resolve_census_path
 from ..services.simulation.run_slots import (
     queue_capacity_exceeded,
@@ -394,6 +398,17 @@ def _check_studio_config(config: Dict[str, Any]) -> None:
         validate_studio_config(config)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _check_seed_settings(overrides: Dict[str, Any]) -> None:
+    """422, naming each field, for band or promotion hazard settings."""
+    errors = validate_seed_configs(overrides)
+    if errors:
+        raise HTTPException(
+            status_code=422,
+            detail="source scenario has invalid promotion hazard or band "
+            f"settings: {describe_seed_errors(errors)}",
+        )
 
 
 def _workspace_baseline_path(
@@ -847,10 +862,12 @@ def promote_optimizer_candidate(
         "config_delta": dbt_delta,
         "promoted_at": datetime.now(timezone.utc).isoformat(),
     }
+    overrides = candidate_config.model_dump(mode="json")
+    _check_seed_settings(overrides)
     create_data = ScenarioCreate(
         name=request.name,
         description=request.description,
-        config_overrides=candidate_config.model_dump(mode="json"),
+        config_overrides=overrides,
         provenance=provenance,
     )
     try:

@@ -36,6 +36,7 @@ from ..storage.workspace_storage import WorkspaceStorage
 from .census_activation import activate_census
 from .client_paths import relative_to_root
 from .import_service import ImportService
+from .seed_config_validator import describe_seed_errors, validate_seed_configs
 from .simulation.run_execution import (
     build_env,
     cleanup_failed_process,
@@ -61,6 +62,10 @@ _ACTIVE = ("queued", "running")
 
 class RollForwardUnavailable(Exception):
     """The workspace census can't be rolled forward right now."""
+
+
+class RollForwardInvalidSettings(Exception):
+    """The workspace's band or promotion hazard settings fail their checks."""
 
 
 class RollForwardQueueFull(Exception):
@@ -121,6 +126,11 @@ def start_job(storage: WorkspaceStorage, workspace_id: str) -> RollForwardJob:
         raise RollForwardUnavailable(
             "The census is no more than a year behind the start year"
         )
+    errors = validate_seed_configs(_workspace_config(storage, workspace_id))
+    if errors:
+        raise RollForwardInvalidSettings(
+            f"Invalid promotion hazard or band settings: {describe_seed_errors(errors)}"
+        )
     job = RollForwardJob(
         id=str(uuid.uuid4()),
         workspace_id=workspace_id,
@@ -147,18 +157,19 @@ def start_job(storage: WorkspaceStorage, workspace_id: str) -> RollForwardJob:
 
 async def run_job(storage: WorkspaceStorage, job_id: str) -> None:
     """Wait for a simulation slot, roll the census forward and activate it."""
+    from planalign_orchestrator.exceptions import ConfigurationError
+
     async with simulation_slot():
         job = _update(job_id, status="running")
         try:
             summary, census = await _roll_forward(storage, job)
             _activate(storage, job.workspace_id, summary, census)
+        except ConfigurationError as exc:
+            # Settings changed after the job was queued; the message names them.
+            _fail(job_id, exc.message)
+            return
         except Exception:
-            _update(
-                job_id,
-                status="failed",
-                completed_at=datetime.now(timezone.utc),
-                error_message=_failure_message(job_id),
-            )
+            _fail(job_id, _failure_message(job_id))
             return
         _update(
             job_id,
@@ -166,6 +177,15 @@ async def run_job(storage: WorkspaceStorage, job_id: str) -> None:
             completed_at=datetime.now(timezone.utc),
             summary=summary,
         )
+
+
+def _fail(job_id: str, message: str) -> None:
+    _update(
+        job_id,
+        status="failed",
+        completed_at=datetime.now(timezone.utc),
+        error_message=message,
+    )
 
 
 def _failure_message(job_id: str) -> str:

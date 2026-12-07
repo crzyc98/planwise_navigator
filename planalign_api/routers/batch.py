@@ -13,6 +13,10 @@ from ..errors import sanitize_job_error
 from ..models.batch import BatchCreate, BatchJob, BatchScenario
 from ..models.scenario import Scenario
 from ..models.simulation import SimulationRun
+from ..services.seed_config_validator import (
+    describe_seed_errors,
+    validate_seed_configs,
+)
 from ..services.simulation_service import SimulationService
 from ..storage.workspace_storage import WorkspaceStorage
 from ..websocket.manager import ConnectionManager, get_connection_manager
@@ -144,6 +148,7 @@ async def run_all_scenarios(
             )
     else:
         scenarios_to_run = all_scenarios
+    _check_seed_settings(storage, workspace_id, scenarios_to_run)
 
     # Create batch job
     batch_id = str(uuid.uuid4())
@@ -185,6 +190,21 @@ async def run_all_scenarios(
     )
 
     return batch_job
+
+
+def _check_seed_settings(
+    storage: WorkspaceStorage, workspace_id: str, scenarios: List[Scenario]
+) -> None:
+    """422, naming the scenario and field, before any run starts."""
+    for scenario in scenarios:
+        config = storage.get_merged_config(workspace_id, scenario.id) or {}
+        errors = validate_seed_configs(config)
+        if errors:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Scenario {scenario.name}: invalid promotion hazard or "
+                f"band settings: {describe_seed_errors(errors)}",
+            )
 
 
 @router.get("/batches/{batch_id}/status", response_model=BatchJob)

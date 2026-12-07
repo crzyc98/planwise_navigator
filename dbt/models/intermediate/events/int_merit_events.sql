@@ -13,6 +13,7 @@
 {% if raise_budget is none %}
 {% set raise_rate = '(e.merit_raise + c.cola_rate)' %}
 {% else %}
+{% set raise_budget = require_number(raise_budget, 'raise_budget') -%}
 {% set flat_share = var('raise_flat_share', 0.0) | float %}
 {% set level_part = 1 - flat_share %}
 {% set flat_part = (raise_budget | float) * flat_share %}

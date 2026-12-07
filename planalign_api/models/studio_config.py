@@ -270,8 +270,9 @@ class StudioBand(Band):
 
 
 class StudioPromotionHazardConfig(PartialConfig):
-    base_rate: float | None = None
-    level_dampener_factor: float | None = None
+    # Strict, like the multiplier rows: true or "0.15" is refused, not converted.
+    base_rate: float | None = Field(default=None, strict=True)
+    level_dampener_factor: float | None = Field(default=None, strict=True)
     age_multipliers: list[StudioAgeMultiplier] | None = None
     tenure_multipliers: list[StudioTenureMultiplier] | None = None
 

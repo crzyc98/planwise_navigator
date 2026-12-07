@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from planalign_orchestrator.config.participant_behavior import (
     DeferralRateChangesSettings,
 )
+from tests.helpers.dbt_jinja import require_number
 
 pytestmark = pytest.mark.fast
 DBT = Path(__file__).resolve().parents[2] / "dbt"
@@ -39,6 +40,7 @@ def render(source: str, **variables: Any) -> str:
         Environment(undefined=StrictUndefined)
         .from_string(macros + source)
         .render(
+            require_number=require_number,
             var=lambda name, default=None: variables.get(name, default),
             ref=lambda name: name,
             config=lambda **kwargs: "",
