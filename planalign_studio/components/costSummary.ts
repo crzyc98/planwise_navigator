@@ -19,6 +19,7 @@ import type {
   EmployerCostOffsetRow,
   GrandfatheredCostComparisonResponse,
 } from '../services/api';
+import { tsvCell } from '../services/spreadsheetSafety';
 import { UNAVAILABLE_YEAR_NOTE, unavailableYears } from './effectiveYear';
 
 export type SummaryField = Exclude<keyof CostSummaryFiguresPayload, 'notes'>;
@@ -358,6 +359,11 @@ export const formatSigned = (value: number): string =>
 
 // ---------------------------------------------------------------------------
 // Clipboard text for the two matrices
+//
+// Scenario names and preamble lines are free text, so they go through
+// tsvCell() and paste as text. Every other cell is a fixed label or a value
+// formatted here from a number (e.g. "+$1.2K", "-$3.0K", "+0.50 pp"), and is
+// left as is so it pastes the same way it reads on screen.
 // ---------------------------------------------------------------------------
 
 function cellText(year: SummaryYear, value: number | null, format: (value: number) => string): string {
@@ -373,9 +379,9 @@ function netLines(scenario: ScenarioSummary, name: string): string[] {
   const offset = (value: number | null) => value === null ? 'no measurable basis' : `-${formatCurrency(value)}`;
   const { totals } = scenario;
   return [
-    [`${name} — forfeiture offset`, ...scenario.years.map(year => offset(year.forfeiture_offset)),
+    [tsvCell(`${name} — forfeiture offset`), ...scenario.years.map(year => offset(year.forfeiture_offset)),
       offset(totals.forfeiture_offset), '--'].join('\t'),
-    [`${name} — net employer cost`,
+    [tsvCell(`${name} — net employer cost`),
       ...scenario.years.map(year => year.net_employer_cost === null ? 'gross only' : formatCurrency(year.net_employer_cost)),
       totals.net_employer_cost === null ? 'unavailable' : formatCurrency(totals.net_employer_cost),
       totals.net_employer_cost_vs_anchor === null ? '--' : formatSigned(totals.net_employer_cost_vs_anchor)].join('\t'),
@@ -386,16 +392,16 @@ export function costMatrixTSV(
   summary: ScenarioSummary[], years: number[], names: Record<string, string>,
   preamble: string[], net: boolean,
 ): string {
-  const lines = [...preamble, ['Scenario', ...years.map(String), 'Total', 'Variance'].join('\t')];
+  const lines = [...preamble.map(tsvCell), ['Scenario', ...years.map(String), 'Total', 'Variance'].join('\t')];
   summary.forEach(scenario => {
     const name = names[scenario.scenario_id] ?? scenario.scenario_id;
     const { totals } = scenario;
-    lines.push([name, ...scenario.years.map(year => cellText(year, year.employer_cost, formatCurrency)),
+    lines.push([tsvCell(name), ...scenario.years.map(year => cellText(year, year.employer_cost, formatCurrency)),
       totals.employer_cost === null ? 'unavailable' : formatCurrency(totals.employer_cost),
       totals.employer_cost_vs_anchor === null ? '--' : formatSigned(totals.employer_cost_vs_anchor),
     ].join('\t'));
     const pct = (value: number) => formatPercent(value, 2);
-    lines.push([`${name} — cost % of capped compensation`,
+    lines.push([tsvCell(`${name} — cost % of capped compensation`),
       ...scenario.years.map(year => cellText(year, year.cost_pct_of_capped_pay, pct)),
       totals.cost_pct_of_capped_pay === null ? 'unavailable' : pct(totals.cost_pct_of_capped_pay),
       pointsText(totals.cost_pct_vs_anchor_pp),
@@ -408,10 +414,10 @@ export function costMatrixTSV(
 export function compensationMatrixTSV(
   summary: ScenarioSummary[], years: number[], names: Record<string, string>, preamble: string[],
 ): string {
-  const lines = [...preamble, ['Scenario', ...years.map(String), 'Total', 'Variance'].join('\t')];
+  const lines = [...preamble.map(tsvCell), ['Scenario', ...years.map(String), 'Total', 'Variance'].join('\t')];
   summary.forEach(scenario => {
     const { totals } = scenario;
-    lines.push([names[scenario.scenario_id] ?? scenario.scenario_id,
+    lines.push([tsvCell(names[scenario.scenario_id] ?? scenario.scenario_id),
       ...scenario.years.map(year => cellText(year, year.total_compensation, formatCurrency)),
       totals.total_compensation === null ? 'unavailable' : formatCurrency(totals.total_compensation),
       totals.total_compensation_vs_anchor === null ? '--' : formatSigned(totals.total_compensation_vs_anchor),
