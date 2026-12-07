@@ -27,7 +27,12 @@ from typing import Any, Callable, Iterable, Optional
 from pydantic import ValidationError
 
 from ...models.param_fit import TERMINAL_STATUSES, ParamFitJob
-from ..path_guard import is_safe_path_component, require_safe_path_component
+from ..path_guard import (
+    ProtectedPathError,
+    is_safe_path_component,
+    require_safe_path_component,
+    require_unlinked_folder,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,22 +56,46 @@ class JobStore:
     # -- paths ---------------------------------------------------------------
 
     def jobs_root(self, workspace_id: str) -> Path:
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
         require_safe_path_component(workspace_id, label="workspace_id")
-        return self.workspaces_root / workspace_id / JOBS_DIRNAME
+        return require_unlinked_folder(
+            self.workspaces_root, self.workspaces_root / workspace_id / JOBS_DIRNAME
+        )
 
     def job_dir(self, workspace_id: str, job_id: str) -> Path:
-        """``job_id`` must be one generated token, never a path."""
+        """``job_id`` must be one generated token, never a path.
+
+        Raises ProtectedPathError when a folder on the way is a symlink.
+        """
         require_safe_path_component(job_id, label="job_id")
-        return self.jobs_root(workspace_id) / job_id
+        return require_unlinked_folder(
+            self.workspaces_root, self.jobs_root(workspace_id) / job_id
+        )
 
     def pack_dir(self, workspace_id: str, job_id: str) -> Path:
-        return self.job_dir(workspace_id, job_id) / PACK_DIRNAME
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return self._sub_dir(workspace_id, job_id, PACK_DIRNAME)
 
     def work_dir(self, workspace_id: str, job_id: str) -> Path:
-        return self.job_dir(workspace_id, job_id) / WORK_DIRNAME
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return self._sub_dir(workspace_id, job_id, WORK_DIRNAME)
 
     def inputs_dir(self, workspace_id: str, job_id: str) -> Path:
-        return self.job_dir(workspace_id, job_id) / INPUTS_DIRNAME
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return self._sub_dir(workspace_id, job_id, INPUTS_DIRNAME)
+
+    def checked_pack_dir(self, workspace_id: str, job_id: str) -> Optional[Path]:
+        """``pack_dir``, or None (logged) when a folder on the way is a symlink."""
+        try:
+            return self.pack_dir(workspace_id, job_id)
+        except ProtectedPathError:
+            logger.warning("Skipped linked param-fit pack folder of %s", job_id)
+            return None
+
+    def _sub_dir(self, workspace_id: str, job_id: str, name: str) -> Path:
+        return require_unlinked_folder(
+            self.workspaces_root, self.job_dir(workspace_id, job_id) / name
+        )
 
     # -- records -------------------------------------------------------------
 
@@ -81,7 +110,10 @@ class JobStore:
     def load(self, workspace_id: str, job_id: str) -> Optional[ParamFitJob]:
         if not _is_safe_id(job_id):
             return None
-        path = self.job_dir(workspace_id, job_id) / JOB_FILENAME
+        job_dir = self.checked_job_dir(workspace_id, job_id)
+        if job_dir is None:
+            return None
+        path = job_dir / JOB_FILENAME
         if not path.is_file():
             return None
         try:
@@ -97,7 +129,11 @@ class JobStore:
         return job.model_copy(update={"workspace_id": workspace_id})
 
     def list_jobs(self, workspace_id: str) -> list[ParamFitJob]:
-        root = self.jobs_root(workspace_id)
+        try:
+            root = self.jobs_root(workspace_id)
+        except ProtectedPathError:
+            logger.warning("Skipped linked param-fit folder in %s", workspace_id)
+            return []
         if not root.is_dir():
             return []
         jobs = [self.load(workspace_id, entry.name) for entry in root.iterdir()]
@@ -135,25 +171,45 @@ class JobStore:
         return pid
 
     def clear_process(self, workspace_id: str, job_id: str) -> None:
-        path = self.job_dir(workspace_id, job_id) / PROCESS_FILENAME
-        path.unlink(missing_ok=True)
+        job_dir = self.checked_job_dir(workspace_id, job_id)
+        if job_dir is not None:
+            (job_dir / PROCESS_FILENAME).unlink(missing_ok=True)
 
     # -- cleanup -------------------------------------------------------------
 
     def remove_artifacts(self, workspace_id: str, job_id: str) -> None:
         """Drop a job's pack and scratch but keep its record."""
-        for path in (
-            self.pack_dir(workspace_id, job_id),
-            self.work_dir(workspace_id, job_id),
-        ):
-            shutil.rmtree(path, ignore_errors=True)
+        self._remove(workspace_id, job_id, PACK_DIRNAME, WORK_DIRNAME)
 
     def remove_scratch(self, workspace_id: str, job_id: str) -> None:
-        for path in (
-            self.work_dir(workspace_id, job_id),
-            self.inputs_dir(workspace_id, job_id),
-        ):
+        self._remove(workspace_id, job_id, WORK_DIRNAME, INPUTS_DIRNAME)
+
+    def remove_work(self, workspace_id: str, job_id: str) -> None:
+        self._remove(workspace_id, job_id, WORK_DIRNAME)
+
+    def remove_job(self, workspace_id: str, job_id: str) -> None:
+        """Delete the job's whole folder, record included."""
+        self._remove(workspace_id, job_id)
+
+    def _remove(self, workspace_id: str, job_id: str, *names: str) -> None:
+        """Delete ``names`` in the job's folder, or the folder itself.
+
+        Nothing is removed when a folder on the way is a symlink, and a link
+        among ``names`` is left in place rather than followed.
+        """
+        job_dir = self.checked_job_dir(workspace_id, job_id)
+        if job_dir is None:
+            return
+        for path in [job_dir / name for name in names] or [job_dir]:
             shutil.rmtree(path, ignore_errors=True)
+
+    def checked_job_dir(self, workspace_id: str, job_id: str) -> Optional[Path]:
+        """``job_dir``, or None (logged) when a folder on the way is a symlink."""
+        try:
+            return self.job_dir(workspace_id, job_id)
+        except ProtectedPathError:
+            logger.warning("Skipped linked param-fit job folder %s", job_id)
+            return None
 
     def prune_finished(
         self, workspace_id: str, max_jobs: int, protect: Iterable[str] = ()
@@ -167,7 +223,7 @@ class JobStore:
         ]
         removed = [job.job_id for job in finished[max_jobs:]]
         for job_id in removed:
-            shutil.rmtree(self.job_dir(workspace_id, job_id), ignore_errors=True)
+            self.remove_job(workspace_id, job_id)
         return removed
 
 

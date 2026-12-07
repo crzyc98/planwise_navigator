@@ -294,3 +294,27 @@ def test_promote_refuses_invalid_band_settings_by_name(
     assert response.status_code == 422
     assert "age_bands.band[0].min_value" in response.json()["detail"]
     assert len(storage.list_scenarios(workspace.id)) == 1
+
+
+def test_promote_passes_a_refused_scenario_folder_through(
+    client, storage_and_source, monkeypatch
+) -> None:
+    """A refused folder is answered by the app's handler, not as a server error."""
+    from planalign_api.services.path_guard import ProtectedPathError
+
+    storage, workspace, source = storage_and_source
+    _seed_completed_job(
+        Candidate(
+            candidate_id="candidate-1",
+            lever_values={"auto_enrollment.default_deferral_rate": 0.08},
+            status="feasible",
+        )
+    )
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise ProtectedPathError("Target is not a permitted directory")
+
+    monkeypatch.setattr(type(storage), "create_scenario", refuse)
+
+    with pytest.raises(ProtectedPathError):
+        _promote(client, workspace.id, source.id)

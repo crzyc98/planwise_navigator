@@ -24,6 +24,7 @@ from ..models.scenario import Scenario, ScenarioCreate
 from ..services.path_guard import (
     is_safe_path_component,
     require_safe_path_component,
+    require_unlinked_folder,
     resolve_child_path,
 )
 from ..services.storage_usage import directory_bytes, iter_workspace_dirs
@@ -498,7 +499,10 @@ class WorkspaceStorage:
             return None
 
         scenario_id = str(uuid.uuid4())
-        scenario_path = self._scenario_path(workspace_id, scenario_id)
+        # Refuse a linked scenarios folder before anything is created there.
+        scenario_path = require_unlinked_folder(
+            self.workspaces_root, self._scenario_path(workspace_id, scenario_id)
+        )
         try:
             scenario_path.mkdir(parents=True)
 
@@ -645,7 +649,9 @@ class WorkspaceStorage:
         # Validate the workspace target first. Otherwise a symlinked workspace
         # directory could make the scenario root resolve into an external tree.
         workspace_path = self._resolve_workspace_for_deletion(str(canonical_workspace))
-        scenarios_root = workspace_path / "scenarios"
+        scenarios_root = require_unlinked_folder(
+            workspace_path, workspace_path / "scenarios"
+        )
         scenario_path = resolve_direct_child(scenarios_root, canonical_scenario)
         # The workspace marker was verified above and the scenario is its
         # direct child, so the folder fixes the workspace. A stored
@@ -732,6 +738,10 @@ class WorkspaceStorage:
 
         Returns:
             Dictionary with removed_count, bytes_freed, removed_runs list.
+
+        Raises:
+            ProtectedPathError: A folder from the workspace down to ``runs``
+                is a symlink.
         """
         result: Dict[str, Any] = {
             "removed_count": 0,
@@ -745,6 +755,8 @@ class WorkspaceStorage:
         runs_dir = self._scenario_path(workspace_id, scenario_id) / "runs"
         if not runs_dir.exists():
             return result
+        # Refuse to prune through a linked workspace, scenarios or runs folder.
+        require_unlinked_folder(self.workspaces_root, runs_dir)
 
         from ..services.current_result import read_current_result
 
@@ -801,12 +813,16 @@ class WorkspaceStorage:
     def allocate_run_directory(
         self, workspace_id: str, scenario_id: str, run_id: str
     ) -> Path:
-        """Exclusively allocate a contained managed-run directory."""
+        """Exclusively allocate a contained managed-run directory.
+
+        Refused when a folder from the workspace down to ``runs`` is a
+        symlink, so a run's seeds and dbt folders stay in the workspace.
+        """
         from ..services.current_result import allocate_run_directory
 
-        return allocate_run_directory(
-            self._scenario_path(workspace_id, scenario_id), run_id
-        )
+        scenario_path = self._scenario_path(workspace_id, scenario_id)
+        require_unlinked_folder(self.workspaces_root, scenario_path / "runs")
+        return allocate_run_directory(scenario_path, run_id)
 
     def publish_current_result(
         self, workspace_id: str, scenario_id: str, run_id: str
@@ -845,9 +861,12 @@ class WorkspaceStorage:
             verify_marker_identity,
         )
 
-        scenario_path = self._scenario_path(workspace_id, scenario_id)
         try:
-            run_dir = resolve_direct_child(scenario_path / "runs", run_id)
+            scenario_path = self._scenario_path(workspace_id, scenario_id)
+            runs_dir = require_unlinked_folder(
+                self.workspaces_root, scenario_path / "runs"
+            )
+            run_dir = resolve_direct_child(runs_dir, run_id)
             verify_marker_identity(
                 run_dir / "run_metadata.json",
                 {"run_id": run_dir.name},
@@ -1434,7 +1453,9 @@ class WorkspaceStorage:
             workspace_id: UUID of the workspace
 
         Returns:
-            The workspace's files, leaving out DuckDB spill folders
+            The workspace's regular files as ``iter_workspace_files`` walks
+            them: no symbolic links, nothing outside the workspace, and no
+            DuckDB spill or run ``dbt_project`` folders
 
         Raises:
             ValueError: If workspace does not exist

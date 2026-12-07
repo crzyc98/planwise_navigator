@@ -92,6 +92,13 @@ def normalize_extracted_permissions(root: Path) -> None:
             os.chmod(file_path, 0o600)
 
 
+def _scenario_name(scenario_json: Path) -> str:
+    """The scenario's name from its ``scenario.json``, else its folder name."""
+    with open(scenario_json) as f:
+        scenario_data = json.load(f)
+    return str(scenario_data.get("name", scenario_json.parent.name))
+
+
 class ExportWorkspaceNotFoundError(ValueError):
     """Raised when a requested workspace does not exist."""
 
@@ -296,34 +303,22 @@ class ExportService:
         Returns:
             ExportManifest with inventory of workspace contents
         """
-        # Calculate contents inventory
-        scenarios = []
-        file_count = 0
-        total_size = 0
-
-        # Count scenarios
+        files = list(iter_workspace_files(workspace_path))
+        file_count = len(files)
+        total_size = sum(file_path.stat().st_size for file_path in files)
+        # Scenario names and the checksum come from the files the archive
+        # holds, so the manifest never describes anything left out of it.
         scenarios_path = workspace_path / "scenarios"
-        if scenarios_path.exists():
-            for scenario_dir in scenarios_path.iterdir():
-                if scenario_dir.is_dir():
-                    scenario_json = scenario_dir / "scenario.json"
-                    if scenario_json.exists():
-                        with open(scenario_json) as f:
-                            scenario_data = json.load(f)
-                        scenarios.append(scenario_data.get("name", scenario_dir.name))
-
-        # Count files and calculate total size
-        for file_path in iter_workspace_files(workspace_path):
-            file_count += 1
-            total_size += file_path.stat().st_size
-
-        # Calculate checksum of workspace.json
+        scenarios = [
+            _scenario_name(file_path)
+            for file_path in files
+            if file_path.name == "scenario.json"
+            and file_path.parent.parent == scenarios_path
+        ]
         workspace_json_path = workspace_path / "workspace.json"
-        if workspace_json_path.exists():
-            with open(workspace_json_path, "rb") as f:
-                checksum = hashlib.sha256(f.read()).hexdigest()
-        else:
-            checksum = ""
+        checksum = ""
+        if workspace_json_path in files:
+            checksum = hashlib.sha256(workspace_json_path.read_bytes()).hexdigest()
 
         contents = ManifestContents(
             scenario_count=len(scenarios),

@@ -69,6 +69,41 @@ def require_within(base: Path, path: Path) -> Path:
     return path
 
 
+def require_unlinked_within(base: Path, path: Path) -> Path:
+    """Return ``path`` if neither it nor any folder above it below ``base`` is a symlink.
+
+    ``base`` itself may be reached through a symlink, as a configured root
+    can be. ``path`` must also resolve strictly inside ``base`` (see
+    :func:`require_within`), and may not contain ``.`` or ``..`` parts.
+    A folder that cannot be read raises its ``OSError``, so callers can tell
+    an unreadable folder from a link.
+    """
+    try:
+        parts = path.relative_to(base).parts
+    except ValueError as exc:
+        raise PathIdError(f"{path} is not inside {base}.") from exc
+    if any(part in (".", "..") for part in parts):
+        raise PathIdError(f"{path} contains '.' or '..'.")
+    current = base
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise PathIdError(f"{current} is a symbolic link.")
+    return require_within(base, path)
+
+
+def is_unlinked_within(base: Path, path: Path) -> bool:
+    """Whether :func:`require_unlinked_within` accepts ``path``.
+
+    A folder on the way that cannot be read counts as not accepted.
+    """
+    try:
+        require_unlinked_within(base, path)
+    except (PathIdError, OSError):
+        return False
+    return True
+
+
 def child_path(base: Path, name: str, *, label: str) -> Path:
     """``base / name`` once ``name`` is a valid id and the result is a direct child."""
     child = require_within(base, base / require_path_id(name, label=label))

@@ -22,6 +22,7 @@ from ..config import get_settings
 from ..errors import sanitize_job_error
 from ..models.calibration import CalibrationJob
 from .calibration_temp import remove_calibration_scratch
+from .path_guard import ProtectedPathError, require_unlinked_folder
 from .child_env import build_child_env
 from .process_groups import new_session_kwargs
 from .calibration_process import (
@@ -61,12 +62,14 @@ class JobStore:
     """Records under an injectable workspace root; no in-memory result cache."""
 
     def __init__(self, workspaces_root: Path) -> None:
-        self.root = Path(workspaces_root).resolve() / "calibration_jobs"
+        self._base = Path(workspaces_root).resolve()
+        self.root = self._base / "calibration_jobs"
 
     def job_dir(self, run_id: str) -> Path:
+        """Raises ProtectedPathError when the job or jobs folder is a symlink."""
         if not run_id or not run_id.replace("_", "").isalnum():
             raise ValueError("Invalid calibration job id")
-        return self.root / run_id
+        return require_unlinked_folder(self._base, self.root / run_id)
 
     def save(self, job: CalibrationJob) -> None:
         with _store_lock:
@@ -80,6 +83,9 @@ class JobStore:
             job = CalibrationJob.model_validate_json(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
+        except ProtectedPathError:
+            logger.warning("Skipped linked calibration job folder %s", run_id)
+            return None
         except (OSError, ValueError):
             logger.warning("Unreadable calibration record %s", run_id, exc_info=True)
             return None
@@ -89,6 +95,9 @@ class JobStore:
         return job
 
     def list_jobs(self) -> list[CalibrationJob]:
+        if self.root.is_symlink():
+            logger.warning("Skipped linked calibration jobs folder")
+            return []
         return [
             job
             for path in self.root.glob("*/job.json")
@@ -121,7 +130,11 @@ class JobStore:
         atomic_write_json(self.job_dir(run_id) / "process.json", {"pid": pid})
 
     def recorded_process(self, run_id: str) -> int | None:
-        path = self.job_dir(run_id) / "process.json"
+        try:
+            path = self.job_dir(run_id) / "process.json"
+        except ProtectedPathError:
+            logger.warning("Skipped linked calibration job folder %s", run_id)
+            return None
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -136,6 +149,12 @@ class JobStore:
             else None
         )
 
+    def clear_process(self, run_id: str) -> None:
+        try:
+            (self.job_dir(run_id) / "process.json").unlink(missing_ok=True)
+        except ProtectedPathError:
+            logger.warning("Skipped linked calibration job folder %s", run_id)
+
     def prune_finished(self, protect: set[str]) -> None:
         with _store_lock:
             finished = sorted(
@@ -145,6 +164,7 @@ class JobStore:
             )
             for job in finished[_MAX_FINISHED_JOBS:]:
                 if job.run_id not in protect:
+                    # list_jobs only returns jobs whose folders passed job_dir.
                     shutil.rmtree(self.job_dir(job.run_id))
 
 
@@ -364,7 +384,7 @@ class JobRunner:
 
     def _finish(self, job: CalibrationJob) -> None:
         try:
-            (self.store.job_dir(job.run_id) / "process.json").unlink(missing_ok=True)
+            self.store.clear_process(job.run_id)
         finally:
             self.registry.release(job.run_id)
         self.store.prune_finished(self.registry.owned())
@@ -389,5 +409,5 @@ class JobRunner:
                 error="API restarted during calibration",
                 error_status=500,
             )
-            (self.store.job_dir(job.run_id) / "process.json").unlink(missing_ok=True)
+            self.store.clear_process(job.run_id)
         self.store.prune_finished(self.registry.owned())

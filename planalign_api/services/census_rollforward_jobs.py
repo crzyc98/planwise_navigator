@@ -36,6 +36,7 @@ from ..storage.workspace_storage import WorkspaceStorage
 from .census_activation import activate_census
 from .client_paths import relative_to_root
 from .import_service import ImportService
+from .path_guard import require_unlinked_folder
 from .seed_config_validator import describe_seed_errors, validate_seed_configs
 from .simulation.run_execution import (
     build_env,
@@ -259,7 +260,9 @@ async def _roll_forward(
         raise RollForwardUnavailable("The workspace has no census")
     config.setdefault("setup", {})["census_parquet_path"] = str(census)
     workspace_dir = storage._workspace_path(job.workspace_id)
-    work = workspace_dir / "census_rollforward" / job.id
+    root = storage.workspaces_root
+    work = require_unlinked_folder(root, workspace_dir / "census_rollforward" / job.id)
+    data = require_unlinked_folder(root, workspace_dir / "data")
     work.mkdir(parents=True, exist_ok=True)
     try:
         write_config(config, work / "config.yaml")
@@ -272,7 +275,7 @@ async def _roll_forward(
             (work / "summary.json").read_text()
         )
         # Only a finished bridge reaches the workspace data folder.
-        final = workspace_dir / "data" / f"census_bridge_{job.bridge_year}.parquet"
+        final = data / f"census_bridge_{job.bridge_year}.parquet"
         final.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(work / "bridge.parquet"), final)
         shown = relative_to_root(final, workspace_dir)

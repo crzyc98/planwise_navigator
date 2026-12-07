@@ -23,6 +23,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Dict, NoReturn
 
+from planalign_core.path_ids import PathIdError, require_unlinked_within
+
 from .sql_security import SQLSecurityError, validate_file_path
 
 _SAFE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
@@ -120,6 +122,22 @@ def _contained_child(root: Path, component: str) -> Path:
     if candidate.parent != contained_root:
         raise ProtectedPathError(f"Target {component} escapes its expected root")
     return candidate
+
+
+def require_unlinked_folder(base: Path, path: Path) -> Path:
+    """Return ``path`` once no folder from ``base`` down to it is a symlink.
+
+    ``path`` must also resolve strictly inside ``base``. Deletion helpers call
+    this on the folders they reach below the workspaces root.
+
+    Raises:
+        ProtectedPathError: A folder on the way is a symlink, or ``path``
+            is not inside ``base``.
+    """
+    try:
+        return require_unlinked_within(base, path)
+    except PathIdError as exc:
+        raise ProtectedPathError("Target is not a permitted directory") from exc
 
 
 def verify_marker_identity(

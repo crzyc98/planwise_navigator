@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
 from functools import partial
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +16,7 @@ from pydantic import ValidationError
 
 from planalign_ensemble.models import EnsembleSpec
 from planalign_ensemble.planner import plan_ensemble
+from planalign_core.path_ids import is_unlinked_within
 from planalign_orchestrator.config.simulation import SimulationSettings
 
 from ...constants import MAX_SCENARIO_COMPARISON
@@ -135,9 +135,7 @@ class EnsembleJobService:
             _launch(lambda: self.runner.run(job, paths))
         except BaseException:
             self.registry.release(job.job_id)
-            shutil.rmtree(
-                self.store.job_dir(workspace_id, job.job_id), ignore_errors=True
-            )
+            self.store.remove_job(workspace_id, job.job_id)
             raise
         return job
 
@@ -171,7 +169,8 @@ class EnsembleJobService:
             self._require_scenario(workspace_id, scenario_id)
         jobs = self.store.list_jobs(workspace_id)
         resolver = create_api_database_path_resolver(self.storage)
-        roots = [self.store.jobs_root(workspace_id)]
+        # No jobs (a linked ensembles folder lists none) means no folder to read.
+        roots = [self.store.jobs_root(workspace_id)] if jobs else []
         ensembles = {
             scenario_id: choose_ensemble(
                 jobs,
@@ -235,6 +234,8 @@ class EnsembleJobService:
         runs = self.storage._scenario_path(scenario.workspace_id, scenario.id) / "runs"
         latest: Optional[tuple[str, float]] = None
         for path in runs.glob("*/run_metadata.json") if runs.is_dir() else ():
+            if not is_unlinked_within(self.storage.workspaces_root, path):
+                continue  # never read a run through a linked folder
             sample = _completed_run_sample(path)
             if sample is not None and (latest is None or sample[0] > latest[0]):
                 latest = sample

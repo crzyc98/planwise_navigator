@@ -8,7 +8,7 @@ import os
 from dataclasses import asdict
 from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import duckdb
 import pandas as pd
@@ -35,7 +35,14 @@ from .census_analysis_service import CensusAnalysisService
 from .import_quality import FullFileQuality, flagged_rows_csv, scan_data_quality
 from .mapping_engine import MappingEngine, MappingError
 from .mapping_validation import require_valid_mappings
-from .path_guard import require_safe_path_component, resolve_child_path
+from planalign_core.path_ids import is_unlinked_within
+
+from .path_guard import (
+    ProtectedPathError,
+    require_safe_path_component,
+    require_unlinked_folder,
+    resolve_child_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,8 +93,9 @@ def resolve_workspace_parquet_path(
     Every candidate is resolved, following symlinks, before the containment
     check. With ``reroot``, a path from a moved or exported workspace (POSIX
     or Windows) is retried as the part after its last ``data`` component and
-    must exist on disk. Records failing containment are logged at warning
-    level and treated as not found.
+    must exist on disk. Records failing containment, and every record when
+    the workspace's ``data`` folder is a symlink, are logged at warning level
+    and treated as not found.
     """
     stored = pf.storage_path
     if not stored or "\x00" in stored:
@@ -98,6 +106,13 @@ def resolve_workspace_parquet_path(
         )
         return None
 
+    if not is_unlinked_within(workspace_path, workspace_path / "data"):
+        logger.warning(
+            "Ignoring parquet file record %s in workspace %s: data folder is a link",
+            pf.file_id,
+            workspace_path.name,
+        )
+        return None
     data_dir = (workspace_path / "data").resolve()
     direct_contained: Optional[Path] = None
     if not _is_foreign_windows_path(stored):
@@ -156,7 +171,14 @@ def sanitize_parquet_index(workspace_path: Path, workspace_id: str) -> int:
 
     Returns the number of dropped records.
     """
-    index_path = workspace_path / "data" / "imports" / "index.json"
+    imports_dir = workspace_path / "data" / "imports"
+    if not is_unlinked_within(workspace_path, imports_dir):
+        logger.warning(
+            "Leaving the imports index of workspace %s alone: a folder is a link",
+            workspace_id,
+        )
+        return 0
+    index_path = imports_dir / "index.json"
     if index_path.is_symlink():
         logger.warning(
             "Removing disallowed symlink at %s in workspace %s",
@@ -222,8 +244,14 @@ class ImportService:
     def _ws_path(self, workspace_id: str) -> Path:
         return resolve_child_path(self._root, workspace_id, label="workspace_id")
 
+    def _ws_folder(self, workspace_id: str, *parts: str) -> Path:
+        """A folder in the workspace; ProtectedPathError if one on the way is a link."""
+        return require_unlinked_folder(
+            self._root, self._ws_path(workspace_id).joinpath(*parts)
+        )
+
     def _imports_path(self, workspace_id: str) -> Path:
-        return self._ws_path(workspace_id) / "imports"
+        return self._ws_folder(workspace_id, "imports")
 
     def _session_path(self, workspace_id: str, import_id: str) -> Path:
         return resolve_child_path(
@@ -240,7 +268,7 @@ class ImportService:
         return self._session_path(workspace_id, import_id) / "source.parquet"
 
     def _data_imports_path(self, workspace_id: str) -> Path:
-        return self._ws_path(workspace_id) / "data" / "imports"
+        return self._ws_folder(workspace_id, "data", "imports")
 
     def _index_path(self, workspace_id: str) -> Path:
         return self._data_imports_path(workspace_id) / "index.json"
@@ -249,7 +277,23 @@ class ImportService:
         return self._data_imports_path(workspace_id) / "audit.log"
 
     def _templates_path(self, workspace_id: str) -> Path:
-        return self._ws_path(workspace_id) / "templates" / "imports"
+        return self._ws_folder(workspace_id, "templates", "imports")
+
+    def _read_path(
+        self, workspace_id: str, build: Callable[[], Path]
+    ) -> Optional[Path]:
+        """``build()``, or None (logged) when a folder on the way is a symlink.
+
+        Reads treat a linked folder as holding nothing; writes and removals
+        call the path helpers directly and refuse it.
+        """
+        try:
+            return build()
+        except ProtectedPathError:
+            logger.warning(
+                "Ignoring a linked import folder in workspace %s", workspace_id
+            )
+            return None
 
     # ------------------------------------------------------------------
     # Audit log
@@ -336,8 +380,10 @@ class ImportService:
         return session
 
     def get_session(self, workspace_id: str, import_id: str) -> Optional[ImportSession]:
-        metadata_path = self._metadata_path(workspace_id, import_id)
-        if not metadata_path.exists():
+        metadata_path = self._read_path(
+            workspace_id, lambda: self._metadata_path(workspace_id, import_id)
+        )
+        if metadata_path is None or not metadata_path.exists():
             return None
         data = json.loads(metadata_path.read_text())
         return ImportSession.model_validate(data)
@@ -397,8 +443,10 @@ class ImportService:
     def get_mapping(
         self, workspace_id: str, import_id: str
     ) -> Optional[List[FieldMapping]]:
-        mapping_path = self._mapping_path(workspace_id, import_id)
-        if not mapping_path.exists():
+        mapping_path = self._read_path(
+            workspace_id, lambda: self._mapping_path(workspace_id, import_id)
+        )
+        if mapping_path is None or not mapping_path.exists():
             return None
         data = json.loads(mapping_path.read_text())
         return [FieldMapping.model_validate(m) for m in data]
@@ -574,8 +622,10 @@ class ImportService:
         return pf
 
     def list_parquet_files(self, workspace_id: str) -> List[ParquetFile]:
-        index_path = self._index_path(workspace_id)
-        if not index_path.exists():
+        index_path = self._read_path(
+            workspace_id, lambda: self._index_path(workspace_id)
+        )
+        if index_path is None or not index_path.exists():
             return []
         files = json.loads(index_path.read_text())
         return [ParquetFile.model_validate(f) for f in files]
@@ -723,8 +773,10 @@ class ImportService:
         return template
 
     def list_templates(self, workspace_id: str) -> List[MappingTemplateSummary]:
-        tpl_path = self._templates_path(workspace_id)
-        if not tpl_path.exists():
+        tpl_path = self._read_path(
+            workspace_id, lambda: self._templates_path(workspace_id)
+        )
+        if tpl_path is None or not tpl_path.exists():
             return []
         summaries: List[MappingTemplateSummary] = []
         for fp in sorted(tpl_path.glob("*.json")):
@@ -746,7 +798,12 @@ class ImportService:
         self, workspace_id: str, template_id: str
     ) -> Optional[MappingTemplate]:
         safe_id = require_safe_path_component(template_id, label="template_id")
-        fp = self._templates_path(workspace_id) / f"{safe_id}.json"
+        tpl_path = self._read_path(
+            workspace_id, lambda: self._templates_path(workspace_id)
+        )
+        if tpl_path is None:
+            return None
+        fp = tpl_path / f"{safe_id}.json"
         if not fp.exists():
             return None
         return MappingTemplate.model_validate(json.loads(fp.read_text()))
