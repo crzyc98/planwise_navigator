@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
 from functools import partial
 from datetime import datetime, timezone
 from pathlib import Path
@@ -135,9 +134,7 @@ class EnsembleJobService:
             _launch(lambda: self.runner.run(job, paths))
         except BaseException:
             self.registry.release(job.job_id)
-            shutil.rmtree(
-                self.store.job_dir(workspace_id, job.job_id), ignore_errors=True
-            )
+            self.store.remove_job(workspace_id, job.job_id)
             raise
         return job
 

@@ -74,18 +74,29 @@ def require_unlinked_within(base: Path, path: Path) -> Path:
 
     ``base`` itself may be reached through a symlink, as a configured root
     can be. ``path`` must also resolve strictly inside ``base`` (see
-    :func:`require_within`).
+    :func:`require_within`), and may not contain ``.`` or ``..`` parts.
     """
     try:
         parts = path.relative_to(base).parts
     except ValueError as exc:
         raise PathIdError(f"{path} is not inside {base}.") from exc
+    if any(part in (".", "..") for part in parts):
+        raise PathIdError(f"{path} contains '.' or '..'.")
     current = base
     for part in parts:
         current = current / part
         if current.is_symlink():
             raise PathIdError(f"{current} is a symbolic link.")
     return require_within(base, path)
+
+
+def is_unlinked_within(base: Path, path: Path) -> bool:
+    """Whether :func:`require_unlinked_within` accepts ``path``."""
+    try:
+        require_unlinked_within(base, path)
+    except PathIdError:
+        return False
+    return True
 
 
 def child_path(base: Path, name: str, *, label: str) -> Path:

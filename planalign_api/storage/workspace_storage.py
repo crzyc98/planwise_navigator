@@ -854,8 +854,8 @@ class WorkspaceStorage:
             verify_marker_identity,
         )
 
-        scenario_path = self._scenario_path(workspace_id, scenario_id)
         try:
+            scenario_path = self._scenario_path(workspace_id, scenario_id)
             runs_dir = require_unlinked_folder(
                 self.workspaces_root, scenario_path / "runs"
             )
@@ -1446,7 +1446,9 @@ class WorkspaceStorage:
             workspace_id: UUID of the workspace
 
         Returns:
-            The workspace's files, leaving out DuckDB spill folders
+            The workspace's regular files as ``iter_workspace_files`` walks
+            them: no symbolic links, nothing outside the workspace, and no
+            DuckDB spill or run ``dbt_project`` folders
 
         Raises:
             ValueError: If workspace does not exist

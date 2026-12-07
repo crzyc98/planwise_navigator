@@ -123,6 +123,37 @@ def test_export_of_a_run_with_its_dbt_project_imports_and_shows_results(
     assert context.database_path is not None and context.database_path.is_file()
 
 
+def test_manifest_lists_only_scenarios_the_archive_holds(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path / "workspaces")
+    outside = tmp_path / "outside"
+    (outside / "other").mkdir(parents=True)
+    (outside / "other" / "scenario.json").write_text(json.dumps({"name": "Outside"}))
+    (outside / "own.json").write_text(json.dumps({"name": "Also outside"}))
+    (outside / "workspace.json").write_text(json.dumps({"id": "elsewhere"}))
+    _link(workspace / "scenarios" / "other", outside / "other")
+    own = workspace / "scenarios" / "own"
+    own.mkdir()
+    _link(own / "scenario.json", outside / "own.json")
+    (workspace / "workspace.json").unlink()
+    _link(workspace / "workspace.json", outside / "workspace.json")
+
+    manifest = ExportService(MagicMock()).create_manifest(
+        WORKSPACE_ID, "Linked", workspace
+    )
+
+    assert manifest.contents.scenarios == ["Base"]
+    assert manifest.contents.scenario_count == 1
+    assert manifest.contents.checksum_sha256 == ""
+
+
+def test_walk_refuses_a_linked_workspace_folder(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path / "real")
+    linked = tmp_path / "linked"
+    _link(linked, workspace)
+    with pytest.raises(ValueError):
+        list(iter_workspace_files(linked))
+
+
 # -- deletion -----------------------------------------------------------------
 
 
@@ -168,11 +199,7 @@ def test_run_delete_refuses_a_linked_folder_on_the_way(
     }
     moved = _relinked(folders[linked], tmp_path / "elsewhere")
 
-    try:
-        deleted = storage.delete_run(WORKSPACE_ID, SCENARIO_ID, RUN_ID)
-    except ProtectedPathError:
-        deleted = False
-    assert deleted is False
+    assert storage.delete_run(WORKSPACE_ID, SCENARIO_ID, RUN_ID) is False
     assert any(moved.rglob(f"{RUN_ID}/simulation.duckdb"))
 
 
@@ -210,3 +237,39 @@ def test_require_unlinked_within_refuses_a_linked_target(tmp_path: Path) -> None
     with pytest.raises(PathIdError):
         require_unlinked_within(base, base / "runs")
     assert require_unlinked_within(base, base / "real") == base / "real"
+
+
+def test_require_unlinked_within_refuses_dot_parts(tmp_path: Path) -> None:
+    from planalign_core.path_ids import PathIdError, require_unlinked_within
+
+    base = tmp_path / "base"
+    (base / "real").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (outside / "sub").mkdir(parents=True)
+    _link(base / "link", outside)
+    with pytest.raises(PathIdError):
+        require_unlinked_within(base, base / "nonexistent" / ".." / "link" / "sub")
+    with pytest.raises(PathIdError):
+        require_unlinked_within(base, base / "real" / ".." / "real")
+
+
+# -- run details ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("linked", ["runs", "run"])
+def test_run_details_do_not_read_metadata_through_a_link(
+    tmp_path: Path, linked: str
+) -> None:
+    from planalign_api.routers.simulations import _read_run_metadata
+
+    root = tmp_path / "workspaces"
+    scenario = _workspace(root) / "scenarios" / SCENARIO_ID
+    assert _read_run_metadata(root, scenario, RUN_ID) == {
+        "run_id": RUN_ID,
+        "status": "completed",
+    }
+    folder = scenario / "runs" if linked == "runs" else scenario / "runs" / RUN_ID
+    (tmp_path / "elsewhere").mkdir()
+    _relinked(folder, tmp_path / "elsewhere")
+
+    assert _read_run_metadata(root, scenario, RUN_ID) is None

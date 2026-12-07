@@ -22,7 +22,12 @@ from pydantic import ValidationError
 
 from ...models.ensemble_job import EnsembleJob, EnsembleOutput
 from ..param_fit.jobs import atomic_write_json
-from ..path_guard import PathGuardError, require_safe_path_component
+from ..path_guard import (
+    PathGuardError,
+    ProtectedPathError,
+    require_safe_path_component,
+    require_unlinked_folder,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,14 +53,30 @@ class EnsembleJobStore:
         self.workspaces_root = Path(workspaces_root)
 
     def jobs_root(self, workspace_id: str) -> Path:
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
         require_safe_path_component(workspace_id, label="workspace_id")
-        return self.workspaces_root / workspace_id / JOBS_DIRNAME
+        return require_unlinked_folder(
+            self.workspaces_root, self.workspaces_root / workspace_id / JOBS_DIRNAME
+        )
 
     def job_dir(self, workspace_id: str, job_id: str) -> Path:
-        """``job_id`` must be one generated token, never a path."""
+        """``job_id`` must be one generated token, never a path.
+
+        Raises ProtectedPathError when a folder on the way is a symlink.
+        """
         if not is_job_id(job_id):
             raise PathGuardError("job_id is not a valid identifier")
-        return self.jobs_root(workspace_id) / job_id
+        return require_unlinked_folder(
+            self.workspaces_root, self.jobs_root(workspace_id) / job_id
+        )
+
+    def checked_job_dir(self, workspace_id: str, job_id: str) -> Optional[Path]:
+        """``job_dir``, or None (logged) when a folder on the way is a symlink."""
+        try:
+            return self.job_dir(workspace_id, job_id)
+        except ProtectedPathError:
+            logger.warning("Skipped linked ensemble job folder %s", job_id)
+            return None
 
     def work_dir(self, workspace_id: str, job_id: str) -> Path:
         return self.job_dir(workspace_id, job_id) / WORK_DIRNAME
@@ -69,7 +90,10 @@ class EnsembleJobStore:
     def load(self, workspace_id: str, job_id: str) -> Optional[EnsembleJob]:
         if not is_job_id(job_id):
             return None
-        path = self.job_dir(workspace_id, job_id) / JOB_FILENAME
+        job_dir = self.checked_job_dir(workspace_id, job_id)
+        if job_dir is None:
+            return None
+        path = job_dir / JOB_FILENAME
         if not path.is_file():
             return None
         try:
@@ -102,7 +126,11 @@ class EnsembleJobStore:
         )
 
     def list_jobs(self, workspace_id: str) -> list[EnsembleJob]:
-        root = self.jobs_root(workspace_id)
+        try:
+            root = self.jobs_root(workspace_id)
+        except ProtectedPathError:
+            logger.warning("Skipped linked ensemble folder in %s", workspace_id)
+            return []
         if not root.is_dir():
             return []
         jobs = [self.load(workspace_id, entry.name) for entry in root.iterdir()]
@@ -122,4 +150,20 @@ class EnsembleJobStore:
             return job
 
     def remove_work(self, workspace_id: str, job_id: str) -> None:
-        shutil.rmtree(self.work_dir(workspace_id, job_id), ignore_errors=True)
+        self._remove(workspace_id, job_id, WORK_DIRNAME)
+
+    def remove_job(self, workspace_id: str, job_id: str) -> None:
+        """Delete the job's whole folder, record included."""
+        self._remove(workspace_id, job_id)
+
+    def _remove(self, workspace_id: str, job_id: str, *names: str) -> None:
+        """Delete ``names`` in the job's folder, or the folder itself.
+
+        Nothing is removed when a folder on the way is a symlink, and a link
+        among ``names`` is left in place rather than followed.
+        """
+        job_dir = self.checked_job_dir(workspace_id, job_id)
+        if job_dir is None:
+            return
+        for path in [job_dir / name for name in names] or [job_dir]:
+            shutil.rmtree(path, ignore_errors=True)

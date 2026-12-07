@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import shutil
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -195,9 +194,7 @@ class ParamFitService:
                 self.jobs.save(job)
             except BaseException:
                 self.registry.release(job.job_id)
-                shutil.rmtree(
-                    self.jobs.job_dir(workspace_id, job.job_id), ignore_errors=True
-                )
+                self.jobs.remove_job(workspace_id, job.job_id)
                 raise
         self.runner.start(job, paths)
         return job

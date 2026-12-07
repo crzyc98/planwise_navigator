@@ -35,7 +35,13 @@ from .census_analysis_service import CensusAnalysisService
 from .import_quality import FullFileQuality, flagged_rows_csv, scan_data_quality
 from .mapping_engine import MappingEngine, MappingError
 from .mapping_validation import require_valid_mappings
-from .path_guard import require_safe_path_component, resolve_child_path
+from planalign_core.path_ids import is_unlinked_within
+
+from .path_guard import (
+    require_safe_path_component,
+    require_unlinked_folder,
+    resolve_child_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,8 +92,9 @@ def resolve_workspace_parquet_path(
     Every candidate is resolved, following symlinks, before the containment
     check. With ``reroot``, a path from a moved or exported workspace (POSIX
     or Windows) is retried as the part after its last ``data`` component and
-    must exist on disk. Records failing containment are logged at warning
-    level and treated as not found.
+    must exist on disk. Records failing containment, and every record when
+    the workspace's ``data`` folder is a symlink, are logged at warning level
+    and treated as not found.
     """
     stored = pf.storage_path
     if not stored or "\x00" in stored:
@@ -98,6 +105,13 @@ def resolve_workspace_parquet_path(
         )
         return None
 
+    if not is_unlinked_within(workspace_path, workspace_path / "data"):
+        logger.warning(
+            "Ignoring parquet file record %s in workspace %s: data folder is a link",
+            pf.file_id,
+            workspace_path.name,
+        )
+        return None
     data_dir = (workspace_path / "data").resolve()
     direct_contained: Optional[Path] = None
     if not _is_foreign_windows_path(stored):
@@ -222,8 +236,14 @@ class ImportService:
     def _ws_path(self, workspace_id: str) -> Path:
         return resolve_child_path(self._root, workspace_id, label="workspace_id")
 
+    def _ws_folder(self, workspace_id: str, *parts: str) -> Path:
+        """A folder in the workspace; ProtectedPathError if one on the way is a link."""
+        return require_unlinked_folder(
+            self._root, self._ws_path(workspace_id).joinpath(*parts)
+        )
+
     def _imports_path(self, workspace_id: str) -> Path:
-        return self._ws_path(workspace_id) / "imports"
+        return self._ws_folder(workspace_id, "imports")
 
     def _session_path(self, workspace_id: str, import_id: str) -> Path:
         return resolve_child_path(
@@ -240,7 +260,7 @@ class ImportService:
         return self._session_path(workspace_id, import_id) / "source.parquet"
 
     def _data_imports_path(self, workspace_id: str) -> Path:
-        return self._ws_path(workspace_id) / "data" / "imports"
+        return self._ws_folder(workspace_id, "data", "imports")
 
     def _index_path(self, workspace_id: str) -> Path:
         return self._data_imports_path(workspace_id) / "index.json"
@@ -249,7 +269,7 @@ class ImportService:
         return self._data_imports_path(workspace_id) / "audit.log"
 
     def _templates_path(self, workspace_id: str) -> Path:
-        return self._ws_path(workspace_id) / "templates" / "imports"
+        return self._ws_folder(workspace_id, "templates", "imports")
 
     # ------------------------------------------------------------------
     # Audit log

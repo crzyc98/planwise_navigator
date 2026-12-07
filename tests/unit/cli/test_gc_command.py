@@ -285,3 +285,26 @@ def test_gc_dry_run_and_delete_orphaned_calibration_copy(
     assert real.exit_code == 0, real.output
     assert "Removed 1 orphaned calibration database(s)" in real.output
     assert not orphan.exists()
+
+
+@pytest.mark.cli
+def test_run_pruning_names_and_skips_a_folder_it_cannot_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    workspaces = tmp_path / "workspaces"
+    good = _make_scenario_runs(workspaces, 5)
+    for name in ("My Scenario", ".tmp"):
+        bad = workspaces / "ws-1" / "scenarios" / name / "runs" / "run-0"
+        bad.mkdir(parents=True)
+        (bad / "run_metadata.json").write_text("{}")
+    outside = _make_scenario_runs(tmp_path / "outside", 5)
+    _symlink(workspaces / "ws-2", tmp_path / "outside" / "ws-1")
+
+    totals = gc.prune_workspace_runs(workspaces, max_runs=1, dry_run=False)
+
+    assert totals["runs"] == 4
+    assert len(list(good.iterdir())) == 1
+    assert len(list(outside.iterdir())) == 5
+    shown = capsys.readouterr().out
+    for name in ("ws-1/scenarios/My Scenario", "ws-1/scenarios/.tmp", "ws-2"):
+        assert name in shown

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -394,7 +393,7 @@ class JobRunner:
             return
         has_pack = (paths.pack_dir / MANIFEST_FILENAME).is_file()
         if return_code == 0 and has_pack:
-            shutil.rmtree(paths.work_dir, ignore_errors=True)
+            self.store.remove_work(job.workspace_id, job.job_id)
             self._set_terminal(job, "completed")
             return
         self.store.remove_artifacts(job.workspace_id, job.job_id)
@@ -416,8 +415,8 @@ class JobRunner:
         self.store.update(job.workspace_id, job.job_id, _mark)
 
     def _write_log(self, job: ParamFitJob, tail: deque[str]) -> None:
-        directory = self.store.job_dir(job.workspace_id, job.job_id)
-        if directory.is_dir():
+        directory = self.store.checked_job_dir(job.workspace_id, job.job_id)
+        if directory is not None and directory.is_dir():
             (directory / LOG_FILENAME).write_text("\n".join(tail) + "\n", "utf-8")
 
 

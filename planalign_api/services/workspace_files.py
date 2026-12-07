@@ -47,7 +47,12 @@ def iter_workspace_files(root: Path) -> Iterator[Path]:
     Links are left out, whether to files or folders, and every file yielded
     resolves inside ``root``. Spill folders and run ``dbt_project`` folders
     are not entered, and in-progress upload files are left out.
+
+    Raises:
+        ValueError: ``root`` itself is a symbolic link.
     """
+    if root.is_symlink():
+        raise ValueError("The workspace folder is a symbolic link")
     resolved_root = root.resolve()
     for dirpath, dirnames, filenames in os.walk(root):
         current = Path(dirpath)
