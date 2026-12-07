@@ -127,6 +127,8 @@ class CalibrationApplyOutcome(APIModel):
     scenario_id: str
     success: bool
     error: Optional[str] = None
+    # Set when part of the candidate was left out, e.g. hire pay (#1398).
+    note: Optional[str] = None
 
 
 class CalibrationApplyResult(APIModel):
@@ -134,6 +136,16 @@ class CalibrationApplyResult(APIModel):
     scenarios: List[CalibrationApplyOutcome]
     total_applied: int
     total_failed: int
+    # The same kind of note for the workspace's own settings.
+    workspace_note: Optional[str] = None
+
+
+# Shown to the analyst as-is, so it names the Studio setting.
+HIRE_PAY_SKIPPED = (
+    "Hire pay vs. existing staff was not changed here because "
+    "'Use these ranges for existing staff too' is off under New Hire; "
+    "the other calibrated values were applied."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -491,7 +503,8 @@ def _merge_calibration_candidate(
         if value is not None:
             workforce[field] = value
 
-    new_hire = merged.setdefault("new_hire", {})
+    new_hire = merged.get("new_hire") or {}
+    merged["new_hire"] = new_hire
     if params.new_hire_salary_growth_rate is not None:
         new_hire["salary_growth_rate"] = params.new_hire_salary_growth_rate
     if params.new_hire_age_distribution is not None:
@@ -501,6 +514,50 @@ def _merge_calibration_candidate(
     if params.hire_pay_ratio is not None:
         new_hire["hire_pay_ratio"] = params.hire_pay_ratio
     return merged
+
+
+def _shared_scale_on(config: Dict[str, Any]) -> bool:
+    return bool((config.get("new_hire") or {}).get("shared_pay_scale"))
+
+
+def _apply_to_base(
+    base_config: Dict[str, Any], request: CalibrationApplyRequest
+) -> tuple[Dict[str, Any], Optional[str]]:
+    """Merge the candidate into the base; hire pay only with the shared scale on."""
+    merged = _merge_calibration_candidate(base_config, request)
+    if request.best_params.hire_pay_ratio is None or _shared_scale_on(merged):
+        return merged, None
+    # A ratio without the shared scale fails validation, so none may remain.
+    merged["new_hire"].pop("hire_pay_ratio", None)
+    return merged, HIRE_PAY_SKIPPED
+
+
+def _apply_to_scenario(
+    storage: WorkspaceStorage,
+    request: CalibrationApplyRequest,
+    overrides: Dict[str, Any],
+    inherited_budget: bool,
+) -> tuple[Dict[str, Any], Optional[str]]:
+    """Merge the candidate into overrides, judging hire pay on the merged config.
+
+    When the scenario's shared scale is off, an inherited ratio is masked with
+    an explicit null so the scenario's merged config stays valid.
+    """
+    merged = _merge_calibration_candidate(overrides, request, inherited_budget)
+    ratio = request.best_params.hire_pay_ratio
+    if ratio is None:
+        return merged, None
+    new_hire = merged["new_hire"]
+    new_hire.pop("hire_pay_ratio", None)
+    effective = (
+        storage.merge_overrides(request.context.workspace_id, merged) or {}
+    ).get("new_hire") or {}
+    if effective.get("shared_pay_scale"):
+        new_hire["hire_pay_ratio"] = ratio
+        return merged, None
+    if effective.get("hire_pay_ratio") is not None:
+        new_hire["hire_pay_ratio"] = None
+    return merged, HIRE_PAY_SKIPPED
 
 
 def _verify_apply_context(
@@ -677,7 +734,7 @@ def apply_calibration(
     inherited_budget = _has_raise_budget(
         workspace.base_config.get("compensation") or {}
     )
-    base_config = _merge_calibration_candidate(workspace.base_config, request)
+    base_config, workspace_note = _apply_to_base(workspace.base_config, request)
     workspace_updated = storage.update_workspace(
         request.context.workspace_id, base_config=base_config
     )
@@ -687,8 +744,8 @@ def apply_calibration(
     outcomes: List[CalibrationApplyOutcome] = []
     for scenario in storage.list_scenarios(request.context.workspace_id):
         try:
-            overrides = _merge_calibration_candidate(
-                scenario.config_overrides or {}, request, inherited_budget
+            overrides, note = _apply_to_scenario(
+                storage, request, scenario.config_overrides or {}, inherited_budget
             )
             updated = storage.update_scenario(
                 request.context.workspace_id,
@@ -698,7 +755,9 @@ def apply_calibration(
             if updated is None:
                 raise LookupError("scenario no longer exists")
             outcomes.append(
-                CalibrationApplyOutcome(scenario_id=scenario.id, success=True)
+                CalibrationApplyOutcome(
+                    scenario_id=scenario.id, success=True, note=note
+                )
             )
         except Exception:
             logger.exception("Calibration apply failed for scenario %s", scenario.id)
@@ -715,6 +774,7 @@ def apply_calibration(
         scenarios=outcomes,
         total_applied=applied,
         total_failed=len(outcomes) - applied,
+        workspace_note=workspace_note,
     )
 
 

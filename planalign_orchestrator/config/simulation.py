@@ -28,7 +28,11 @@ class NewHireSettings(BaseModel):
         if self.shared_pay_scale and not ranges:
             raise ValueError("shared_pay_scale requires job_level_compensation")
         if self.hire_pay_ratio is not None and not self.shared_pay_scale:
-            raise ValueError("hire_pay_ratio requires shared_pay_scale")
+            raise ValueError(
+                "hire_pay_ratio requires shared_pay_scale. Under New Hire, turn on "
+                "'Use these ranges for existing staff too', or leave it off and "
+                "save to clear the hire pay ratio"
+            )
         return self
 
 

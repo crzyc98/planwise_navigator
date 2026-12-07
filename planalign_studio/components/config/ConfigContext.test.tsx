@@ -253,3 +253,43 @@ describe('Copy from Scenario baseline', () => {
     expect(draft.workforce.total_termination_rate).toBeCloseTo(0.15);
   });
 });
+
+describe('Hire pay ratio without the shared pay scale (#1398)', () => {
+  it('keeps the shared scale on when overrides edit new hire without naming it', () => {
+    const base = applyConfigToFormData({ new_hire: { shared_pay_scale: true, hire_pay_ratio: 0.95 } }, DEFAULT_FORM_DATA);
+    const form = applyConfigToFormData({ new_hire: { salary_growth_rate: 0.02 } }, base);
+    expect(form.sharedPayScale).toBe(true);
+    expect(form.hirePayRatioPercent).toBeCloseTo(95);
+  });
+
+  it('removes a stored ratio when an unrelated edit is saved with the scale off', () => {
+    const stored = { new_hire: { hire_pay_ratio: 0.95, market_scenario: 'aggressive' } };
+    const form = applyConfigToFormData(stored, DEFAULT_FORM_DATA);
+    expect(form.sharedPayScale).toBe(false);
+    const baseline = { config: stored, form, promotionHazardConfig: null, bandConfig: null };
+    const edited = { ...baseline, form: { ...form, marketScenario: 'baseline' } };
+    const draft = draftFromBaseline(baseline, edited, { isScenario: true }, {});
+    expect(draft.new_hire).toEqual({ market_scenario: 'baseline' });
+  });
+
+  it.each([
+    ['with its own copy of the ratio', { shared_pay_scale: false, hire_pay_ratio: 0.93 }],
+    ['with no ratio of its own', { shared_pay_scale: false }],
+  ])('masks a ratio inherited from the workspace: scenario %s', (_label, overrides) => {
+    const stored = { new_hire: overrides };
+    const form = applyConfigToFormData(stored, DEFAULT_FORM_DATA);
+    const baseline = { config: stored, form, promotionHazardConfig: null, bandConfig: null };
+    const edited = { ...baseline, form: { ...form, marketScenario: 'baseline' } };
+    const draft = draftFromBaseline(baseline, edited, { isScenario: true, inheritedHirePayRatio: 0.93 }, {});
+    expect(draft.new_hire.shared_pay_scale).toBe(false);
+    expect(draft.new_hire.hire_pay_ratio).toBeNull();
+  });
+
+  it('keeps a stored ratio when the scale is on', () => {
+    const stored = { new_hire: { shared_pay_scale: true, hire_pay_ratio: 0.95 } };
+    const form = applyConfigToFormData(stored, DEFAULT_FORM_DATA);
+    const baseline = { config: stored, form, promotionHazardConfig: null, bandConfig: null };
+    const edited = { ...baseline, form: { ...form, marketScenario: 'baseline' } };
+    expect(draftFromBaseline(baseline, edited, { isScenario: true }, {}).new_hire.hire_pay_ratio).toBe(0.95);
+  });
+});

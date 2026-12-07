@@ -2589,6 +2589,17 @@
             ],
             "title": "Error"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "scenario_id": {
             "title": "Scenario Id",
             "type": "string"
@@ -2601,7 +2612,8 @@
         "required": [
           "scenario_id",
           "success",
-          "error"
+          "error",
+          "note"
         ],
         "title": "CalibrationApplyOutcome",
         "type": "object"
@@ -2647,6 +2659,17 @@
             "title": "Total Failed",
             "type": "integer"
           },
+          "workspace_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Note"
+          },
           "workspace_updated": {
             "title": "Workspace Updated",
             "type": "boolean"
@@ -2656,7 +2679,8 @@
           "workspace_updated",
           "scenarios",
           "total_applied",
-          "total_failed"
+          "total_failed",
+          "workspace_note"
         ],
         "title": "CalibrationApplyResult",
         "type": "object"

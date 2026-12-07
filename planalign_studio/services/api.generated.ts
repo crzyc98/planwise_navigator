@@ -4146,6 +4146,8 @@ export interface components {
         CalibrationApplyOutcome: {
             /** Error */
             error: string | null;
+            /** Note */
+            note: string | null;
             /** Scenario Id */
             scenario_id: string;
             /** Success */
@@ -4169,6 +4171,8 @@ export interface components {
             total_applied: number;
             /** Total Failed */
             total_failed: number;
+            /** Workspace Note */
+            workspace_note: string | null;
             /** Workspace Updated */
             workspace_updated: boolean;
         };
