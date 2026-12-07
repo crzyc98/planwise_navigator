@@ -311,11 +311,14 @@ def _workspace_candidate(data: dict[str, Any]) -> BaseModel:
 
 def _scenario_candidate(data: dict[str, Any]) -> BaseModel:
     """The scenario as ``WorkspaceStorage`` builds it from its record."""
+    overrides = data.get("config_overrides", {})
+    if isinstance(overrides, dict):
+        overrides = read_stored_hazard_numbers(overrides)
     return Scenario.model_validate(
         {
             **{key: data.get(key) for key in ("id", "workspace_id", "name")},
             "description": data.get("description"),
-            "config_overrides": data.get("config_overrides", {}),
+            "config_overrides": overrides,
             "provenance": data.get("provenance"),
             "models_current_plan": bool(data.get("models_current_plan", False)),
             "status": data["status"],

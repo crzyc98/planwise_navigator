@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -128,10 +129,22 @@ def test_reading_does_not_change_the_stored_object() -> None:
 def test_an_exported_workspace_with_text_numbers_can_be_imported(
     tmp_path: Path,
 ) -> None:
-    storage, workspace_id = _workspace_with_text_hazards(tmp_path / "source")
-    extracted = tmp_path / "extracted"
-    (extracted / "scenarios").mkdir(parents=True)
-    stored = (tmp_path / "source" / workspace_id / "base_config.yaml").read_text()
-    (extracted / "base_config.yaml").write_text(stored)
+    source = tmp_path / "source"
+    storage, workspace_id = _workspace_with_text_hazards(source)
+    scenario = storage.create_scenario(workspace_id, ScenarioCreate(name="S"))
+    record = source / workspace_id / "scenarios" / scenario.id / "scenario.json"
+    data = json.loads(record.read_text())
+    data["config_overrides"] = {"promotion_hazard": _hazard("0.03", "2")}
+    record.write_text(json.dumps(data))
+    extracted = tmp_path / "dest" / "ws-new"
+    shutil.copytree(source / workspace_id, extracted)
+    warnings: list[str] = []
 
-    prepare_imported_workspace(extracted, tmp_path / "dest", "ws-new", "W", [])
+    prepare_imported_workspace(extracted, tmp_path / "dest", "ws-new", "W", warnings)
+
+    assert not [warning for warning in warnings if "Reset" in warning]
+    imported = WorkspaceStorage(tmp_path / "dest")
+    base = imported.get_workspace("ws-new").base_config["promotion_hazard"]
+    overrides = imported.get_scenario("ws-new", scenario.id).config_overrides
+    assert base["base_rate"] == 0.02
+    assert overrides["promotion_hazard"]["base_rate"] == 0.03
