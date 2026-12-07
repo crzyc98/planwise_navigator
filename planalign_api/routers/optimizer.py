@@ -59,6 +59,7 @@ from ..services.client_paths import (
     scenario_for_client,
 )
 from ..services.path_guard import (
+    ProtectedPathError,
     PathGuardError,
     require_canonical_uuid,
     resolve_within_roots,
@@ -872,6 +873,8 @@ def promote_optimizer_candidate(
     )
     try:
         scenario = storage.create_scenario(request.workspace_id, create_data)
+    except ProtectedPathError:
+        raise  # Answered as "not found", like creating a scenario directly.
     except Exception as exc:  # Storage rolls back its allocated directory.
         logger.exception("Failed to promote optimizer candidate %s", candidate_id)
         raise HTTPException(
