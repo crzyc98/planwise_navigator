@@ -16,7 +16,10 @@ from ..services.scenario_pack import (
     PACK_SOURCE,
     resolve_scenario_pack,
 )
-from ..services.seed_config_validator import validate_seed_configs
+from ..services.seed_config_validator import (
+    describe_seed_errors,
+    validate_seed_configs,
+)
 from ..storage.workspace_storage import WorkspaceStorage
 
 logger = logging.getLogger(__name__)
@@ -180,14 +183,11 @@ class ScenarioService:
             # Validate seed configs before writing
             validation_errors = validate_seed_configs(merged)
             if validation_errors:
-                messages = [
-                    f"{e.section}.{e.field}: {e.message}" for e in validation_errors
-                ]
                 return ScenarioApplyOutcome(
                     scenario_id=target_id,
                     scenario_name=target.name,
                     success=False,
-                    error=f"Validation failed: {'; '.join(messages)}",
+                    error=f"Validation failed: {describe_seed_errors(validation_errors)}",
                 )
 
             updated = self.storage.update_scenario(

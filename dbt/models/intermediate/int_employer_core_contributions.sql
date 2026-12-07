@@ -46,18 +46,18 @@
 {% set simulation_year = var('simulation_year', 2025) | int %}
 {% set scenario_id = var('scenario_id', 'default') %}
 {% set employer_core_enabled = var('employer_core_enabled', true) %}
-{% set employer_core_contribution_rate = var('employer_core_contribution_rate', 0.02) %}
+{% set employer_core_contribution_rate = require_number(var('employer_core_contribution_rate', 0.02), 'employer_core_contribution_rate') %}
 {% set employer_core_status = var('employer_core_status', 'flat') %}
 {% set employer_core_graded_schedule = var('employer_core_graded_schedule', []) %}
 {% set employer_core_points_schedule = var('employer_core_points_schedule', []) %}
 {% set employer_core_age_schedule = var('employer_core_age_schedule', []) %}
 {% set employer_core_points_min_service_years = var('employer_core_points_min_service_years', none) %}
-{% set employer_core_points_pre_service_rate = var('employer_core_points_pre_service_rate', none) %}
+{% set employer_core_points_pre_service_rate = require_number(var('employer_core_points_pre_service_rate', none), 'employer_core_points_pre_service_rate', allow_none=true) %}
 {% set applied_years_of_service_expr = 'COALESCE(snap.years_of_service, FLOOR(COALESCE(pop.current_tenure, 0))::INT)' %}
 {% set employer_core_integration_enabled = var('employer_core_integration_enabled', false) %}
 {% set employer_core_integration_level_mode = var('employer_core_integration_level_mode', 'ss_wage_base') %}
-{% set employer_core_integration_level_value = var('employer_core_integration_level_value', none) %}
-{% set employer_core_integration_disparity_rate = var('employer_core_integration_disparity_rate', 0.0) %}
+{% set employer_core_integration_level_value = require_number(var('employer_core_integration_level_value', none), 'employer_core_integration_level_value', allow_none=true) %}
+{% set employer_core_integration_disparity_rate = require_number(var('employer_core_integration_disparity_rate', 0.0), 'employer_core_integration_disparity_rate') %}
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
 {% set referenced_core_families = [] %}
 {% if plan_design_parameters_config %}

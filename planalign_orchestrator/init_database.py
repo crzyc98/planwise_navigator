@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import Optional
 
 import duckdb
+from planalign_core.sql_identifiers import quote_identifier
+
 from .config import get_database_path
 
 # Configure logging
@@ -85,7 +87,7 @@ class DatabaseInitializer:
         for table in tables:
             table_name = table[0]
             try:
-                conn.execute(f"DROP TABLE IF EXISTS {table_name}")
+                conn.execute(f"DROP TABLE IF EXISTS {quote_identifier(table_name)}")
                 logger.debug(f"Dropped table: {table_name}")
             except Exception as e:
                 logger.warning(f"Failed to drop table {table_name}: {e}")

@@ -18,6 +18,7 @@ import yaml
 from planalign_core.constants import DATABASE_FILENAME
 
 from ...models.studio_config import validate_studio_config
+from ..seed_config_validator import describe_seed_errors, validate_seed_configs
 from ...storage.workspace_storage import WorkspaceStorage
 from ..child_env import build_child_env
 from ..client_paths import workspace_paths
@@ -392,8 +393,15 @@ def write_seeds(
     scenario (#588). They replace the shipped defaults, and config-driven seeds
     (promotion hazard, bands) are written last so Studio edits still win.
     """
+    from planalign_orchestrator.exceptions import ConfigurationError
     from planalign_orchestrator.pipeline.seed_writer import write_all_seed_csvs
 
+    errors = validate_seed_configs(config)
+    if errors:
+        # A config saved before the current checks can still hold such values.
+        raise ConfigurationError(
+            f"Invalid promotion hazard or band settings: {describe_seed_errors(errors)}"
+        )
     seeds_dir = run_dir / "seeds"
     default_seeds = Path(__file__).parents[3] / "dbt" / "seeds"
     if seeds_dir.exists():

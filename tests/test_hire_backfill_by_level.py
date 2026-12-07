@@ -28,6 +28,7 @@ def render_model(year: int, multiplier: float = 1.0) -> str:
         resolve_parameter=lambda *args: "NULL",
         new_hire_salary_index=lambda: "",
         run_query=lambda query: None,
+        require_number=lambda value, name, allow_none=False: value,
     )
     bands = MODEL.parents[2] / "macros/bands"
     macros = "\n".join(

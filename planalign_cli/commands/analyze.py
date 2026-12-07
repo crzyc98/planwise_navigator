@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 from datetime import datetime
 
 import typer
@@ -261,6 +261,19 @@ def _fmt(value: Optional[float], pattern: str) -> str:
     return "Unavailable" if value is None else pattern.format(value)
 
 
+def _year_filter(
+    start_year: Optional[int], end_year: Optional[int]
+) -> Tuple[str, List[int]]:
+    """A simulation_year condition and its bound values."""
+    if start_year and end_year:
+        return "simulation_year BETWEEN ? AND ?", [start_year, end_year]
+    if start_year:
+        return "simulation_year >= ?", [start_year]
+    if end_year:
+        return "simulation_year <= ?", [end_year]
+    return "1=1", []
+
+
 def _get_workforce_data(
     wrapper: OrchestratorWrapper,
     start_year: Optional[int],
@@ -271,14 +284,7 @@ def _get_workforce_data(
     try:
         with wrapper.db.get_connection() as conn:
             # Determine year range
-            if start_year and end_year:
-                year_filter = f"simulation_year BETWEEN {start_year} AND {end_year}"
-            elif start_year:
-                year_filter = f"simulation_year >= {start_year}"
-            elif end_year:
-                year_filter = f"simulation_year <= {end_year}"
-            else:
-                year_filter = "1=1"
+            year_filter, params = _year_filter(start_year, end_year)
 
             if verbose:
                 console.print(f"[dim]Year filter: {year_filter}[/dim]")
@@ -300,7 +306,7 @@ def _get_workforce_data(
             ORDER BY simulation_year
             """
 
-            result = conn.execute(query).fetchall()
+            result = conn.execute(query, params).fetchall()
 
             # Convert to list of dictionaries
             columns = [

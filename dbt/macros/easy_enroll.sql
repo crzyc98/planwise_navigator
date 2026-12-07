@@ -6,9 +6,9 @@
   {{ category }} IN ('voluntary_enrollment', 'proactive_voluntary',
     'proactive_voluntary_enrollment', 'year_over_year_voluntary')
   AND {{ enrollment_behavior_draw(employee_id, simulation_year, '-easy-enroll-channel-') }}
-    < {{ var('easy_enroll_channel_share_with_auto_enrollment', 0.57)
+    < {{ require_number(var('easy_enroll_channel_share_with_auto_enrollment', 0.57), 'easy_enroll_channel_share_with_auto_enrollment')
       if var('auto_enrollment_enabled', true)
-      else var('easy_enroll_channel_share_without_auto_enrollment', 0.45) }}
+      else require_number(var('easy_enroll_channel_share_without_auto_enrollment', 0.45), 'easy_enroll_channel_share_without_auto_enrollment') }}
 )
 {%- endmacro %}
 

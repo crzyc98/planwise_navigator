@@ -54,7 +54,10 @@ from ..services.export_service import (
     SINGLE_EXPORT_DIR_PREFIX,
 )
 from ..services.client_paths import workspace_paths
-from ..services.seed_config_validator import validate_seed_configs
+from ..services.seed_config_validator import (
+    seed_errors_for_client,
+    validate_seed_configs,
+)
 from ..services.path_guard import PathGuardError, ProtectedPathError
 from ..services.upload_stream import stream_upload_to_tempfile
 from ..services.workspace_service import new_workspace_defaults
@@ -196,10 +199,7 @@ def _validate_base_config_seeds(base_config: Optional[Dict[str, Any]]) -> None:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={
                 "message": "Validation failed",
-                "errors": [
-                    {"section": e.section, "field": e.field, "message": e.message}
-                    for e in errors
-                ],
+                "errors": seed_errors_for_client(errors),
             },
         )
 

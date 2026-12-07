@@ -32,7 +32,11 @@ from ...models.scenario import Scenario, ScenarioCreate
 from ...models.studio_config import validate_studio_config
 from ...storage.workspace_storage import WorkspaceStorage
 from ..provenance.capture import config_fingerprint
-from ..seed_config_validator import validate_seed_configs
+from ..seed_config_validator import (
+    describe_seed_errors,
+    seed_errors_for_client,
+    validate_seed_configs,
+)
 from ..scenario_pack import ScenarioPackError, apply_scenario_pack
 from ..simulation.run_execution import write_seeds
 from ..simulation.run_slots import queue_capacity_exceeded
@@ -83,18 +87,17 @@ def _check_fit_config(merged: dict[str, Any]) -> None:
         validate_studio_config(merged)
     except ValueError as exc:
         raise ParamFitError(422, str(exc)) from exc
-    seed_errors = validate_seed_configs(merged)
+    _check_seed_settings(merged)
+
+
+def _check_seed_settings(config: dict[str, Any]) -> None:
+    """Refuse band or promotion hazard settings, naming each field."""
+    seed_errors = validate_seed_configs(config)
     if seed_errors:
-        details = "; ".join(
-            f"{err.section}.{err.field}: {err.message}" for err in seed_errors
-        )
         raise ParamFitError(
             422,
-            f"Invalid seed configuration: {details}",
-            errors=[
-                {"section": err.section, "field": err.field, "message": err.message}
-                for err in seed_errors
-            ],
+            f"Invalid seed configuration: {describe_seed_errors(seed_errors)}",
+            errors=seed_errors_for_client(seed_errors),
         )
 
 
@@ -286,6 +289,7 @@ class ParamFitService:
                 "scenario name already exists",
                 suggested_name=pack_apply.unique_name(request.name, existing),
             )
+        _check_seed_settings(context["overrides"])
         create = ScenarioCreate(
             name=request.name,
             description=request.description,

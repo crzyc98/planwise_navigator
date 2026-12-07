@@ -272,6 +272,8 @@ class EnsembleJobService:
             validate_census(self.storage, config, scenario.id, job.workspace_id)
             # ScenarioPackError is a ValueError: a changed pack is refused here.
             pack_seeds = apply_scenario_pack(config, scenario_path)
+            # Checks the band and promotion hazard settings before writing.
+            write_seeds(config, work, pack_seeds)
         except ValueError as exc:
             raise EnsembleJobError(422, str(exc)) from exc
         except ConfigurationError as exc:
@@ -279,7 +281,6 @@ class EnsembleJobService:
         # The CLI names the ensemble's scenario after the config file's stem.
         config_path = work / f"{scenario.id}.yaml"
         write_config(config, config_path)
-        write_seeds(config, work, pack_seeds)
         return JobPaths(
             work_dir=work,
             config=config_path,

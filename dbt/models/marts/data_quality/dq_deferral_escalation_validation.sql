@@ -16,7 +16,7 @@
 */
 
 {% set simulation_year = var('simulation_year', 2025) %}
-{% set esc_cap = var('deferral_escalation_cap', 0.10) %}
+{% set esc_cap = require_number(var('deferral_escalation_cap', 0.10), 'deferral_escalation_cap') %}
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
 
 WITH parameter_rows AS (
@@ -40,7 +40,7 @@ escalation_events AS (
     {% if var('easy_enroll_enabled', true) %}
     CASE WHEN {{ easy_enroll_member(ref('fct_yearly_events'), 'event.employee_id',
       'event.simulation_year', 'event.scenario_id') }}
-      THEN {{ var('easy_enroll_escalation_cap', 0.10) }}
+      THEN {{ require_number(var('easy_enroll_escalation_cap', 0.10), 'easy_enroll_escalation_cap') }}
       ELSE parameters.deferral_escalation_cap
     END AS deferral_escalation_cap
     {% else %}

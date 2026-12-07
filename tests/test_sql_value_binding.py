@@ -236,3 +236,120 @@ def test_identifier_pattern_is_anchored_for_match() -> None:
     assert VALID_IDENTIFIER_PATTERN.match("employee_id; DROP") is None
     assert VALID_IDENTIFIER_PATTERN.match("employee_id\n") is None
     assert VALID_IDENTIFIER_PATTERN.match("employee_id") is not None
+
+
+def test_file_path_rules_test_the_null_character(tmp_path: Path) -> None:
+    from planalign_api.services.sql_security import validate_file_path_for_sql
+
+    literal = tmp_path / "a\\x00b.parquet"
+    assert validate_file_path_for_sql(literal, [tmp_path]) == str(literal.resolve())
+    with pytest.raises(SQLSecurityError):
+        validate_file_path_for_sql(tmp_path / "a\x00b.parquet", [tmp_path])
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [(2026, 2026, 1), (2027, None, 0), (None, 2026, 1), (None, None, 1)],
+)
+def test_analyze_year_filter_is_bound(
+    start: int | None, end: int | None, expected: int
+) -> None:
+    from planalign_cli.commands.analyze import _get_workforce_data, _year_filter
+
+    clause, params = _year_filter(start, end)
+    assert clause.count("?") == len(params)
+    conn = _workforce_db()
+    conn.execute(
+        "ALTER TABLE fct_workforce_snapshot ADD COLUMN employment_status VARCHAR;"
+        " ALTER TABLE fct_workforce_snapshot ADD COLUMN is_enrolled_flag BOOLEAN;"
+        " ALTER TABLE fct_workforce_snapshot ADD COLUMN current_compensation DOUBLE;"
+        " ALTER TABLE fct_workforce_snapshot ADD COLUMN current_age DOUBLE;"
+        " ALTER TABLE fct_workforce_snapshot ADD COLUMN current_tenure DOUBLE;"
+    )
+    assert len(_get_workforce_data(_wrapper(conn), start, end)) == expected
+
+
+def test_drop_all_tables_quotes_names_read_from_the_database(tmp_path: Path) -> None:
+    from planalign_orchestrator.init_database import DatabaseInitializer
+
+    conn = duckdb.connect(":memory:")
+    for name in ("plain", 'odd "name"', "has space"):
+        escaped = name.replace('"', '""')
+        conn.execute(f'CREATE TABLE "{escaped}" (x INTEGER)')
+    DatabaseInitializer(db_path=tmp_path / "init.duckdb").drop_all_tables(conn)
+    assert conn.execute("SHOW TABLES").fetchall() == []
+
+
+BAD_IDENTIFIERS = ["fct_yearly_events; SELECT 1", "events e", "1col", ""]
+
+
+@pytest.mark.parametrize("bad", BAD_IDENTIFIERS)
+def test_validation_rules_take_plain_identifiers_only(bad: str) -> None:
+    from planalign_orchestrator.validation import (
+        EventSequenceRule,
+        EventSpikeRule,
+        HireTerminationRatioRule,
+        RowCountDriftRule,
+    )
+
+    for build in (
+        lambda: RowCountDriftRule(bad, "target"),
+        lambda: RowCountDriftRule("source", "target", year_column=bad),
+        lambda: HireTerminationRatioRule(table=bad),
+        lambda: EventSequenceRule(employee_col=bad),
+        lambda: EventSpikeRule(year_col=bad),
+    ):
+        with pytest.raises(SQLSecurityError):
+            build()
+
+
+def test_validation_rule_defaults_still_build() -> None:
+    from planalign_orchestrator.validation import (
+        EventSequenceRule,
+        EventSpikeRule,
+        HireTerminationRatioRule,
+    )
+
+    assert EventSequenceRule().table == "fct_yearly_events"
+    assert HireTerminationRatioRule().event_col == "event_type"
+    assert EventSpikeRule().year_col == "simulation_year"
+
+
+def test_accumulator_contract_takes_plain_identifiers_only() -> None:
+    from pydantic import ValidationError
+
+    from planalign_orchestrator.state_accumulator.contract import (
+        StateAccumulatorContract,
+    )
+
+    fields = {
+        "model_name": "int_x_accumulator",
+        "table_name": "int_x_accumulator",
+        "start_year_source": "int_baseline_workforce",
+    }
+    assert StateAccumulatorContract(**fields).prior_year_column == "simulation_year"
+    with pytest.raises(ValidationError):
+        StateAccumulatorContract(**{**fields, "table_name": "t; SELECT 1"})
+    with pytest.raises(ValidationError):
+        StateAccumulatorContract(**fields, prior_year_column="year = 1 OR 1")
+
+
+def test_year_dependency_check_refuses_a_bad_table_name() -> None:
+    from planalign_orchestrator.state_accumulator.validator import (
+        YearDependencyValidator,
+    )
+
+    validator = YearDependencyValidator(MagicMock(), start_year=2025)
+    with pytest.raises(SQLSecurityError):
+        validator._check_table_year_count("t; SELECT 1", "simulation_year", 2025)
+
+
+def test_hazard_lookup_refuses_a_bad_table_name() -> None:
+    from planalign_orchestrator.generators.base import EventContext
+    from planalign_orchestrator.generators.promotion import PromotionEventGenerator
+
+    generator = PromotionEventGenerator()
+    generator.hazard_table_name = "config_promotion_hazard; SELECT 1"
+    context = MagicMock(spec=EventContext)
+    with pytest.raises(SQLSecurityError):
+        generator.get_hazard_rate("25-34", "2-4", 1, context)

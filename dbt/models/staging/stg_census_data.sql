@@ -242,13 +242,13 @@ hourly_rates AS (
 eligibility_data AS (
   SELECT
       ad.*,
-      {{ var('eligibility_waiting_period_days', 30) }} AS waiting_period_days,
+      {{ require_number(var('eligibility_waiting_period_days', 30), 'eligibility_waiting_period_days') }} AS waiting_period_days,
       -- Calculate eligibility date: hire date + waiting period
       -- Use DATE_ADD for DuckDB compatibility
-      CAST(DATE_ADD(ad.employee_hire_date, INTERVAL {{ var('eligibility_waiting_period_days', 30) }} DAY) AS DATE) AS employee_eligibility_date,
+      CAST(DATE_ADD(ad.employee_hire_date, INTERVAL {{ require_number(var('eligibility_waiting_period_days', 30), 'eligibility_waiting_period_days') }} DAY) AS DATE) AS employee_eligibility_date,
       -- Determine current eligibility status based on eligibility date vs census year end
       CASE
-          WHEN CAST(DATE_ADD(ad.employee_hire_date, INTERVAL {{ var('eligibility_waiting_period_days', 30) }} DAY) AS DATE) <= (SELECT plan_end FROM plan_calendar)
+          WHEN CAST(DATE_ADD(ad.employee_hire_date, INTERVAL {{ require_number(var('eligibility_waiting_period_days', 30), 'eligibility_waiting_period_days') }} DAY) AS DATE) <= (SELECT plan_end FROM plan_calendar)
           THEN 'eligible'
           ELSE 'pending'
       END AS current_eligibility_status,
