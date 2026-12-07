@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 from typing import Iterator
 
+from .upload_stream import is_upload_temp_file
+
 DUCKDB_SPILL_SUFFIX = ".duckdb.tmp"
 
 
@@ -30,12 +32,12 @@ def iter_workspace_files(root: Path) -> Iterator[Path]:
 
     Matches ``root.rglob("*")`` filtered by ``is_file()``: symlinked folders
     are not entered, and links to files are yielded. Spill folders below
-    ``root`` are not entered.
+    ``root`` are not entered, and in-progress upload files are left out.
     """
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not is_duckdb_spill_directory(d)]
         current = Path(dirpath)
         for filename in filenames:
             path = current / filename
-            if path.is_file():
+            if path.is_file() and not is_upload_temp_file(path):
                 yield path

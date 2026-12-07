@@ -3,8 +3,11 @@
 Each bulk export writes archives into one private temporary directory. The
 archives stay downloadable, as often as needed, until BULK_EXPORT_MAX_AGE_SECONDS
 after the export finished, until DELETE removes them, or until newer finished
-exports push the export past BULK_EXPORT_MAX_RETAINED. Pending and running
-exports are never removed. Every change happens under one lock.
+exports push the export past BULK_EXPORT_MAX_RETAINED or past the byte cap the
+caller passes to ``finish`` (the newest finished export is always kept). Pending
+and running exports are never removed, and ``start`` refuses a new export
+while the given number are already running. Every change happens under one
+lock.
 
 Every store's directories are listed in one process-wide registry, so the
 cleanup of leftover directories (from a crash or an earlier run) never
@@ -54,6 +57,10 @@ def _remove_export_dir(export_dir: Path) -> None:
         _live_dirs.discard(export_dir)
 
 
+class BulkExportBusyError(Exception):
+    """Too many bulk exports are running to start another."""
+
+
 class DeleteOutcome(str, Enum):
     """Result of deleting a bulk export."""
 
@@ -68,6 +75,7 @@ class _BulkExport:
     seq: int
     export_dir: Path | None = None
     archives: dict[str, Path] = field(default_factory=dict)
+    archive_bytes: int = 0
     finished_at: datetime | None = None
 
     @property
@@ -90,8 +98,10 @@ class BulkExportStore:
 
     # -- lifecycle ---------------------------------------------------------
 
-    def start(self, operation_id: str, total: int) -> BulkExportStatus:
-        """Register a pending export."""
+    def start(
+        self, operation_id: str, total: int, max_running: int | None = None
+    ) -> BulkExportStatus:
+        """Register a pending export, unless ``max_running`` are already running."""
         status = BulkExportStatus(
             operation_id=operation_id,
             status=BulkOperationStatus.PENDING,
@@ -100,17 +110,23 @@ class BulkExportStore:
             results=[],
         )
         with self._lock:
+            running = sum(export.running for export in self._exports.values())
+            if max_running is not None and running >= max_running:
+                raise BulkExportBusyError(
+                    "Too many bulk exports are running. Wait for one to finish "
+                    "before starting another."
+                )
             self._exports[operation_id] = _BulkExport(status, next(self._seq))
             return status.model_copy(deep=True)
 
     def begin(self, operation_id: str) -> Path:
-        """Mark an export running and give it a private directory."""
+        """Give an export a private directory, then mark it running."""
         with self._lock:
             export = self._exports.get(operation_id)
             if export is None:
                 raise ValueError(f"Operation not found: {operation_id}")
-            export.status.status = BulkOperationStatus.IN_PROGRESS
             export.export_dir = _new_export_dir()
+            export.status.status = BulkOperationStatus.IN_PROGRESS
             return export.export_dir
 
     def set_current(self, operation_id: str, workspace_name: str | None) -> None:
@@ -124,6 +140,13 @@ class BulkExportStore:
         self, operation_id: str, result: ExportResult, archive: Path | None
     ) -> None:
         """Record one workspace's result and, on success, its archive."""
+        size = 0
+        if archive is not None:
+            try:
+                size = archive.stat().st_size
+            except OSError:
+                logger.warning("Bulk export archive is missing: %s", archive)
+                archive = None
         with self._lock:
             export = self._exports.get(operation_id)
             if export is None:
@@ -132,9 +155,18 @@ class BulkExportStore:
             export.status.completed += 1
             if archive is not None:
                 export.archives[result.workspace_id] = archive
+                export.archive_bytes += size
 
-    def finish(self, operation_id: str, succeeded: bool) -> BulkExportStatus | None:
+    def finish(
+        self,
+        operation_id: str,
+        succeeded: bool,
+        max_retained_bytes: int | None = None,
+    ) -> BulkExportStatus | None:
         """Mark an export finished, start its expiry clock and prune.
+
+        Older finished exports are removed until the archives kept fit in
+        ``max_retained_bytes``; this export is kept even if it alone does not.
 
         Returns None when the export was removed meanwhile (e.g. shutdown).
         """
@@ -153,7 +185,7 @@ class BulkExportStore:
                 _remove_export_dir(export.export_dir)
                 export.export_dir = None
             status = export.status.model_copy(deep=True)
-        self.prune()
+        self.prune(max_retained_bytes=max_retained_bytes)
         return status
 
     # -- reads -------------------------------------------------------------
@@ -198,8 +230,12 @@ class BulkExportStore:
             self._remove_locked(operation_id)
             return DeleteOutcome.DELETED
 
-    def prune(self, max_age_seconds: float = BULK_EXPORT_MAX_AGE_SECONDS) -> None:
-        """Remove expired exports and any beyond the retention cap."""
+    def prune(
+        self,
+        max_age_seconds: float = BULK_EXPORT_MAX_AGE_SECONDS,
+        max_retained_bytes: int | None = None,
+    ) -> None:
+        """Remove expired exports and any beyond the retention caps."""
         cutoff = self._clock() - timedelta(seconds=max_age_seconds)
         with self._lock:
             finished = sorted(
@@ -218,9 +254,27 @@ class BulkExportStore:
             excess = with_archives[
                 : max(0, len(with_archives) - BULK_EXPORT_MAX_RETAINED)
             ]
-            for operation_id in [*expired, *excess]:
+            oversize = self._over_bytes_locked(
+                with_archives[len(excess) :], max_retained_bytes
+            )
+            for operation_id in [*expired, *excess, *oversize]:
                 self._remove_locked(operation_id)
         remove_orphan_export_dirs(max_age_seconds)
+
+    def _over_bytes_locked(
+        self, retained: list[str], max_bytes: int | None
+    ) -> list[str]:
+        """Oldest exports to drop so the rest fit in ``max_bytes``; keeps the newest."""
+        if max_bytes is None:
+            return []
+        total = sum(self._exports[op_id].archive_bytes for op_id in retained)
+        dropped: list[str] = []
+        for operation_id in retained[:-1]:
+            if total <= max_bytes:
+                break
+            total -= self._exports[operation_id].archive_bytes
+            dropped.append(operation_id)
+        return dropped
 
     def clear(self) -> None:
         """Remove every export and archive (shutdown)."""

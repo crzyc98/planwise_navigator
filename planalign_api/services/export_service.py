@@ -880,7 +880,11 @@ class ExportService:
     def start_bulk_export(self, workspace_ids: List[str]) -> BulkExportStatus:
         """Register a pending bulk export and return its status."""
         self.bulk_exports.prune()
-        return self.bulk_exports.start(str(uuid.uuid4()), len(workspace_ids))
+        return self.bulk_exports.start(
+            str(uuid.uuid4()),
+            len(workspace_ids),
+            max_running=self.settings.max_concurrent_bulk_exports,
+        )
 
     def execute_bulk_export(
         self, operation_id: str, workspace_ids: List[str]
@@ -888,16 +892,22 @@ class ExportService:
         """Export each workspace into the operation's private directory.
 
         Returns None when the export was removed while it ran (shutdown).
+        The export is always marked finished, so it never keeps a slot.
         """
-        export_dir = self.bulk_exports.begin(operation_id)
-        succeeded = True
-        for workspace_id in workspace_ids:
-            result, archive = self._export_for_bulk(
-                operation_id, workspace_id, export_dir
-            )
-            succeeded = succeeded and result.status == ExportStatus.SUCCESS
-            self.bulk_exports.add_result(operation_id, result, archive)
-        return self.bulk_exports.finish(operation_id, succeeded)
+        cap = self.settings.bulk_export_max_retained_bytes
+        try:
+            export_dir = self.bulk_exports.begin(operation_id)
+            succeeded = True
+            for workspace_id in workspace_ids:
+                result, archive = self._export_for_bulk(
+                    operation_id, workspace_id, export_dir
+                )
+                succeeded = succeeded and result.status == ExportStatus.SUCCESS
+                self.bulk_exports.add_result(operation_id, result, archive)
+        except BaseException:
+            self.bulk_exports.finish(operation_id, False, max_retained_bytes=cap)
+            raise
+        return self.bulk_exports.finish(operation_id, succeeded, max_retained_bytes=cap)
 
     def _export_for_bulk(
         self, operation_id: str, workspace_id: str, export_dir: Path

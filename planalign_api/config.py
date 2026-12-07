@@ -141,12 +141,24 @@ class APISettings(BaseSettings):
     batch_operation_max_entries: int = Field(default=100, gt=0)
     bulk_import_operation_ttl_seconds: float = Field(default=3600.0, gt=0)
     bulk_import_operation_max_entries: int = Field(default=100, gt=0)
+    # Finished census roll-forward jobs (PLANALIGN_API_CENSUS_ROLLFORWARD_JOB_*).
+    census_rollforward_job_ttl_seconds: float = Field(
+        default=3600.0, gt=0, le=30 * 24 * 3600, allow_inf_nan=False
+    )
+    census_rollforward_job_max_entries: int = Field(default=100, gt=0)
     # Finished parameter fit/backtest jobs kept per workspace (#588). Running
     # jobs are never pruned.
     param_fit_max_jobs_per_workspace: int = Field(default=20, gt=0)
     # Parameter fits running at once (PLANALIGN_API_MAX_CONCURRENT_FITS). Fits
     # run no simulation, so they skip the simulation slot and get 429 past this.
     max_concurrent_fits: int = Field(default=2, ge=1)
+    # Bulk workspace exports running at once
+    # (PLANALIGN_API_MAX_CONCURRENT_BULK_EXPORTS); 429 past this.
+    max_concurrent_bulk_exports: int = Field(default=2, ge=1)
+    # Total size of finished bulk export archives kept for download
+    # (PLANALIGN_API_BULK_EXPORT_MAX_RETAINED_BYTES). Older exports are removed
+    # first; the newest finished export is always kept.
+    bulk_export_max_retained_bytes: int = Field(default=10 * 1024**3, gt=0)
 
     # Workspace import archive extraction limits (PLANALIGN_API_IMPORT_MAX_*)
     import_max_unpacked_bytes: int = Field(default=10 * 1024 * 1024 * 1024, gt=0)

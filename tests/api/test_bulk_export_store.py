@@ -20,6 +20,7 @@ from planalign_api.services import bulk_export_store as store_module
 from planalign_api.services.bulk_export_store import (
     BULK_EXPORT_DIR_PREFIX,
     BULK_EXPORT_MAX_AGE_SECONDS,
+    BulkExportBusyError,
     BulkExportStore,
     DeleteOutcome,
 )
@@ -51,7 +52,11 @@ def private_tmp(tmp_path: Path, monkeypatch) -> Path:
 
 
 def _finished_export(
-    store: BulkExportStore, operation_id: str, *, with_archive: bool = True
+    store: BulkExportStore,
+    operation_id: str,
+    *,
+    with_archive: bool = True,
+    max_retained_bytes: int | None = None,
 ) -> Path:
     store.start(operation_id, 1)
     export_dir = store.begin(operation_id)
@@ -61,7 +66,7 @@ def _finished_export(
     status = ExportStatus.SUCCESS if with_archive else ExportStatus.FAILED
     result = ExportResult(workspace_id="ws", workspace_name="WS", status=status)
     store.add_result(operation_id, result, archive)
-    store.finish(operation_id, with_archive)
+    store.finish(operation_id, with_archive, max_retained_bytes=max_retained_bytes)
     return export_dir
 
 
@@ -131,6 +136,41 @@ def test_failed_exports_without_archives_do_not_evict_good_ones(
     assert all(directory.exists() for directory in good)
     assert store.status("good0") is not None
     assert store.status("failed4") is not None
+
+
+def test_start_refuses_past_the_running_cap(private_tmp) -> None:
+    store = BulkExportStore()
+    store.start("first", 1, max_running=1)
+
+    with pytest.raises(BulkExportBusyError, match="Too many bulk exports"):
+        store.start("second", 1, max_running=1)
+
+    store.begin("first")
+    store.finish("first", False)
+    assert store.start("second", 1, max_running=1).operation_id == "second"
+
+
+def test_byte_cap_removes_oldest_finished_exports(private_tmp) -> None:
+    store = BulkExportStore(clock=_Clock())
+    archive_bytes = len(b"7z-data")
+
+    dirs = [
+        _finished_export(store, f"op{index}", max_retained_bytes=2 * archive_bytes)
+        for index in range(3)
+    ]
+
+    assert not dirs[0].exists()
+    assert set(store._exports) == {"op1", "op2"}
+
+
+def test_byte_cap_keeps_the_newest_export_even_when_larger(private_tmp) -> None:
+    store = BulkExportStore(clock=_Clock())
+    old = _finished_export(store, "old", max_retained_bytes=1)
+    new = _finished_export(store, "new", max_retained_bytes=1)
+
+    assert not old.exists()
+    assert new.exists()
+    assert set(store._exports) == {"new"}
 
 
 def test_open_archive_survives_delete_and_missing_files_are_none(
@@ -286,6 +326,29 @@ def test_delete_running_export_is_409(client_factory, private_tmp) -> None:
     ).status_code == 404
 
 
+def test_bulk_export_past_the_running_cap_is_429(client_factory, private_tmp) -> None:
+    client = client_factory(None)
+    workspace_id = _workspace(client, "Busy")
+    api_config.settings.max_concurrent_bulk_exports = 1
+    assert client.get("/api/workspaces/bulk-export/none").status_code == 404
+    root = api_config.settings.workspaces_root.resolve()
+    service = workspaces_router._export_services[root]
+    pending = service.start_bulk_export([workspace_id])
+
+    response = client.post(
+        "/api/workspaces/bulk-export", json={"workspace_ids": [workspace_id]}
+    )
+
+    assert response.status_code == 429
+    assert "Too many bulk exports" in response.json()["detail"]
+    service.bulk_exports.begin(pending.operation_id)
+    service.bulk_exports.finish(pending.operation_id, False)
+    retried = client.post(
+        "/api/workspaces/bulk-export", json={"workspace_ids": [workspace_id]}
+    )
+    assert retried.status_code == 200
+
+
 def test_periodic_pruning_runs_without_requests(monkeypatch) -> None:
     calls: list[int] = []
 
@@ -338,3 +401,64 @@ def test_service_prunes_expired_exports(private_tmp, tmp_path) -> None:
 
     assert service.get_bulk_export_status(started.operation_id) is None
     assert not list(private_tmp.glob(f"{BULK_EXPORT_DIR_PREFIX}*"))
+
+
+def _one_slot_service(tmp_path: Path) -> tuple[ExportService, str]:
+    storage = WorkspaceStorage(tmp_path / "workspaces")
+    workspace = storage.create_workspace(
+        SimpleNamespace(name="Slots", description="", base_config={}),  # type: ignore[arg-type]
+        {},
+    )
+    settings = api_config.APISettings(
+        workspaces_root=tmp_path / "workspaces", max_concurrent_bulk_exports=1
+    )
+    return ExportService(storage, settings), workspace.id
+
+
+def test_failure_before_the_directory_exists_frees_the_slot(
+    private_tmp, tmp_path, monkeypatch
+) -> None:
+    service, workspace_id = _one_slot_service(tmp_path)
+
+    def no_space() -> Path:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(store_module, "_new_export_dir", no_space)
+    started = service.start_bulk_export([workspace_id])
+    with pytest.raises(OSError):
+        service.execute_bulk_export(started.operation_id, [workspace_id])
+
+    status = service.get_bulk_export_status(started.operation_id)
+    assert status is not None and status.status.value == "failed"
+    assert service.start_bulk_export([workspace_id]).status.value == "pending"
+
+
+def test_failure_while_recording_a_result_frees_the_slot(
+    private_tmp, tmp_path, monkeypatch
+) -> None:
+    service, workspace_id = _one_slot_service(tmp_path)
+
+    def broken(*_args: object) -> None:
+        raise RuntimeError("recording failed")
+
+    monkeypatch.setattr(service.bulk_exports, "add_result", broken)
+    started = service.start_bulk_export([workspace_id])
+    with pytest.raises(RuntimeError):
+        service.execute_bulk_export(started.operation_id, [workspace_id])
+
+    assert not list(private_tmp.glob(f"{BULK_EXPORT_DIR_PREFIX}*"))
+    assert service.start_bulk_export([workspace_id]).status.value == "pending"
+
+
+def test_missing_archive_is_recorded_without_a_download(private_tmp) -> None:
+    store = BulkExportStore()
+    store.start("op", 1)
+    export_dir = store.begin("op")
+    result = ExportResult(
+        workspace_id="ws", workspace_name="WS", status=ExportStatus.SUCCESS
+    )
+
+    store.add_result("op", result, export_dir / "never-written.7z")
+
+    assert store.open_archive("op", "ws") is None
+    assert store._exports["op"].archive_bytes == 0

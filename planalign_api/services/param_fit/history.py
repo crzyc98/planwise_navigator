@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
@@ -35,6 +36,7 @@ from planalign_fit.snapshots import (
 )
 
 from ..client_paths import redact_server_paths
+from ..upload_stream import is_upload_temp_file, remove_stale_upload_files
 from ...models.param_fit import HistorySet, SnapshotInfo, SplitOption, SplitPreview
 
 logger = logging.getLogger(__name__)
@@ -51,8 +53,11 @@ class HistoryError(ValueError):
 
 @dataclass(frozen=True)
 class UploadedFile:
+    """One uploaded snapshot, written by the caller to ``path`` in
+    ``HistoryStore.upload_dir``; ``create`` moves it into the new set."""
+
     filename: str
-    content: bytes
+    path: Path
 
 
 class HistoryStore:
@@ -67,6 +72,16 @@ class HistoryStore:
     def files_dir(self, workspace_id: str, history_id: str) -> Path:
         return self.root(workspace_id) / history_id / FILES_DIRNAME
 
+    def upload_dir(self, workspace_id: str) -> Path:
+        """Where uploads are streamed, beside the sets they become.
+
+        Leftovers from interrupted uploads are removed here first.
+        """
+        root = self.root(workspace_id)
+        root.mkdir(parents=True, exist_ok=True)
+        remove_stale_upload_files(root)
+        return root
+
     def create(self, workspace_id: str, files: Sequence[UploadedFile]) -> HistorySet:
         """Validate and persist an upload; nothing is kept if it is invalid."""
         names = _safe_names(files)
@@ -77,7 +92,7 @@ class HistoryStore:
             files_dir = staging / FILES_DIRNAME
             files_dir.mkdir()
             for name, upload in zip(names, files):
-                (files_dir / name).write_bytes(upload.content)
+                os.replace(upload.path, files_dir / name)
             snapshot_set = _load(files_dir)
             created_at = datetime.now(timezone.utc)
             record = {"history_id": history_id, "created_at": created_at.isoformat()}
@@ -102,7 +117,7 @@ class HistoryStore:
             return []
         found: list[HistorySet] = []
         for entry in root.iterdir():
-            if entry.name.startswith("."):
+            if entry.name.startswith(".") or is_upload_temp_file(entry):
                 continue
             try:
                 history = self.get(workspace_id, entry.name)

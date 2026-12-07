@@ -9,7 +9,9 @@ listed, so switching back is "Use as Census".
 
 Jobs take a simulation slot first, so they wait behind running simulations
 like any other run. Job state lives in memory; a restart forgets it, and the
-bridge census is only activated once the job has finished.
+bridge census is only activated once the job has finished. Finished jobs
+are forgotten after ``census_rollforward_job_ttl_seconds``, oldest first past
+``census_rollforward_job_max_entries``; queued and running jobs are kept.
 """
 
 import logging
@@ -18,12 +20,13 @@ import sys
 import threading
 import uuid
 from collections import deque
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional
 
 import duckdb
 
+from ..config import get_settings
 from ..models.census_rollforward import (
     CensusStatus,
     RollForwardJob,
@@ -53,6 +56,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 _jobs: Dict[str, RollForwardJob] = {}
 _lock = threading.Lock()
+_ACTIVE = ("queued", "running")
 
 
 class RollForwardUnavailable(Exception):
@@ -96,8 +100,7 @@ def active_job(workspace_id: str) -> Optional[RollForwardJob]:
             (
                 job
                 for job in _jobs.values()
-                if job.workspace_id == workspace_id
-                and job.status in ("queued", "running")
+                if job.workspace_id == workspace_id and job.status in _ACTIVE
             ),
             None,
         )
@@ -126,8 +129,9 @@ def start_job(storage: WorkspaceStorage, workspace_id: str) -> RollForwardJob:
         submitted_at=datetime.now(timezone.utc),
     )
     with _lock:
+        _prune_finished_locked()
         if any(
-            j.workspace_id == workspace_id and j.status in ("queued", "running")
+            j.workspace_id == workspace_id and j.status in _ACTIVE
             for j in _jobs.values()
         ):
             raise RollForwardUnavailable("A roll-forward is already running")
@@ -176,7 +180,29 @@ def _update(job_id: str, **changes: Any) -> RollForwardJob:
     with _lock:
         job = _jobs[job_id].model_copy(update=changes)
         _jobs[job_id] = job
+        _prune_finished_locked()
     return job
+
+
+def _prune_finished_locked() -> None:
+    """Forget expired finished jobs, then the oldest past the cap (holds _lock)."""
+    settings = get_settings()
+    cutoff = datetime.now(timezone.utc) - timedelta(
+        seconds=settings.census_rollforward_job_ttl_seconds
+    )
+    finished = sorted(
+        (job for job in _jobs.values() if job.status not in _ACTIVE),
+        key=_finished_at,
+    )
+    kept = [job for job in finished if _finished_at(job) >= cutoff]
+    excess = max(0, len(kept) - settings.census_rollforward_job_max_entries)
+    dropped = [job for job in finished if _finished_at(job) < cutoff] + kept[:excess]
+    for job in dropped:
+        del _jobs[job.id]
+
+
+def _finished_at(job: RollForwardJob) -> datetime:
+    return job.completed_at or job.submitted_at
 
 
 def _workspace_config(storage: WorkspaceStorage, workspace_id: str) -> Dict[str, Any]:
