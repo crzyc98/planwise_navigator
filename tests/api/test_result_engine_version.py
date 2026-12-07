@@ -42,14 +42,20 @@ def _published_scenario(tmp_path, engine_version: str | None) -> tuple[str, str]
     [
         ("3.1.0", "minor"),
         ("2.9.9", "major"),
-        (__version__, None),
+        ("3.8.0", None),
         ("99.0.0", None),
         ("not-a-version", None),
         (None, None),
     ],
 )
 def test_engine_version_gap(result: str | None, gap: str | None) -> None:
-    assert engine_version_gap(result) == gap
+    # A fixed running version, so a release never changes the expected gaps.
+    assert engine_version_gap(result, running_version="3.8.0") == gap
+
+
+def test_running_version_defaults_to_this_release() -> None:
+    assert engine_version_gap(__version__) is None
+    assert engine_version_gap("0.9.0") == "major"
 
 
 def test_patch_gap() -> None:
@@ -59,7 +65,7 @@ def test_patch_gap() -> None:
 def test_scenario_list_reports_older_result_without_opening_databases(
     tmp_path, client_factory, monkeypatch
 ) -> None:
-    workspace_id, scenario_id = _published_scenario(tmp_path, "3.1.0")
+    workspace_id, scenario_id = _published_scenario(tmp_path, "0.9.0")
     client = client_factory(None)
 
     def no_connect(*_args: object, **_kwargs: object) -> None:
@@ -70,8 +76,8 @@ def test_scenario_list_reports_older_result_without_opening_databases(
     detail = client.get(f"/api/workspaces/{workspace_id}/scenarios/{scenario_id}")
 
     for scenario in (listed, detail.json()):
-        assert scenario["result_engine_version"] == "3.1.0"
-        assert scenario["result_engine_version_gap"] == "minor"
+        assert scenario["result_engine_version"] == "0.9.0"
+        assert scenario["result_engine_version_gap"] == "major"
 
 
 def test_current_version_is_reported_without_a_gap_or_database_open(
