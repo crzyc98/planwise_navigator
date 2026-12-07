@@ -8,6 +8,8 @@ with enterprise-grade observability features.
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, Optional
 
+from planalign_core.path_ids import require_path_id
+
 from .logger import get_logger
 from .performance_monitor import PerformanceMetrics, PerformanceMonitor
 from .run_summary import RunSummaryGenerator
@@ -33,7 +35,10 @@ class ObservabilityManager:
             run_id: Unique identifier for this simulation run. Generated if not provided.
             log_level: Minimum log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
         """
-        # Initialize core components
+        # The run id names the run's artifact folder; check it before any
+        # log file is opened.
+        if run_id is not None:
+            require_path_id(run_id, label="Run id")
         self.logger = get_logger(run_id=run_id, log_level=log_level)
         self.performance_monitor = PerformanceMonitor(self.logger)
         self.run_summary = RunSummaryGenerator(

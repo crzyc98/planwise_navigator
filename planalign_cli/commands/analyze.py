@@ -214,7 +214,7 @@ def analyze_scenario(
             if export == "json":
                 console.print_json(data=report.model_dump(mode="json"))
             elif export in {"html", "pdf", "pptx"}:
-                output = Path(f"{scenario_name}-analysis.{export}")
+                output = report_filename(scenario_name, export)
                 render_report(report, output, export)
                 console.print(f"Report written to {output}")
             else:
@@ -242,6 +242,19 @@ def analyze_scenario(
     except Exception as e:
         show_error_message(f"Scenario analysis failed: {e}")
         raise typer.Exit(1)
+
+
+_UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def report_filename(scenario_name: str, extension: str) -> Path:
+    """A single plain file name in the current folder for a scenario report.
+
+    Characters outside letters, digits, ``.``, ``_`` and ``-`` become ``_``;
+    the report itself still shows the scenario's real name.
+    """
+    stem = _UNSAFE_FILENAME_CHARS.sub("_", scenario_name)[:64].strip(".")
+    return Path(f"{stem or 'scenario'}-analysis.{extension}")
 
 
 def _fmt(value: Optional[float], pattern: str) -> str:

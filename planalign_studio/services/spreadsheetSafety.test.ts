@@ -1,23 +1,23 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { csvCell, neutralizeFormula, tsvCell } from './spreadsheetSafety';
 
-describe('neutralizeFormula', () => {
-  it.each([
-    ['=1+1', "'=1+1"],
-    ['=HYPERLINK("http://example.invalid","x")', '\'=HYPERLINK("http://example.invalid","x")'],
-    ['+SUM(A1:A2)', "'+SUM(A1:A2)"],
-    ['-1+1', "'-1+1"],
-    ['@SUM(A1)', "'@SUM(A1)"],
-    ['\t=1+1', "'\t=1+1"],
-    ['\r=1+1', "'\r=1+1"],
-  ])('prefixes formula trigger %j', (input, expected) => {
-    expect(neutralizeFormula(input)).toBe(expected);
-  });
+interface SharedCase {
+  name: string;
+  input: string;
+  expected: string;
+}
 
-  it('leaves ordinary text untouched', () => {
-    expect(neutralizeFormula('')).toBe('');
-    expect(neutralizeFormula('Baseline')).toBe('Baseline');
-    expect(neutralizeFormula('a=b')).toBe('a=b');
+// The same cases the Python helper test reads (tests/unit/test_spreadsheet_safety.py).
+const SHARED_CASES = (JSON.parse(readFileSync(
+  fileURLToPath(new URL('../../tests/fixtures/spreadsheet_safety_cases.json', import.meta.url)),
+  'utf8',
+)) as { cases: SharedCase[] }).cases;
+
+describe('neutralizeFormula', () => {
+  it.each(SHARED_CASES)('$name', ({ input, expected }) => {
+    expect(neutralizeFormula(input)).toBe(expected);
   });
 });
 
@@ -59,5 +59,7 @@ describe('tsvCell', () => {
     expect(tsvCell('a,b')).toBe('a,b');
     expect(tsvCell('a\tb')).toBe('"a\tb"');
     expect(tsvCell('\t=1+1')).toBe('"\'\t=1+1"');
+    expect(tsvCell('  =1+1')).toBe("'  =1+1");
+    expect(tsvCell('\n=1+1')).toBe('"\'\n=1+1"');
   });
 });

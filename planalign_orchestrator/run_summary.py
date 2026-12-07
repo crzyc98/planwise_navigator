@@ -18,6 +18,12 @@ from planalign_core.constants import (
     KEY_WARNINGS,
     STATUS_RUNNING,
 )
+from planalign_core.path_ids import (
+    child_path,
+    replace_file_text,
+    require_path_id,
+)
+
 from .logger import ProductionLogger
 from .performance_monitor import PerformanceMonitor
 
@@ -94,11 +100,12 @@ class RunSummaryGenerator:
         Initialize run summary generator
 
         Args:
-            run_id: Unique identifier for this simulation run
+            run_id: Unique identifier for this simulation run; it names the
+                run's artifact directory, so it must be a valid path id
             logger: ProductionLogger instance for logging
             performance_monitor: Optional PerformanceMonitor for metrics
         """
-        self.run_id = run_id
+        self.run_id = require_path_id(run_id, label="Run id")
         self.prod_logger = logger
         self.performance_monitor = performance_monitor
         self.metadata = RunMetadata(run_id=run_id, start_time=datetime.now())
@@ -356,28 +363,28 @@ class RunSummaryGenerator:
         """Save summary artifacts to disk"""
         # Create run-specific artifact directory
         runs_root = Path("var/artifacts/runs")
-        artifacts_dir = runs_root / self.run_id
+        artifacts_dir = child_path(runs_root, self.run_id, label="Run id")
         artifacts_dir.mkdir(parents=True, exist_ok=True)
         self._prune_old_run_artifacts(runs_root)
 
-        # Save complete summary as JSON
-        with open(artifacts_dir / "summary.json", "w") as f:
-            json.dump(summary, f, indent=2, ensure_ascii=False)
-
-        # Save errors separately if any exist
+        # Each file replaces whatever is at its path rather than writing into it.
+        documents: Dict[str, str] = {
+            "summary.json": json.dumps(summary, indent=2, ensure_ascii=False)
+        }
         if self.errors:
-            with open(artifacts_dir / "errors.json", "w") as f:
-                json.dump([error.to_dict() for error in self.errors], f, indent=2)
-
-        # Save warnings separately if any exist
+            documents["errors.json"] = json.dumps(
+                [error.to_dict() for error in self.errors], indent=2
+            )
         if self.warnings:
-            with open(artifacts_dir / "warnings.json", "w") as f:
-                json.dump([warning.to_dict() for warning in self.warnings], f, indent=2)
-
-        # Save performance metrics if available
+            documents["warnings.json"] = json.dumps(
+                [warning.to_dict() for warning in self.warnings], indent=2
+            )
         if self.performance_monitor:
-            with open(artifacts_dir / "performance.json", "w") as f:
-                json.dump(self.performance_monitor.get_metrics(), f, indent=2)
+            documents["performance.json"] = json.dumps(
+                self.performance_monitor.get_metrics(), indent=2
+            )
+        for name, text in documents.items():
+            replace_file_text(artifacts_dir / name, text)
 
         self.prod_logger.info(
             "Summary artifacts saved", artifacts_directory=str(artifacts_dir)
