@@ -10,6 +10,7 @@ Target: 15-25% performance improvement through monitoring and optimization.
 
 import json
 import logging
+import os
 import time
 from datetime import datetime
 from enum import Enum
@@ -467,14 +468,16 @@ class DuckDBPerformanceMonitor:
 
     def _get_disk_usage(self) -> int:
         """Get disk usage for database directory"""
-        try:
-            return sum(
-                f.stat().st_size
-                for f in self.database_path.parent.rglob("*")
-                if f.is_file()
-            )
-        except Exception:
-            return 0
+        total = 0
+        # os.walk skips a folder that disappears mid-walk, e.g. a DuckDB spill
+        # folder; a file removed after it was listed is skipped below.
+        for dirpath, _dirnames, filenames in os.walk(self.database_path.parent):
+            for filename in filenames:
+                try:
+                    total += os.stat(os.path.join(dirpath, filename)).st_size
+                except OSError:
+                    continue
+        return total
 
     def _get_database_size(self) -> int:
         """Get current database file size"""
