@@ -2,7 +2,7 @@
 
 **An enterprise-grade, on-premises workforce and DC-plan simulation platform with immutable event sourcing — built on DuckDB, dbt, FastAPI, and React.**
 
-Current version: **3.0.0** ("Plan Design & Evidence") — see [_version.py](_version.py) and [CHANGELOG.md](CHANGELOG.md).
+The current version is in [_version.py](_version.py); release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Overview
 
