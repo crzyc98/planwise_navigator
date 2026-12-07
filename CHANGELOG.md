@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A workspace or scenario whose promotion hazard numbers were saved as text (for example `base_rate: "0.02"` in a hand-edited or older workspace) now reads them as numbers. Before, Studio's hazard page showed the built-in defaults instead of the workspace's values, saving any setting was refused, and runs could not start until every such value was retyped. The next save stores them as numbers.
+- Applying a calibration no longer leaves the workspace or its other scenarios unable to run or save (#1398). The solved hire pay is now written only where "Use these ranges for existing staff too" is on under New Hire, and the calibration panel lists where it was left out; everything else is still applied. A scenario already stuck this way can be fixed by saving any edit with that setting off, which clears its hire pay ratio, and the error message now says so.
 
 ## [4.0.0] - 2026-12-07
 

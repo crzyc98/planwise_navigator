@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { baselineScenarioId, changedTerminationRates, costSummary, withSharedPayScale, growthMetricSettings, horizonSummaryLines, isMissingRunError, percentRate, percentText, ratePercent, snapRate, stepRate, typedPercentToRate, searchLimitsError, searchInputLines, searchLimitNotes } from './calibrationScenario';
+import { applyNotes, baselineScenarioId, changedTerminationRates, costSummary, withSharedPayScale, growthMetricSettings, horizonSummaryLines, isMissingRunError, percentRate, percentText, ratePercent, snapRate, stepRate, typedPercentToRate, searchLimitsError, searchInputLines, searchLimitNotes } from './calibrationScenario';
 import { ApiError } from '../services/api';
 import CalibrationPanel from './CalibrationPanel';
 
@@ -266,5 +266,21 @@ describe('search input lines', () => {
   it('leaves out dials a raises-only search does not use', () => {
     expect(searchInputLines({ search_mode: 'levers', tolerance_pct: 0.1, max_iterations: 4 }))
       .toEqual(['Tolerance ±0.10pp, up to 4 runs.']);
+  });
+});
+
+describe('apply notes (#1398)', () => {
+  it('labels each note with the workspace or the scenario name', () => {
+    const result = {
+      workspace_updated: true, total_applied: 2, total_failed: 0, workspace_note: 'Left out hire pay.',
+      scenarios: [
+        { scenario_id: 'a', success: true, error: null, note: null },
+        { scenario_id: 'b', success: true, error: null, note: 'Left out hire pay.' },
+      ],
+    };
+    expect(applyNotes(result, [{ id: 'a', name: 'Baseline' }, { id: 'b', name: 'Growth' }])).toEqual([
+      'Workspace settings: Left out hire pay.',
+      'Growth: Left out hire pay.',
+    ]);
   });
 });

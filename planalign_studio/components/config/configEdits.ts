@@ -110,3 +110,16 @@ export function synchronizeCompensationAliases(
   if (isObject(result.compensation)) result.compensation = comp;
   return result;
 }
+
+/**
+ * A hire pay ratio is only valid with the shared pay scale. Saving with the scale
+ * off removes any stored ratio, even one the before/after diff can't see (#1398).
+ */
+export function dropHirePayRatioWithoutSharedScale(config: ConfigObject, after: ConfigObject): ConfigObject {
+  const draft = isObject(after.new_hire) ? after.new_hire : {};
+  const stored = isObject(config.new_hire) ? config.new_hire : {};
+  if (draft.shared_pay_scale !== false || stored.hire_pay_ratio == null) return config;
+  const newHire = { ...stored };
+  delete newHire.hire_pay_ratio;
+  return { ...config, new_hire: newHire };
+}

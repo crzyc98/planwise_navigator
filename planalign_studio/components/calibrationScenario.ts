@@ -1,9 +1,19 @@
-import { ApiError, type AutoCalibrationOutcome, type Scenario } from '../services/api';
+import { ApiError, type AutoCalibrationOutcome, type CalibrationApplyResult, type Scenario } from '../services/api';
 
 /** Prefer the exact Baseline name; accept capitalization/spacing differences. */
 export function baselineScenarioId(scenarios: { id: string; name: string }[]): string | null {
   return (scenarios.find(scenario => scenario.name === 'Baseline')
     ?? scenarios.find(scenario => scenario.name.trim().toLowerCase() === 'baseline'))?.id ?? null;
+}
+
+/** Apply's notes on what it left out, each labeled with where it applies (#1398). */
+export function applyNotes(result: CalibrationApplyResult, scenarios: { id: string; name: string }[]): string[] {
+  const names = new Map(scenarios.map(scenario => [scenario.id, scenario.name]));
+  const notes = result.workspace_note ? [`Workspace settings: ${result.workspace_note}`] : [];
+  for (const outcome of result.scenarios) {
+    if (outcome.note) notes.push(`${names.get(outcome.scenario_id) ?? 'A scenario'}: ${outcome.note}`);
+  }
+  return notes;
 }
 
 /** The 409 the API returns when the target scenario has no matching completed run. */

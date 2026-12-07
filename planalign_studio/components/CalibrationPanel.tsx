@@ -34,7 +34,7 @@ import { extractCensusPath } from './config/ConfigContext';
 import { MAX_NEW_HIRE_SCALE, MIN_SEARCH_SCALE } from './config/constants';
 import { RateSliderRow, typedRatesReady, type RateSlider } from './CalibrationRateSlider';
 import { useChartTheme } from '../hooks/useChartTheme';
-import { baselineScenarioId, changedTerminationRates, costSummary, growthMetricSettings, horizonSummaryLines, isMissingRunError, percentRate, percentText, ratePercent, searchInputLines, searchLimitsError, searchLimitNotes, withSharedPayScale, type SearchLimits, type GrowthMetric, type SolveMode, type TerminationRates } from './calibrationScenario';
+import { applyNotes, baselineScenarioId, changedTerminationRates, costSummary, growthMetricSettings, horizonSummaryLines, isMissingRunError, percentRate, percentText, ratePercent, searchInputLines, searchLimitsError, searchLimitNotes, withSharedPayScale, type SearchLimits, type GrowthMetric, type SolveMode, type TerminationRates } from './calibrationScenario';
 
 interface CalibrationOutletContext {
   activeWorkspace: Workspace | null;
@@ -592,6 +592,7 @@ export default function CalibrationPanel() {
     setAutoContext(null);
     setResults([]);
     setApplyStatus('idle');
+    setApplyNoteLines([]);
     if (!resumeRunId) setRunLimits({ scaleMax, salaryGrowthMaxPct });
     try {
       // Scale mode NEVER silently falls back: derive the census ranges
@@ -726,14 +727,17 @@ export default function CalibrationPanel() {
   const [applyStatus, setApplyStatus] = useState<'idle' | 'applying' | 'applied' | 'error'>('idle');
   const [applyError, setApplyError] = useState<string | null>(null);
   const [applySummary, setApplySummary] = useState<string | null>(null);
+  const [applyNoteLines, setApplyNoteLines] = useState<string[]>([]);
 
   const handleApplyToWorkspace = async () => {
     if (!activeWorkspace?.id || !autoOutcome || !autoContext) return;
     setApplyStatus('applying');
     setApplyError(null);
     setApplySummary(null);
+    setApplyNoteLines([]);
     try {
       const result = await applyCalibrationCandidate(autoContext, autoOutcome);
+      setApplyNoteLines(applyNotes(result, scenarios));
       const applied = result.total_applied;
       const failed = result.total_failed;
       setApplySummary(
@@ -1061,6 +1065,11 @@ export default function CalibrationPanel() {
                 <span className="text-xs text-danger-ink">{applyError}</span>
               )}
             </div>
+            {applyNoteLines.length > 0 && (
+              <ul className="list-disc pl-5 text-xs text-ink-muted">
+                {applyNoteLines.map(line => <li key={line}>{line}</li>)}
+              </ul>
+            )}
             <p className="text-xs text-ink-muted">
               Writes the solved raises and hire pay and both growth targets into the workspace
               and every scenario, leaving their other settings alone. Termination rates and

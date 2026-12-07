@@ -4,7 +4,9 @@ import type { FormData, DeferralSegmentKey, VoluntaryDeferralBaseRates } from '.
 import { DEFERRAL_AGE_SEGMENTS, DEFERRAL_INCOME_SEGMENTS } from './types';
 import { DEFAULT_FORM_DATA } from './constants';
 import { buildConfigPayload } from './buildConfigPayload';
-import { applyConfigEdits, preserveDisplayedMatchEligibility, synchronizeCompensationAliases } from './configEdits';
+import {
+  applyConfigEdits, dropHirePayRatioWithoutSharedScale, preserveDisplayedMatchEligibility, synchronizeCompensationAliases,
+} from './configEdits';
 import { applyResolvedFormData } from './resolvedFormData';
 import { participantBehaviorFormFields, validateBelowDefaultSettings, validateEasyEnrollSettings, validateDeferralRateChangeSettings } from './participantBehaviorConfig';
 import { validateNumericInputs } from './NumericInput';
@@ -156,8 +158,11 @@ function mapNewHireFields(cfg: any, prev: FormData): Partial<FormData> {
     newHireStrategy: cfg.new_hire?.strategy || prev.newHireStrategy,
     targetPercentile: cfg.new_hire?.target_percentile ?? prev.targetPercentile,
     newHireCompVariance: cfg.new_hire?.compensation_variance_percent ?? prev.newHireCompVariance,
-    sharedPayScale: cfg.new_hire?.shared_pay_scale === true,
-    hirePayRatioPercent: typeof cfg.new_hire?.hire_pay_ratio === 'number' ? cfg.new_hire.hire_pay_ratio * 100 : null,
+    sharedPayScale: cfg.new_hire && 'shared_pay_scale' in cfg.new_hire
+      ? cfg.new_hire.shared_pay_scale === true : prev.sharedPayScale,
+    hirePayRatioPercent: cfg.new_hire && 'hire_pay_ratio' in cfg.new_hire
+      ? (typeof cfg.new_hire.hire_pay_ratio === 'number' ? cfg.new_hire.hire_pay_ratio * 100 : null)
+      : prev.hirePayRatioPercent,
     newHireSalaryGrowthPercent: (cfg.new_hire?.salary_growth_rate ?? 0) * 100,
     newHireAgeDistribution: cfg.new_hire?.age_distribution
       ? cfg.new_hire.age_distribution.map((d: any, idx: number) => ({
@@ -513,7 +518,7 @@ export function draftFromBaseline(
   const after = buildConfigPayload(current.form, current.promotionHazardConfig, current.bandConfig, target);
   const edited = applyConfigEdits(baseline.config, before, after) as Record<string, any>;
   const withEligibility = preserveDisplayedMatchEligibility(edited, before, after, variables);
-  return synchronizeCompensationAliases(withEligibility, before, after);
+  return dropHirePayRatioWithoutSharedScale(synchronizeCompensationAliases(withEligibility, before, after), after);
 }
 
 /** Seed configs (promotion hazard, bands) from a scenario's merged config. */
