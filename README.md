@@ -31,9 +31,9 @@ Plan sponsors and their advisors use it to estimate the multi-year financial imp
 | **Storage** | DuckDB | 2.x | Immutable event store; in-process OLAP engine |
 | **Transformation** | dbt-core | 1.x | SQL-based data modeling and testing |
 | **Adapter** | dbt-duckdb | 1.x | Stable DuckDB integration |
-| **Orchestration** | planalign_orchestrator | 3.8.0 | Staged multi-year pipeline execution |
-| **CLI** | planalign (Rich + Typer) | 3.8.0 | Terminal interface with progress tracking |
-| **Web Studio** | FastAPI + React/Vite | 3.8.0 | Web-based scenario management |
+| **Orchestration** | planalign_orchestrator | 4.0.0 | Staged multi-year pipeline execution |
+| **CLI** | planalign (Rich + Typer) | 4.0.0 | Terminal interface with progress tracking |
+| **Web Studio** | FastAPI + React/Vite | 4.0.0 | Web-based scenario management |
 | **Frontend Styling** | Tailwind CSS | 4.x | Bundled via `@tailwindcss/vite` — never CDN |
 | **Configuration** | Pydantic | 2.x | Type-safe parameter management |
 | **Python** | CPython | 3.12 | Version CI tests against |
