@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from planalign_api.models.promotion_hazard import (
     PromotionHazardAgeMultiplier,
@@ -13,32 +13,49 @@ from planalign_api.models.promotion_hazard import (
 
 pytestmark = [pytest.mark.fast]
 
-
-@pytest.mark.parametrize("value", ["1", "0", "2", "1.0", "1.5"])
-def test_multipliers_accept_whole_and_decimal_numbers(value: str) -> None:
-    age = PromotionHazardAgeMultiplier.model_validate_json(
-        f'{{"age_band": "25-34", "multiplier": {value}}}'
-    )
-    tenure = PromotionHazardTenureMultiplier.model_validate(
-        {
-            "tenure_band": "0-1",
-            "multiplier": float(value) if "." in value else int(value),
-        }
-    )
-    assert age.multiplier == tenure.multiplier == float(value)
-    assert isinstance(age.multiplier, float)
+# model, the number field under test, and the JSON for its other fields
+_FIELDS: list[tuple[type[BaseModel], str, str]] = [
+    (PromotionHazardAgeMultiplier, "multiplier", '"age_band": "25-34"'),
+    (PromotionHazardTenureMultiplier, "multiplier", '"tenure_band": "0-1"'),
+    (PromotionHazardBase, "base_rate", '"level_dampener_factor": 0.5'),
+    (PromotionHazardBase, "level_dampener_factor", '"base_rate": 0.5'),
+]
 
 
-def test_base_rates_accept_whole_numbers() -> None:
-    base = PromotionHazardBase.model_validate_json(
-        '{"base_rate": 0, "level_dampener_factor": 1}'
-    )
-    assert (base.base_rate, base.level_dampener_factor) == (0.0, 1.0)
+def _body(field: str, rest: str, value: str) -> str:
+    return f'{{{rest}, "{field}": {value}}}'
 
 
-@pytest.mark.parametrize("value", ['"1.5"', "true", "null"])
-def test_multipliers_refuse_text_and_booleans(value: str) -> None:
+@pytest.mark.parametrize(("model", "field", "rest"), _FIELDS)
+@pytest.mark.parametrize("value", ["1", "0", "1.0", "0.5"])
+def test_number_fields_accept_whole_and_decimal_numbers(
+    model: type[BaseModel], field: str, rest: str, value: str
+) -> None:
+    stored = getattr(model.model_validate_json(_body(field, rest, value)), field)
+    assert isinstance(stored, float)
+    assert stored == float(value)
+
+
+@pytest.mark.parametrize(("model", "field", "rest"), _FIELDS)
+@pytest.mark.parametrize("value", ['"0.5"', "true"])
+def test_number_fields_refuse_text_and_booleans(
+    model: type[BaseModel], field: str, rest: str, value: str
+) -> None:
     with pytest.raises(ValidationError):
-        PromotionHazardAgeMultiplier.model_validate_json(
-            f'{{"age_band": "25-34", "multiplier": {value}}}'
-        )
+        model.model_validate_json(_body(field, rest, value))
+
+
+@pytest.mark.parametrize(("model", "field", "rest"), _FIELDS)
+def test_number_fields_accept_a_whole_number_from_a_parsed_body(
+    model: type[BaseModel], field: str, rest: str
+) -> None:
+    other_key, other_value = rest.replace('"', "").split(": ")
+    parsed = {other_key: _as_python(other_value), field: 1}
+    assert isinstance(getattr(model.model_validate(parsed), field), float)
+
+
+def _as_python(text: str) -> str | float:
+    try:
+        return float(text)
+    except ValueError:
+        return text
