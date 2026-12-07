@@ -13,7 +13,7 @@ dependencies = [
     # Engine bump (#705 phase 2, 2026-09-21) -- see requirements.txt for
     # rationale and SECURITY.md for the advisories this clears.
     "duckdb==2.0.1",
-    "dbt-core==1.12.7",
+    "dbt-core==1.12.8",
     "dbt-duckdb==1.11.1",
     "pydantic==2.14.4",
     "python-dotenv>=1.0.0",
