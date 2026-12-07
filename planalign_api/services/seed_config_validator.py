@@ -51,7 +51,7 @@ def _is_number(value: object) -> TypeGuard[int | float]:
 
 def _number_from_text(value: object) -> object:
     """``value`` as a float when it is text holding a finite number."""
-    if not isinstance(value, str):
+    if not isinstance(value, str) or "_" in value or not value.isascii():
         return value
     try:
         number = float(value)

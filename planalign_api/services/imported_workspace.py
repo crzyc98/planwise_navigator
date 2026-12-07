@@ -33,6 +33,7 @@ from .client_paths import map_census_paths
 from .file_service import FileService
 from .import_service import path_after_last_data_dir
 from .path_guard import is_safe_path_component
+from .seed_config_validator import read_stored_hazard_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -241,7 +242,7 @@ def _check_base_config(path: Path) -> None:
     if not isinstance(config, dict):
         raise ValueError("Archive contains an invalid base_config.yaml")
     try:
-        validate_studio_config(config)
+        validate_studio_config(read_stored_hazard_numbers(config))
     except ValueError as exc:
         raise ValueError(
             f"Archive contains an invalid base_config.yaml: {exc}"

@@ -12,6 +12,7 @@ import yaml
 from planalign_api.models.scenario import ScenarioCreate
 from planalign_api.models.workspace import WorkspaceCreate
 from planalign_api.routers import promotion_hazard as hazard_router
+from planalign_api.services.imported_workspace import prepare_imported_workspace
 from planalign_api.services.seed_config_validator import (
     read_stored_hazard_numbers,
     validate_seed_configs,
@@ -99,7 +100,9 @@ def test_a_scenario_reads_text_numbers_as_numbers(tmp_path: Path) -> None:
     assert hazard["age_multipliers"][0]["multiplier"] == 2.0
 
 
-@pytest.mark.parametrize("bad", ["lots", "", "nan", "inf", "1e999", True, None])
+@pytest.mark.parametrize(
+    "bad", ["lots", "", "nan", "inf", "1e999", "1_5", "\uff11\uff15", True, None]
+)
 def test_values_that_are_not_finite_numbers_are_left_for_the_checks(
     bad: object,
 ) -> None:
@@ -120,3 +123,15 @@ def test_reading_does_not_change_the_stored_object() -> None:
     assert config["promotion_hazard"]["base_rate"] == "0.02"
     assert read["other"] == {"a": "1"}
     assert read_stored_hazard_numbers({"other": 1}) == {"other": 1}
+
+
+def test_an_exported_workspace_with_text_numbers_can_be_imported(
+    tmp_path: Path,
+) -> None:
+    storage, workspace_id = _workspace_with_text_hazards(tmp_path / "source")
+    extracted = tmp_path / "extracted"
+    (extracted / "scenarios").mkdir(parents=True)
+    stored = (tmp_path / "source" / workspace_id / "base_config.yaml").read_text()
+    (extracted / "base_config.yaml").write_text(stored)
+
+    prepare_imported_workspace(extracted, tmp_path / "dest", "ws-new", "W", [])
