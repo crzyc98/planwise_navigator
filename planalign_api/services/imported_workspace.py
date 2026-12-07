@@ -33,6 +33,7 @@ from .client_paths import map_census_paths
 from .file_service import FileService
 from .import_service import path_after_last_data_dir
 from .path_guard import is_safe_path_component
+from .seed_config_validator import read_stored_hazard_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -241,7 +242,7 @@ def _check_base_config(path: Path) -> None:
     if not isinstance(config, dict):
         raise ValueError("Archive contains an invalid base_config.yaml")
     try:
-        validate_studio_config(config)
+        validate_studio_config(read_stored_hazard_numbers(config))
     except ValueError as exc:
         raise ValueError(
             f"Archive contains an invalid base_config.yaml: {exc}"
@@ -310,11 +311,14 @@ def _workspace_candidate(data: dict[str, Any]) -> BaseModel:
 
 def _scenario_candidate(data: dict[str, Any]) -> BaseModel:
     """The scenario as ``WorkspaceStorage`` builds it from its record."""
+    overrides = data.get("config_overrides", {})
+    if isinstance(overrides, dict):
+        overrides = read_stored_hazard_numbers(overrides)
     return Scenario.model_validate(
         {
             **{key: data.get(key) for key in ("id", "workspace_id", "name")},
             "description": data.get("description"),
-            "config_overrides": data.get("config_overrides", {}),
+            "config_overrides": overrides,
             "provenance": data.get("provenance"),
             "models_current_plan": bool(data.get("models_current_plan", False)),
             "status": data["status"],
