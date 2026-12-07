@@ -223,8 +223,7 @@ These are recommendations for that review, not decisions.
 - **Levers:** search hire pay growth for the sustained rate and raises for the early
   years. A raises-only search can't hold a target late in a horizon.
 - **Scale:** replace it with a hire-to-existing pay ratio, as #1075 proposes. Scale
-  has the largest effect but no stable meaning between censuses. #1126 should be
-  settled in the same decision.
+  has the largest effect but no stable meaning between censuses.
 
 ## 25k addendum
 
