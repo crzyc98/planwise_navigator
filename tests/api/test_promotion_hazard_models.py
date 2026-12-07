@@ -59,3 +59,12 @@ def _as_python(text: str) -> str | float:
         return float(text)
     except ValueError:
         return text
+
+
+@pytest.mark.parametrize(("model", "field", "rest"), _FIELDS[:2])
+@pytest.mark.parametrize("value", ["2", "1.5"])
+def test_multipliers_may_be_above_one(
+    model: type[BaseModel], field: str, rest: str, value: str
+) -> None:
+    stored = getattr(model.model_validate_json(_body(field, rest, value)), field)
+    assert stored == float(value)
