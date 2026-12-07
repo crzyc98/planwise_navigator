@@ -47,6 +47,18 @@ export function JobProgress({ workspaceId, job, onChanged }: JobProgressProps) {
     );
   }
 
+  if (job.status === 'completed' && job.error) {
+    return (
+      <div className="flex items-start gap-3 rounded-lg border border-warning-border bg-warning-surface p-4 text-sm text-warning-ink">
+        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+        <div>
+          <p className="font-medium">Results unavailable</p>
+          <p className="mt-1 whitespace-pre-wrap">{job.error.message}</p>
+        </div>
+      </div>
+    );
+  }
+
   if (job.status === 'cancelled') {
     return <div className="rounded-lg border border-border bg-surface-subtle p-4 text-sm text-ink-muted">This job was cancelled; nothing was kept.</div>;
   }

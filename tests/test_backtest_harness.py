@@ -22,7 +22,7 @@ from planalign_fit.snapshots import load_snapshots
 from planalign_fit.transitions import build_transitions
 import duckdb
 import uuid
-from planalign_fit.pack import write_pack
+from planalign_fit.pack import PackError, write_pack
 from planalign_backtest.report import write_scorecard
 from planalign_fit.apply import apply_pack
 from planalign_fit.runner import FitOptions
@@ -304,9 +304,14 @@ def test_multi_seed_backtest_rerun_is_byte_identical(
     assert to_json(execute("first").scorecard) == to_json(execute("second").scorecard)
 
 
-def _record_pack_run(pack_dir: Path, database: Path, workdir: Path):
+def _record_pack_run(
+    pack_dir: Path, database: Path, workdir: Path, *, allow_unverified: bool = False
+):
     applied = apply_pack(
-        pack_dir, Path("config/simulation_config.yaml"), workdir=workdir
+        pack_dir,
+        Path("config/simulation_config.yaml"),
+        workdir=workdir,
+        allow_unverified=allow_unverified,
     )
     config = load_simulation_config(applied.config_path, env_overrides=False)
     manager = DatabaseConnectionManager(database)
@@ -344,7 +349,16 @@ def test_backtested_pack_run_records_only_current_score_reference(
         parameters.read_text(encoding="utf-8") + "\nbacktest_stale_marker: true\n",
         encoding="utf-8",
     )
+    with pytest.raises(PackError, match="recorded fingerprint"):
+        apply_pack(
+            pack_dir,
+            Path("config/simulation_config.yaml"),
+            workdir=tmp_path / "refused-apply",
+        )
     stale = _record_pack_run(
-        pack_dir, tmp_path / "stale.duckdb", tmp_path / "stale-apply"
+        pack_dir,
+        tmp_path / "stale.duckdb",
+        tmp_path / "stale-apply",
+        allow_unverified=True,
     )
     assert stale is None

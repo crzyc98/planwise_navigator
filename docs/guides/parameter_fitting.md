@@ -266,9 +266,11 @@ duckdb iso.duckdb "SELECT run_timestamp, param_pack_id,
 The block is an untyped config extra that `to_dbt_vars` ignores, so it records
 *which evidence produced this run* without disturbing the config fingerprint.
 
-If a pack's files are edited after fitting, the fingerprint no longer verifies
-and both `--params` and `verify_pack()` say so — the run proceeds, but the
-provenance is marked unreliable.
+If a pack's files are edited after fitting, the fingerprint no longer verifies:
+`verify_pack()` returns `False` and `--params` refuses the pack. Re-run
+`planalign fit` rather than editing a pack by hand.
+(`apply_pack(..., allow_unverified=True)` applies it anyway from Python and
+reports `fingerprint_verified=False`.)
 
 ---
 
@@ -304,7 +306,7 @@ duckdb /tmp/fitcheck.duckdb "SELECT COUNT(*) FROM fct_workforce_snapshot WHERE s
 | `--min-exposure` | `50` | below this a cell is flagged thin |
 | `--level-coverage-threshold` | `0.95` | share of employees needing a `level_id` for the column to be authoritative |
 | `--separation-exposure-gate` | `0.50` | share of exposure that must separate before a promotion hazard is published |
-| `--pack-id` | `fit-<years>-<timestamp>` | pack name |
+| `--pack-id` | `fit-<years>-<timestamp>` | pack name: 1-64 letters, digits, `.`, `_` or `-`, starting with a letter or digit, not ending in `.`, not a device name such as `CON` |
 | `--notes` | — | free text recorded in the manifest |
 | `--force` | off | replace an existing pack directory |
 

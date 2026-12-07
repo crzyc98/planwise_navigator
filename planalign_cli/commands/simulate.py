@@ -300,11 +300,6 @@ def _apply_parameter_pack(
         f"[dim](fingerprint {applied.manifest.fingerprint[:12]}…, fitted from "
         f"{', '.join(str(y) for y in applied.manifest.snapshot_years)})[/dim]"
     )
-    if not applied.fingerprint_verified:
-        console.print(
-            "[yellow]⚠️  Pack contents no longer match the fingerprint recorded "
-            "when it was fitted — its files were edited afterwards.[/yellow]"
-        )
     if applied.manifest.unfittable:
         console.print(
             f"[yellow]⚠️  {len(applied.manifest.unfittable)} parameter group(s) in "

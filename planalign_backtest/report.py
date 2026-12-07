@@ -99,10 +99,12 @@ def render_markdown(scorecard: Scorecard) -> str:
 
 def load_scorecard(pack_dir: Path | str) -> Scorecard | None:
     path = Path(pack_dir) / SCORECARD_DIR / JSON_NAME
-    if not path.is_file():
-        return None
     try:
+        if not path.is_file():
+            return None
         payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise BacktestError(f"Corrupt backtest scorecard {path}: not an object")
         if payload.get("schema_version") != "1.0.0":
             raise BacktestError(
                 f"Unsupported backtest scorecard schema version: {payload.get('schema_version')}"
@@ -111,7 +113,7 @@ def load_scorecard(pack_dir: Path | str) -> Scorecard | None:
         scorecard = Scorecard.model_validate(payload)
     except BacktestError:
         raise
-    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         raise BacktestError(f"Corrupt backtest scorecard {path}: {exc}") from exc
     if expected != scorecard.scorecard_fingerprint:
         raise BacktestError(f"Scorecard fingerprint mismatch in {path}")

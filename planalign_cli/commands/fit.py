@@ -26,6 +26,7 @@ from planalign_fit import (
     render_fit_report,
     write_pack,
 )
+from planalign_core.path_ids import PATH_ID_RULE, is_path_id
 from planalign_fit import progress
 from planalign_fit.bands import BandDefinitionError
 from planalign_fit.diagnostics import build_diagnostics, promotion_basis_label
@@ -118,6 +119,11 @@ def run_fit(
     if credibility_k < 0 or min_exposure < 0:
         console.print("[red]--credibility-k and --min-exposure must be >= 0[/red]")
         raise typer.Exit(EXIT_BAD_INPUT)
+    if pack_id is not None and not is_path_id(pack_id):
+        console.print(
+            f"[red]--pack-id {pack_id!r} is not valid: use {PATH_ID_RULE}.[/red]"
+        )
+        raise typer.Exit(EXIT_BAD_INPUT)
 
     # Never silently clamped: a clamped threshold produces a fit that looks
     # legitimate but answers a different question than the one asked.
@@ -141,9 +147,9 @@ def run_fit(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(EXIT_BAD_INPUT) from exc
 
-    destination = Path(output) if output else _default_output(run)
     progress.emit("stage", stage="writing_pack")
     try:
+        destination = Path(output) if output else _default_output(run)
         write_pack(
             run.pack,
             destination,
@@ -164,9 +170,9 @@ def run_fit(
 
 
 def _default_output(run: FitRun) -> Path:
-    from planalign_fit.apply import DEFAULT_WORKDIR
+    from planalign_fit.apply import DEFAULT_WORKDIR, pack_workdir
 
-    return DEFAULT_WORKDIR / run.pack.manifest.pack_id
+    return pack_workdir(DEFAULT_WORKDIR, run.pack.manifest.pack_id)
 
 
 def _render_summary(run: FitRun, destination: Path) -> None:
