@@ -1071,8 +1071,9 @@ export default function CalibrationPanel() {
               </ul>
             )}
             <p className="text-xs text-ink-muted">
-              Writes the solved raises and hire pay and both growth targets into the workspace
-              and every scenario, leaving their other settings alone. Termination rates and
+              Writes the solved raises and both growth targets into the workspace and every
+              scenario, leaving their other settings alone. Hire pay is written only where
+              &ldquo;Use these ranges for existing staff too&rdquo; is on. Termination rates and
               new-hire ages are written only if you changed them under Advanced settings.
             </p>
           </div>

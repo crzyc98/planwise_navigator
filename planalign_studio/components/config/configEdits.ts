@@ -113,13 +113,19 @@ export function synchronizeCompensationAliases(
 
 /**
  * A hire pay ratio is only valid with the shared pay scale. Saving with the scale
- * off removes any stored ratio, even one the before/after diff can't see (#1398).
+ * off clears it, even when the before/after diff can't see it (#1398). A scenario
+ * whose workspace has a ratio stores an explicit null, because a missing key
+ * would inherit the workspace's value.
  */
-export function dropHirePayRatioWithoutSharedScale(config: ConfigObject, after: ConfigObject): ConfigObject {
+export function dropHirePayRatioWithoutSharedScale(
+  config: ConfigObject, after: ConfigObject, inheritedRatio?: unknown,
+): ConfigObject {
   const draft = isObject(after.new_hire) ? after.new_hire : {};
+  if (draft.shared_pay_scale !== false) return config;
   const stored = isObject(config.new_hire) ? config.new_hire : {};
-  if (draft.shared_pay_scale !== false || stored.hire_pay_ratio == null) return config;
-  const newHire = { ...stored };
-  delete newHire.hire_pay_ratio;
+  const newHire: ConfigObject = { ...stored };
+  if (inheritedRatio != null) newHire.hire_pay_ratio = null;
+  else if (stored.hire_pay_ratio != null) delete newHire.hire_pay_ratio;
+  else return config;
   return { ...config, new_hire: newHire };
 }

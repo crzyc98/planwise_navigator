@@ -511,14 +511,15 @@ export interface EditBaseline {
 export function draftFromBaseline(
   baseline: EditBaseline,
   current: Omit<EditBaseline, 'config'>,
-  target: { isScenario: boolean; workspacePath?: string },
+  target: { isScenario: boolean; workspacePath?: string; inheritedHirePayRatio?: unknown },
   variables: ConfigPreview['engine_variables'],
 ): Record<string, any> {
   const before = buildConfigPayload(baseline.form, baseline.promotionHazardConfig, baseline.bandConfig, target);
   const after = buildConfigPayload(current.form, current.promotionHazardConfig, current.bandConfig, target);
   const edited = applyConfigEdits(baseline.config, before, after) as Record<string, any>;
   const withEligibility = preserveDisplayedMatchEligibility(edited, before, after, variables);
-  return dropHirePayRatioWithoutSharedScale(synchronizeCompensationAliases(withEligibility, before, after), after);
+  const synced = synchronizeCompensationAliases(withEligibility, before, after);
+  return dropHirePayRatioWithoutSharedScale(synced, after, target.inheritedHirePayRatio);
 }
 
 /** Seed configs (promotion hazard, bands) from a scenario's merged config. */
@@ -792,7 +793,10 @@ export function ConfigProvider({ activeWorkspace, scenarioId, children }: Config
     }
     const designErrors = grandfatheredDesignErrors(current.formData, inheritedDesignIds(freshBaseConfig ?? {}, !!scenarioId));
     if (designErrors.length) throw new Error(designErrors.join(' '));
-    const target = { isScenario: !!scenarioId, workspacePath: extractCensusPath(freshBaseConfig) };
+    const target = {
+      isScenario: !!scenarioId, workspacePath: extractCensusPath(freshBaseConfig),
+      inheritedHirePayRatio: scenarioId ? freshBaseConfig?.new_hire?.hire_pay_ratio : undefined,
+    };
     const baseline = copyBaseline ?? {
       config: originalConfig.current, form: savedFormData ?? formData,
       promotionHazardConfig: savedPromotionHazardConfig, bandConfig: savedBandConfig,

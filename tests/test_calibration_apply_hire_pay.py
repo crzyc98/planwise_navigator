@@ -39,7 +39,7 @@ def _validate(new_hire: Dict[str, Any]) -> None:
 def _apply(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    base_new_hire: Dict[str, Any],
+    base_new_hire: Optional[Dict[str, Any]],
     scenarios: Dict[str, Optional[Dict[str, Any]]],
 ) -> tuple[WorkspaceStorage, str, Dict[str, str], CalibrationApplyResult]:
     storage = WorkspaceStorage(tmp_path)
@@ -139,3 +139,17 @@ def test_all_on_writes_the_ratio_everywhere(
 def test_error_says_how_to_fix_it_in_studio() -> None:
     with pytest.raises(ValueError, match="Use these ranges for existing staff too"):
         _validate({"hire_pay_ratio": 0.95})
+
+
+def test_an_empty_new_hire_section_is_applied_without_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage, workspace_id, ids, result = _apply(
+        tmp_path, monkeypatch, None, {"calibrated": ON}
+    )
+
+    workspace = storage.get_workspace(workspace_id)
+    assert workspace is not None
+    assert workspace.base_config["new_hire"] == {"salary_growth_rate": 0.04}
+    assert result.workspace_note == HIRE_PAY_SKIPPED
+    assert result.total_failed == 0

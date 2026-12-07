@@ -503,7 +503,8 @@ def _merge_calibration_candidate(
         if value is not None:
             workforce[field] = value
 
-    new_hire = merged.setdefault("new_hire", {})
+    new_hire = merged.get("new_hire") or {}
+    merged["new_hire"] = new_hire
     if params.new_hire_salary_growth_rate is not None:
         new_hire["salary_growth_rate"] = params.new_hire_salary_growth_rate
     if params.new_hire_age_distribution is not None:
