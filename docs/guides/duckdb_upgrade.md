@@ -1,6 +1,6 @@
-# DuckDB 1.5.5 migration
+# DuckDB compatibility contract
 
-At the time of this DuckDB upgrade, PlanAlign pinned DuckDB 1.5.5 with dbt-core 1.9.11 and dbt-duckdb 1.9.6. The upgrade preserves the 1.1.3 simulation contract rather than accepting new seeded decisions or rounding results.
+The current DuckDB, dbt-core and dbt-duckdb pins are in `pyproject.toml`. Every DuckDB upgrade must preserve the simulation contract first fixed under DuckDB 1.1.3 rather than accept new seeded decisions or rounding results. The rules below keep it stable.
 
 ## Compatibility rules
 
@@ -20,20 +20,7 @@ for the exact-parity checks and repeated matched performance results.
 
 ## Validation evidence
 
-Fresh Python 3.12 environments used the same resolved runtime packages except DuckDB. Each run used a new database and separate dbt artifacts. The SQL simulation covered 2025–2027 with the same 7,505-row census, seed 42, and configuration.
-
-| Run | Result | Incremental widening operations |
-|---|---|---:|
-| Current main, DuckDB 1.1.3 | Completed | 8 |
-| Type fix, DuckDB 1.1.3 | Completed, equivalent state | 0 |
-| Final compatibility code, DuckDB 1.1.3 | Completed, equivalent state | 0 |
-| Final compatibility code, DuckDB 1.5.5 | Completed, equivalent state | 0 |
-
-All 83 state relations (82 tables and one view) matched in both directions, including duplicate multiplicity and column names/types. Physical column order can differ because the old run widened columns in place. DOUBLE values use absolute tolerance `1e-8` and relative tolerance `1e-12`; DECIMAL values compare exactly.
-
-Only `run_metadata` and `run_execution_metadata` are excluded as complete bookkeeping tables. The comparison excludes these explicitly named runtime columns where present: `created_at`, `snapshot_created_at`, `cache_built_at`, `built_at`, `last_updated`, `determination_timestamp`, `calculation_timestamp`, `audit_timestamp`, `processed_at`, `resolved_at`, `calculated_at`, `metadata_generated_at`, `workforce_needs_id`, and `dbt_invocation_id`. The last two identify dbt invocations; deterministic employee and event identifiers are compared.
-
-The final regression runs passed 48 tests on each engine version, covering the four edge configurations, three-year invariants, deterministic reruns, the frozen hash, and decimal rounding. The DuckDB 1.5.5 fast suite also passed all 2,961 selected tests. Studio completed two fresh 2025–2027 API-managed runs in a disposable workspace, with 57,762 events and all six run validation checks passing; analytics and cost comparisons matched the retained 1.1.3 result.
+The 1.1.3 to 1.5.5 upgrade was validated by comparing complete 2025–2027 runs on both versions in fresh databases: every state relation matched in both directions (DOUBLE within `1e-8` absolute and `1e-12` relative tolerance, DECIMAL exactly), with only runtime bookkeeping tables and timestamp/invocation columns excluded.
 
 ## Existing databases and rollback
 

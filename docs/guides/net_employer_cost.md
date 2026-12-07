@@ -1,10 +1,9 @@
-# Net Employer Cost (issue #444)
+# Net Employer Cost
 
 A plan sponsor's question is "what does this design cost me per year, **net of
-forfeitures**?" The Cost Comparison page used to answer only the gross half of
-it. This feature adds gross cost, forfeiture offset and net cost to the page the
-user is already on, and to `planalign analyze cost` and the Excel export, from
-one shared function.
+forfeitures**?" The Cost Comparison page, `planalign analyze cost` and the Excel
+export show gross cost, forfeiture offset and net cost, all from one shared
+function (#444).
 
 ## The correction underneath it
 
@@ -111,12 +110,12 @@ in parallel with `compareDCPlanAnalytics` and joins on
 
 ```bash
 planalign analyze cost --database iso.duckdb
-planalign analyze cost --database a.duckdb,b.duckdb --export excel --output cost.xlsx
+planalign analyze cost --database a.duckdb --database b.duckdb --export excel --output cost.xlsx
 planalign analyze cost --database iso.duckdb --vesting-schedule cliff_3_year \
     --forfeiture-policy reallocate_to_participants
 ```
 
-`--database` takes a comma-separated list to compare scenarios in one pass.
+Repeat `--database` once per scenario to compare scenarios in one pass.
 
 ### Excel
 

@@ -57,7 +57,7 @@ event = WorkforceEventFactory.create_hire_event(
 
 | Table | Grain | Role |
 |-------|-------|------|
-| `fct_yearly_events` | one row per event | **System of record.** Append-only, incremental by (scenario, plan design, employee, year) |
+| `fct_yearly_events` | one row per event | **System of record.** Incremental with `incremental_strategy='replace_simulation_year'` and no `unique_key`: each run replaces the rows for the simulated year |
 | `fct_workforce_snapshot` | employee × year | Point-in-time workforce state projected from events |
 | `fct_employer_match_events` | match contribution events | Employer match results (incl. tenure-graded formulas) |
 | `fct_compensation_growth` | year | Compensation growth mart used by calibration (S051) |

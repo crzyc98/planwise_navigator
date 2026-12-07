@@ -117,7 +117,7 @@ eligible. Studio and config validation reject new-hire ages under 21.
 - **Booleans:** prefer literal `true` / `false`. The importer accepts
   `BOOLEAN_TRUE_ALIASES` (`true`, `t`, `yes`, `y`, `1`, `1.0`, `active`,
   `employed`, `enrolled`, `eligible`) and `BOOLEAN_FALSE_ALIASES` (`false`,
-  `no`, `n`, `0`, `0.0`, `inactive`, `terminated`, `separated`,
+  `f`, `no`, `n`, `0`, `0.0`, `inactive`, `terminated`, `separated`,
   `ineligible`), case-insensitive; blank is null. Any other value (e.g.
   `Leave`) stops the import, so map other status strings to `true`/`false`
   first.

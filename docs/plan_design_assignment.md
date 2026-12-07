@@ -56,7 +56,7 @@ This is not Cost Comparison's **Grandfather existing employees** option, which
 combines results from two separately completed runs. Here both designs run
 inside one simulation.
 
-## Per-design benefits in 3.0.0
+## Per-design benefits
 
 Assignment and benefit terms are separate. `plan_design_parameters` maps design
 IDs to complete parameter sets for match, employer core, auto-enrollment,

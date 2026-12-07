@@ -34,7 +34,10 @@ Two horizon figures exist, and they aren't the same number:
   annual rates vary.
 - **CAGR**: `(last / first) ^ (1 / years) - 1`, from the start year to the end
   year. Studio shows it on the Analysis page for active average pay and total
-  compensation. Calibration doesn't report it yet.
+  compensation. Calibration's horizon search mode (`search_mode: horizon`)
+  reports and targets it (`HorizonReport.cagr_pct` and `cagr_error_pct`, held
+  within `cagr_tolerance_pct`); the lever and new-hire-scale modes report the
+  horizon mean instead.
 
 CAGR is the contract for judging a study or a solver result, because it's what a
 sponsor's compounded pay actually does. A mean within tolerance doesn't prove a

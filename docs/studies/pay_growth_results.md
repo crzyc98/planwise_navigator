@@ -1,10 +1,48 @@
-# Pay growth study results
+# Pay growth study
 
-Results for #1111 and #1112, run to [the frozen design](pay_growth_design.md). All
-114 cells finished without errors. Each ran in its own fresh database, so the
-stale rows fixed in #1124 can't affect them.
+Design and results for #1111 and #1112, plus a 25k addendum for #1112. Metrics
+follow [the growth metric contract](../guides/growth_metrics.md). The primary
+metric is total pay per head.
+
+## Design (frozen before runs)
+
+### Setup
+
+- Full simulations, one fresh database per cell, on `main` at `8f24d1c1`.
+- 5.5% headcount growth, with the repo's default config otherwise.
+- New-hire ranges are Studio's Match Census ranges times the scale.
+- Raises are set with `raise_budget`.
+- Seeds 42, 7 and 13 are development seeds. No holdout seed is used.
+- The issues asked for 5k and 25k censuses. The chosen censuses are A (7,505
+  employees, 2025 to 2035) and B (5,505 employees, high turnover, 2026 to 2035).
+  25k is covered by the [25k addendum](#25k-addendum).
+
+### #1111 cells
+
+Fixed inputs: 9% raises, 5% hire pay growth, 1.0x scale, seeds 42, 7 and 13, on
+both censuses.
+
+Each year's growth is split into parts that sum exactly, with the residual shown:
+raises for employees without a promotion, raises for promoted employees,
+employment days, leavers' lost pay, hires who stayed, hires who left, last year's
+leavers dropping out, and headcount.
+
+### #1112 grid
+
+Grid: raises 5.5, 7 and 9%; hire pay growth 0, 3 and 5.5%; scale 1.0, 1.5 and
+2.0x; seeds 42 and 7; both censuses. That's 108 runs.
+
+Reported: CAGR over the horizon and its last five years, each lever's effect by
+year with the others held fixed, interactions, and the hire-to-existing pay ratio.
+
+The long-run rule, that growth settles at hire pay growth, counts as holding in a
+cell when last-five-year CAGR is within 0.5pp of hire pay growth. That threshold
+was set before the runs.
 
 ## Summary
+
+All 114 cells finished without errors. Each ran in its own fresh database, so the
+stale rows fixed in #1124 can't affect them.
 
 - **Raises buy growth that fades.** Moving raises from 5.5% to 9% adds 2.6pp in the
   first year and 0.7pp by 2035.
@@ -17,12 +55,13 @@ stale rows fixed in #1124 can't affect them.
   and 1 of 27 on census B. The direction is right, but ten years isn't long enough.
 - **The annual swing is mostly turnover, and about as large as seed variation.**
   Raises barely contribute. No defect explains it.
-- **Two defects turned up**, filed as #1125 and #1126. Neither was fixed or
-  corrected for here.
+- **Two defects turned up**, filed as #1125 and #1126. These results were not
+  corrected for them. Both issues are now closed, and the 25k addendum reran census A
+  on code that includes the #1125 fix.
 
 ## Limits
 
-- 25k isn't covered, so #1112 stays open for that.
+- 25k is covered by the [25k addendum](#25k-addendum). #1112 is closed.
 - The grid uses two seeds per cell and #1111 uses three, so seed figures are rough.
 - Census A starts in 2025, so its first-year figures include #1125.
 - Census B results mostly reflect #1126. Its hires are paid so far below existing
@@ -187,3 +226,74 @@ These are recommendations for that review, not decisions.
   has the largest effect but no stable meaning between censuses. #1126 should be
   settled in the same decision.
 - **Before relying on first-year results:** decide #1125.
+
+## 25k addendum
+
+This addendum for #1112 checks whether the lever effects above change with workforce
+size. Its design was frozen before any run.
+
+### Setup
+
+- Full simulations, one fresh database per cell, on `main` at `dad56791`. That's after
+  the 2025 hire pay fix (#1125), so census A was rerun rather than reused.
+- Census A (7,505 employees, 2025 to 2035), and a synthetic 25k census made by
+  resampling census A with new IDs and up to ±3% pay jitter. The 25k census has the
+  same mix as A, so this tests size, not a different workforce.
+- Otherwise as the main study: 5.5% headcount growth, Match Census ranges times the
+  scale, raises set with `raise_budget`.
+- Lever contrasts on both censuses, seeds 42 and 7: base (5.5% raises, 0% hire pay
+  growth, 1.0x), then each lever moved alone: 9% raises, 5.5% hire pay growth, 2.0x.
+- Swing at 25k: 9% raises, 5% hire pay growth, 1.0x, seeds 42, 7 and 13.
+- Size changes the conclusions only if a lever's 2035 effect differs between the
+  censuses by more than 0.5pp, a threshold set before the runs.
+
+All 19 cells finished without errors, each in its own fresh database.
+
+### Results
+
+- **Size doesn't change the lever effects.** Every lever's 2035 effect is within 0.10pp
+  between the two censuses, well inside the 0.5pp threshold.
+- **A larger workforce swings less.** At 25k, annual growth varies about half as much
+  between seeds, and the year-to-year swing is about 0.2pp.
+- The 25k census is a resample of census A, so this tests size only. A 25k census with a
+  different mix of staff could still behave differently.
+
+Lever effects in percentage points of annual growth against the base, mean of seeds
+42 and 7:
+
+| Change        | Census | 2026  | 2028 | 2030 | 2032 | 2034 | 2035 | Horizon CAGR |
+| ------------- | ------ | ----: | ---: | ---: | ---: | ---: | ---: | -----------: |
+| Raises 5.5→9% | A      |  2.65 | 2.02 | 1.55 | 1.14 | 0.97 | 0.85 |         1.57 |
+| Raises 5.5→9% | 25k    |  2.64 | 2.00 | 1.53 | 1.16 | 0.83 | 0.77 |         1.53 |
+| Hire 0→5.5%   | A      |  0.44 | 1.69 | 2.82 | 3.65 | 4.12 | 4.36 |         2.76 |
+| Hire 0→5.5%   | 25k    |  0.45 | 1.78 | 2.82 | 3.63 | 4.31 | 4.46 |         2.80 |
+| Scale 1→2x    | A      | 10.99 | 6.92 | 4.72 | 3.49 | 2.20 | 1.96 |         5.10 |
+| Scale 1→2x    | 25k    | 11.14 | 7.18 | 4.74 | 3.30 | 2.47 | 2.01 |         5.17 |
+
+These match the main study's pattern: raises fade, hire pay growth builds, and scale
+is a one-time step.
+
+| Measure                                        | Census A | 25k  |
+| ---------------------------------------------- | -------: | ---: |
+| Mean seed spread in a year at the base, pp     |     0.35 | 0.20 |
+| Largest seed spread in a year at the base, pp  |     1.03 | 0.60 |
+
+The swing cell at 25k (9% raises, 5% hire pay growth, 1.0x, seeds 42, 7 and 13):
+
+| Measure                                   | 25k  |
+| ----------------------------------------- | ---: |
+| Standard deviation around the trend, pp   | 0.19 |
+| Seed standard deviation in a year, pp     | 0.14 |
+| Largest seed spread in a year, pp         | 0.61 |
+| Seed range in horizon CAGR, pp            | 0.03 |
+
+The main study measured 0.47pp and 0.40pp for the first two on census A, on older
+code, so they aren't a paired comparison. The fall is about what more people would
+give: sampling noise shrinks with the square root of headcount, and 25k is about 3.3
+times larger.
+
+What this means:
+
+- The calibration levers and bounds from the #1114 spec don't need to change with size.
+- A 0.5pp annual guardrail is easier to hold on a large workforce. On small ones, the
+  three-seed average matters more.

@@ -15,7 +15,7 @@ With snapshots for 2021–2024, the default command fits 2021–2023 and scores
 `--seed-list 17,29,43` for an explicit seed set, and `--force` only when prior
 scorecard evidence is intentionally being replaced.
 
-**From Studio (#588):** choose **Fit + backtest** on the **Run → Fit &
+**From Studio (#588):** choose **Fit + backtest** on the **Advanced → Fit &
 Backtest** page. Studio previews the fit/holdout split, the boundary year, and
 the date the held-out simulation starts from before anything runs. Progress
 shows the seed being simulated, and **Cancel** stops the job and discards its

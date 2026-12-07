@@ -1,6 +1,7 @@
 # Deterministic hash optimization: execution evidence
 
-Execution of the [implementation plan](deterministic-hash-optimization-plan.md).
+Execution of the hash optimization recommended by the
+[native-kernel decision](#native-kernel-decision) below.
 Primary workload: ordinary CLI simulation, 60,040 census rows, 2025–2029, seed 42,
 and the frozen effective default configuration with 3% growth.
 
@@ -9,6 +10,46 @@ Median ordinary CLI latency fell from **173.89s to 108.58s**, saving **65.31s / 
 The diff is ready for review, with the pre-existing fast-suite limitation below.
 Keep the native-kernel program paused; assess further work against the remaining
 ordinary-run costs and an explicit latency objective.
+
+## Native-kernel decision
+
+This optimization came out of an investigation, on the same date and base revision,
+into whether to resume the native-kernel program for single-scenario latency.
+
+**Recommendation: keep the native-kernel program (#469, #471–#475) paused. Optimize
+the existing deterministic hash implementation first, then remeasure ordinary
+single-scenario latency.** That was an investigation recommendation, not an
+implementation GO or a change to the GitHub issues.
+
+The primary objective is faster ordinary single-scenario runs. The original
+native-kernel justification emphasized hundreds of optimizer/ensemble candidates.
+The investigation found an improvement within the existing SQL engine: a prototype
+that avoids repeated evaluation inside the frozen hash macros reduced one
+representative CLI run from 172.21s to 109.99s, with exact output parity, without
+porting the simulation's business rules to another engine. That was one exploratory
+pair, enough to prioritize the narrower work but not a promise that every
+configuration or machine would improve by the same amount. The repeated A/B below
+confirms it.
+
+DuckDB's built-in `HASH` was much faster but returned different hashes. It is not
+a valid substitute: changing those hashes changes seeded employee decisions and
+event identities.
+
+If a native spike is reopened, replace its stale compiled-engine thresholds with
+absolute single-run latency, measured against the optimized current SQL path.
+Require a representative multi-year slice, an honest end-to-end projection including
+inputs/output persistence, exact seeded/date/decimal/event parity, memory evidence
+at 60K and 100K+, and a credible path to one authoritative rule implementation.
+Keep #472–#475 gated until those results support migration. A fast termination-only
+microbenchmark would not justify rewriting the entire simulation. This evidence does
+not establish that a native kernel is unnecessary forever or predict its eventual
+speed.
+
+Related decisions: [native epic #469](https://github.com/crzyc98/planwise_navigator/issues/469),
+[feasibility gate #471](https://github.com/crzyc98/planwise_navigator/issues/471),
+[state pipeline redesign](state-pipeline-redesign.md),
+[invocation-consolidation decision](../../specs/132-collapse-dbt-invocations/evidence/decision-log.md),
+and [frozen DuckDB semantics](../guides/duckdb_upgrade.md).
 
 ## Implementation
 
