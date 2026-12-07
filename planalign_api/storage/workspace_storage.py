@@ -499,7 +499,10 @@ class WorkspaceStorage:
             return None
 
         scenario_id = str(uuid.uuid4())
-        scenario_path = self._scenario_path(workspace_id, scenario_id)
+        # Refuse a linked scenarios folder before anything is created there.
+        scenario_path = require_unlinked_folder(
+            self.workspaces_root, self._scenario_path(workspace_id, scenario_id)
+        )
         try:
             scenario_path.mkdir(parents=True)
 
@@ -810,12 +813,16 @@ class WorkspaceStorage:
     def allocate_run_directory(
         self, workspace_id: str, scenario_id: str, run_id: str
     ) -> Path:
-        """Exclusively allocate a contained managed-run directory."""
+        """Exclusively allocate a contained managed-run directory.
+
+        Refused when a folder from the workspace down to ``runs`` is a
+        symlink, so a run's seeds and dbt folders stay in the workspace.
+        """
         from ..services.current_result import allocate_run_directory
 
-        return allocate_run_directory(
-            self._scenario_path(workspace_id, scenario_id), run_id
-        )
+        scenario_path = self._scenario_path(workspace_id, scenario_id)
+        require_unlinked_folder(self.workspaces_root, scenario_path / "runs")
+        return allocate_run_directory(scenario_path, run_id)
 
     def publish_current_result(
         self, workspace_id: str, scenario_id: str, run_id: str

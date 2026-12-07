@@ -171,7 +171,14 @@ def sanitize_parquet_index(workspace_path: Path, workspace_id: str) -> int:
 
     Returns the number of dropped records.
     """
-    index_path = workspace_path / "data" / "imports" / "index.json"
+    imports_dir = workspace_path / "data" / "imports"
+    if not is_unlinked_within(workspace_path, imports_dir):
+        logger.warning(
+            "Leaving the imports index of workspace %s alone: a folder is a link",
+            workspace_id,
+        )
+        return 0
+    index_path = imports_dir / "index.json"
     if index_path.is_symlink():
         logger.warning(
             "Removing disallowed symlink at %s in workspace %s",

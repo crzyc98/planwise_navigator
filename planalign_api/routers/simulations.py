@@ -1069,22 +1069,26 @@ def _list_artifacts(scenario_path: Path) -> List[Artifact]:
 
 
 def _run_metadata_paths(
-    scenario_path: Path, last_run_id: Optional[str]
+    workspaces_root: Path, scenario_path: Path, last_run_id: Optional[str]
 ) -> Iterator[Path]:
     """Where a scenario's last run metadata may be, best first.
 
     The last run's folder, then the newest run folder, then the legacy
-    ``results/`` folder. Linked run folders are left out.
+    ``results/`` folder. Linked or unreadable run folders are left out.
     """
     runs_dir = scenario_path / "runs"
     if last_run_id and is_safe_path_component(last_run_id):
         yield runs_dir / last_run_id / RUN_METADATA_FILENAME
-    if runs_dir.is_dir() and not runs_dir.is_symlink():
-        run_dirs = sorted(
-            (d for d in runs_dir.iterdir() if d.is_dir() and not d.is_symlink()),
-            key=lambda d: d.stat().st_mtime,
-            reverse=True,
-        )
+    if is_unlinked_within(workspaces_root, runs_dir) and runs_dir.is_dir():
+        try:
+            run_dirs = sorted(
+                (d for d in runs_dir.iterdir() if d.is_dir() and not d.is_symlink()),
+                key=lambda d: d.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            logger.warning("Skipping unreadable runs folder of %s", scenario_path.name)
+            run_dirs = []
         for run_dir in run_dirs:
             yield run_dir / RUN_METADATA_FILENAME
     yield scenario_path / "results" / RUN_METADATA_FILENAME
@@ -1093,8 +1097,12 @@ def _run_metadata_paths(
 def _read_run_metadata(
     workspaces_root: Path, scenario_path: Path, last_run_id: Optional[str]
 ) -> Optional[Dict[str, Any]]:
-    """The first readable run metadata with no symlink on the way to it."""
-    for path in _run_metadata_paths(scenario_path, last_run_id):
+    """The first non-empty run metadata with no symlink on the way to it."""
+    tried: set[Path] = set()
+    for path in _run_metadata_paths(workspaces_root, scenario_path, last_run_id):
+        if path in tried:
+            continue
+        tried.add(path)
         if not is_unlinked_within(workspaces_root, path) or not path.is_file():
             continue
         try:
@@ -1102,7 +1110,7 @@ def _read_run_metadata(
         except (OSError, ValueError):
             logger.warning("Skipping unreadable run metadata in %s", path.parent.name)
             continue
-        if isinstance(data, dict):
+        if isinstance(data, dict) and data:
             return data
     return None
 

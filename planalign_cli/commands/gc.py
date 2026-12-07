@@ -34,7 +34,11 @@ from planalign_api.services.calibration_temp import find_orphaned_calibration_da
 from planalign_api.services.current_result import CurrentResultIntegrityError
 from planalign_api.services.path_guard import PathGuardError, ProtectedPathError
 from planalign_api.storage.workspace_storage import WorkspaceStorage
-from planalign_core.path_ids import is_unlinked_within
+from planalign_core.path_ids import (
+    PathIdError,
+    is_unlinked_within,
+    require_unlinked_within,
+)
 
 console = Console()
 
@@ -160,9 +164,8 @@ def _prune_scenario(
     storage: WorkspaceStorage, scenario_dir: Path, max_runs: int, dry_run: bool
 ) -> tuple[Dict[str, Any] | None, str]:
     """The scenario's prune result, or None and why it must be left alone."""
-    if not is_unlinked_within(storage.workspaces_root, scenario_dir / "runs"):
-        return None, _LINKED
     try:
+        require_unlinked_within(storage.workspaces_root, scenario_dir / "runs")
         result = storage.cleanup_old_runs(
             scenario_dir.parent.parent.name,
             scenario_dir.name,
@@ -171,7 +174,7 @@ def _prune_scenario(
         )
     except PathGuardError:
         return None, "its name is not a valid id"
-    except ProtectedPathError:
+    except (PathIdError, ProtectedPathError):
         return None, _LINKED
     except CurrentResultIntegrityError:
         return None, "its current result record is damaged or names a missing run"

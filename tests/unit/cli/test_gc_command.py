@@ -331,3 +331,28 @@ def test_run_pruning_carries_on_past_a_damaged_current_result(
     shown = capsys.readouterr().out
     assert "ws-0/scenarios/sc-1" in shown
     assert "current result" in shown
+
+
+@pytest.mark.cli
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="folder permissions do not apply to root",
+)
+def test_run_pruning_carries_on_past_an_unreadable_scenario(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    workspaces = tmp_path / "workspaces"
+    good = _make_scenario_runs(workspaces, 5)
+    locked = workspaces / "ws-0" / "scenarios" / "sc-1"
+    (locked / "runs" / "run-0").mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        totals = gc.prune_workspace_runs(workspaces, max_runs=1, dry_run=False)
+    finally:
+        locked.chmod(0o755)
+
+    assert totals["runs"] == 4
+    assert len(list(good.iterdir())) == 1
+    shown = capsys.readouterr().out
+    assert "ws-0/scenarios/sc-1" in shown
+    assert "could not be read" in shown

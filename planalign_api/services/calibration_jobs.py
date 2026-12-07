@@ -130,7 +130,11 @@ class JobStore:
         atomic_write_json(self.job_dir(run_id) / "process.json", {"pid": pid})
 
     def recorded_process(self, run_id: str) -> int | None:
-        path = self.job_dir(run_id) / "process.json"
+        try:
+            path = self.job_dir(run_id) / "process.json"
+        except ProtectedPathError:
+            logger.warning("Skipped linked calibration job folder %s", run_id)
+            return None
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -144,6 +148,12 @@ class JobStore:
             if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
             else None
         )
+
+    def clear_process(self, run_id: str) -> None:
+        try:
+            (self.job_dir(run_id) / "process.json").unlink(missing_ok=True)
+        except ProtectedPathError:
+            logger.warning("Skipped linked calibration job folder %s", run_id)
 
     def prune_finished(self, protect: set[str]) -> None:
         with _store_lock:
@@ -374,7 +384,7 @@ class JobRunner:
 
     def _finish(self, job: CalibrationJob) -> None:
         try:
-            (self.store.job_dir(job.run_id) / "process.json").unlink(missing_ok=True)
+            self.store.clear_process(job.run_id)
         finally:
             self.registry.release(job.run_id)
         self.store.prune_finished(self.registry.owned())
@@ -399,5 +409,5 @@ class JobRunner:
                 error="API restarted during calibration",
                 error_status=500,
             )
-            (self.store.job_dir(job.run_id) / "process.json").unlink(missing_ok=True)
+            self.store.clear_process(job.run_id)
         self.store.prune_finished(self.registry.owned())

@@ -75,6 +75,8 @@ def require_unlinked_within(base: Path, path: Path) -> Path:
     ``base`` itself may be reached through a symlink, as a configured root
     can be. ``path`` must also resolve strictly inside ``base`` (see
     :func:`require_within`), and may not contain ``.`` or ``..`` parts.
+    A folder that cannot be read raises its ``OSError``, so callers can tell
+    an unreadable folder from a link.
     """
     try:
         parts = path.relative_to(base).parts
@@ -91,10 +93,13 @@ def require_unlinked_within(base: Path, path: Path) -> Path:
 
 
 def is_unlinked_within(base: Path, path: Path) -> bool:
-    """Whether :func:`require_unlinked_within` accepts ``path``."""
+    """Whether :func:`require_unlinked_within` accepts ``path``.
+
+    A folder on the way that cannot be read counts as not accepted.
+    """
     try:
         require_unlinked_within(base, path)
-    except PathIdError:
+    except (PathIdError, OSError):
         return False
     return True
 

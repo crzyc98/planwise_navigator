@@ -614,8 +614,11 @@ def get_suggestions(
     fingerprint = SuggestionEngine.get_auto_fingerprint(
         [c.name for c in session.detected_columns]
     )
-    auto_path = service._templates_path(workspace_id) / f"_auto_{fingerprint}.json"
-    if auto_path.exists():
+    templates = service._read_path(
+        workspace_id, lambda: service._templates_path(workspace_id)
+    )
+    auto_path = templates / f"_auto_{fingerprint}.json" if templates else None
+    if auto_path is not None and auto_path.exists():
         import json as _json
 
         stored_mappings = _json.loads(auto_path.read_text())

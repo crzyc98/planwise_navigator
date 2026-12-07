@@ -46,7 +46,11 @@ from .census_schema import (
 )
 from .client_paths import redact_server_paths
 from .mapping_engine import MAX_EXAMPLE_ROWS, row_numbers
-from .path_guard import resolve_child_path, resolve_workspace_file_path
+from .path_guard import (
+    require_unlinked_folder,
+    resolve_child_path,
+    resolve_workspace_file_path,
+)
 from .upload_stream import (
     UPLOAD_TEMP_PREFIX,
     is_upload_temp_file,
@@ -298,8 +302,13 @@ class FileService:
         )
 
     def _get_data_directory(self, workspace_id: str) -> Path:
-        """Get the data directory for a workspace."""
-        data_dir = self._workspace_path(workspace_id) / "data"
+        """Get the data directory for a workspace.
+
+        Raises ProtectedPathError when the folder is a symlink.
+        """
+        data_dir = require_unlinked_folder(
+            self.workspaces_root, self._workspace_path(workspace_id) / "data"
+        )
         data_dir.mkdir(parents=True, exist_ok=True)
         return data_dir
 
