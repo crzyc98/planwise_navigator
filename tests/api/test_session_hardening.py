@@ -695,8 +695,8 @@ def test_enabled_docs_keep_the_token_and_the_docs_csp(
         ("bob\nadmin", AUDIT_USER_ID_FALLBACK),
         ("bob\radmin", AUDIT_USER_ID_FALLBACK),
         ("bob\x00", AUDIT_USER_ID_FALLBACK),
-        ("bob admin", AUDIT_USER_ID_FALLBACK),
-        ("bob‮admin", AUDIT_USER_ID_FALLBACK),
+        ("bob\u2028admin", AUDIT_USER_ID_FALLBACK),
+        ("bob\u202eadmin", AUDIT_USER_ID_FALLBACK),
         ("u" * (MAX_AUDIT_USER_ID_LENGTH + 1), AUDIT_USER_ID_FALLBACK),
     ],
 )
