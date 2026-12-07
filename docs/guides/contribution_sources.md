@@ -83,11 +83,14 @@ when that list has an entry for the year; the threshold is then labelled
 seed's `roth_catch_up_wage_threshold` (`dbt/seeds/config_irs_limits.csv`). A seed
 row marked `is_estimated` is labelled `projected` with provenance "IRS seed
 planning estimate"; a published row is labelled `published`.
+
 When the seed has no row for the simulated year, the nearest seed year's row is
 used (`fct_workforce_snapshot.sql`), with that year's threshold and rule version.
 `unresolved_threshold` occurs only when that row's threshold is blank and no
-projected threshold is configured. The existing IRS seed supplies published/projected base, ordinary and
-ages-60–63 limits. Year-end age is derived from birth year; missing birth dates
+projected threshold is configured.
+
+The existing IRS seed supplies published/projected base, ordinary and ages-60–63
+limits. Year-end age is derived from birth year; missing birth dates
 produce `unresolved_age` when catch-up is used.
 
 Only **deferrals exceeding the base elective-deferral dollar limit** are treated
