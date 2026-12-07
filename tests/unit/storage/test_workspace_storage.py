@@ -1182,6 +1182,40 @@ class TestDeletionPathContainment:
         assert storage.delete_scenario(WORKSPACE_ID, SCENARIO_ID) is True
         assert not (ws_dir / "scenarios" / SCENARIO_ID).exists()
 
+    def test_database_cleanup_removes_spill_folders(self, storage, tmp_path):
+        _make_canonical_workspace(tmp_path)
+        scenario_dir = tmp_path / WORKSPACE_ID / "scenarios" / SCENARIO_ID
+        run_id = str(uuid.uuid4())
+        run_dir = scenario_dir / "runs" / run_id
+        run_dir.mkdir()
+        (run_dir / "run_metadata.json").write_text(json.dumps({"run_id": run_id}))
+        for directory in (scenario_dir, run_dir):
+            spill = directory / "simulation.duckdb.tmp"
+            spill.mkdir()
+            (spill / "duckdb_temp_storage_DEFAULT-0.tmp").write_bytes(b"x")
+
+        assert storage.delete_scenario_database(WORKSPACE_ID, SCENARIO_ID) is True
+
+        assert not (scenario_dir / "simulation.duckdb.tmp").exists()
+        assert not (run_dir / "simulation.duckdb.tmp").exists()
+        assert (run_dir / "run_metadata.json").exists()
+
+    def test_database_cleanup_does_not_follow_spill_folder_symlinks(
+        self, storage, tmp_path
+    ):
+        _make_canonical_workspace(tmp_path)
+        scenario_dir = tmp_path / WORKSPACE_ID / "scenarios" / SCENARIO_ID
+        outside = tmp_path / "outside-spill"
+        outside.mkdir()
+        (outside / "precious.txt").write_text("keep")
+        link = scenario_dir / "simulation.duckdb.tmp"
+        link.symlink_to(outside, target_is_directory=True)
+
+        assert storage.delete_scenario_database(WORKSPACE_ID, SCENARIO_ID) is False
+
+        assert link.is_symlink()
+        assert (outside / "precious.txt").exists()
+
     def test_database_cleanup_does_not_follow_run_symlinks(self, storage, tmp_path):
         _make_canonical_workspace(tmp_path)
         scenario_dir = tmp_path / WORKSPACE_ID / "scenarios" / SCENARIO_ID

@@ -44,7 +44,7 @@ from .bulk_export_store import (
 from .import_service import sanitize_parquet_index
 from .imported_workspace import prepare_imported_workspace
 from .path_guard import PathGuardError, ProtectedPathError
-from .upload_stream import is_upload_temp_file
+from .workspace_files import iter_workspace_files
 from ..storage.workspace_storage import WorkspaceStorage
 
 logger = logging.getLogger(__name__)
@@ -313,10 +313,9 @@ class ExportService:
                         scenarios.append(scenario_data.get("name", scenario_dir.name))
 
         # Count files and calculate total size
-        for file_path in workspace_path.rglob("*"):
-            if file_path.is_file() and not is_upload_temp_file(file_path):
-                file_count += 1
-                total_size += file_path.stat().st_size
+        for file_path in iter_workspace_files(workspace_path):
+            file_count += 1
+            total_size += file_path.stat().st_size
 
         # Calculate checksum of workspace.json
         workspace_json_path = workspace_path / "workspace.json"
@@ -376,11 +375,9 @@ class ExportService:
                 archive.write(manifest_path, "manifest.json")
 
                 # Add all workspace files
-                for file_path in workspace_path.rglob("*"):
-                    if file_path.is_file() and not is_upload_temp_file(file_path):
-                        # Calculate relative path from workspace root
-                        rel_path = file_path.relative_to(workspace_path)
-                        archive.write(file_path, str(rel_path))
+                for file_path in iter_workspace_files(workspace_path):
+                    rel_path = file_path.relative_to(workspace_path)
+                    archive.write(file_path, str(rel_path))
 
         return output_path.stat().st_size
 
