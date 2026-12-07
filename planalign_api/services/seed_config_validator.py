@@ -16,7 +16,7 @@ Usage:
 
 import math
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set, TypeGuard
+from typing import Any, Dict, List, Optional, Set, TypeGuard
 
 MAX_BAND_LABEL_LENGTH = 50
 # Bands have no fixed count; this bounds one multiplier list.
@@ -47,6 +47,52 @@ def _is_number(value: object) -> TypeGuard[int | float]:
         return math.isfinite(value)
     except OverflowError:  # an int beyond the float range
         return False
+
+
+def _number_from_text(value: object) -> object:
+    """``value`` as a float when it is text holding a finite number."""
+    if not isinstance(value, str):
+        return value
+    try:
+        number = float(value)
+    except ValueError:
+        return value
+    return number if math.isfinite(number) else value
+
+
+def _rows_with_numbers(rows: object) -> object:
+    if not isinstance(rows, list):
+        return rows
+    return [
+        (
+            {**row, "multiplier": _number_from_text(row["multiplier"])}
+            if isinstance(row, dict) and "multiplier" in row
+            else row
+        )
+        for row in rows
+    ]
+
+
+def read_stored_hazard_numbers(config: Dict[str, Any]) -> Dict[str, Any]:
+    """``config`` with promotion hazard numbers that were stored as text read as numbers.
+
+    A hand-edited or older workspace can hold ``base_rate: "0.02"``. Saving
+    refuses text, so without this the settings page could not be saved and
+    runs could not start until every such value was retyped. Anything that is
+    not a finite number is left as it is for the checks to report. ``config``
+    is not changed.
+    """
+    hazard = config.get(_SECTION) if isinstance(config, dict) else None
+    if not isinstance(hazard, dict):
+        return config
+    read = dict(hazard)
+    for key in ("base_rate", "level_dampener_factor"):
+        if key in read:
+            read[key] = _number_from_text(read[key])
+    for key in ("age_multipliers", "tenure_multipliers"):
+        if key in read:
+            read[key] = _rows_with_numbers(read[key])
+    return {**config, _SECTION: read}
 
 
 def band_label_problem(label: object) -> Optional[str]:

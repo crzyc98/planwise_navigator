@@ -8,14 +8,16 @@ Promotion hazard saves now go through the unified scenario/workspace update endp
 """
 
 import logging
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from ..config import APISettings, get_settings
 from ..errors import sanitize_error
 from ..models.promotion_hazard import (
+    PromotionHazardAgeMultiplier,
+    PromotionHazardBase,
     PromotionHazardConfig,
+    PromotionHazardTenureMultiplier,
 )
 from ..services.promotion_hazard_service import PromotionHazardService
 from ..storage.workspace_storage import WorkspaceStorage
@@ -33,36 +35,6 @@ def get_promotion_hazard_service() -> PromotionHazardService:
 def get_storage(settings: APISettings = Depends(get_settings)) -> WorkspaceStorage:
     """Dependency to get workspace storage."""
     return WorkspaceStorage(settings.workspaces_root)
-
-
-def _stored_number(value: object) -> object:
-    """A stored number, read as a number when it was saved as text.
-
-    Workspaces saved by older versions, or edited by hand with quoted YAML
-    values, can hold ``"0.02"``. Reading it keeps the workspace's own values
-    on screen; anything else is left for the models to accept or refuse.
-    """
-    return float(value) if isinstance(value, str) else value
-
-
-def _stored_hazards(ph: dict[str, Any]) -> PromotionHazardConfig:
-    """The workspace's stored promotion hazards as the API model."""
-    return PromotionHazardConfig.model_validate(
-        {
-            "base": {
-                "base_rate": _stored_number(ph["base_rate"]),
-                "level_dampener_factor": _stored_number(ph["level_dampener_factor"]),
-            },
-            "age_multipliers": [
-                {**m, "multiplier": _stored_number(m["multiplier"])}
-                for m in ph["age_multipliers"]
-            ],
-            "tenure_multipliers": [
-                {**m, "multiplier": _stored_number(m["multiplier"])}
-                for m in ph["tenure_multipliers"]
-            ],
-        }
-    )
 
 
 @router.get(
@@ -87,7 +59,19 @@ def get_promotion_hazard_config(
         ph = workspace.base_config.get("promotion_hazard")
         if ph is not None:
             try:
-                config = _stored_hazards(ph)
+                config = PromotionHazardConfig(
+                    base=PromotionHazardBase(
+                        base_rate=ph["base_rate"],
+                        level_dampener_factor=ph["level_dampener_factor"],
+                    ),
+                    age_multipliers=[
+                        PromotionHazardAgeMultiplier(**m) for m in ph["age_multipliers"]
+                    ],
+                    tenure_multipliers=[
+                        PromotionHazardTenureMultiplier(**m)
+                        for m in ph["tenure_multipliers"]
+                    ],
+                )
                 logger.info(
                     f"Loaded promotion hazard config from workspace "
                     f"'{workspace_id}' base_config"

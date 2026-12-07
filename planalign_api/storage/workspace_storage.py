@@ -27,6 +27,7 @@ from ..services.path_guard import (
     require_unlinked_folder,
     resolve_child_path,
 )
+from ..services.seed_config_validator import read_stored_hazard_numbers
 from ..services.storage_usage import directory_bytes, iter_workspace_dirs
 from ..services.workspace_files import (
     duckdb_spill_directory,
@@ -298,6 +299,8 @@ class WorkspaceStorage:
                 base_config = yaml.safe_load(f)
         else:
             base_config = data.get("base_config", {})
+        if isinstance(base_config, dict):
+            base_config = read_stored_hazard_numbers(base_config)
 
         return Workspace(
             id=workspace_id,
@@ -476,7 +479,9 @@ class WorkspaceStorage:
             workspace_id=workspace_id,
             name=data["name"],
             description=data.get("description"),
-            config_overrides=data.get("config_overrides", {}),
+            config_overrides=read_stored_hazard_numbers(
+                data.get("config_overrides", {})
+            ),
             provenance=data.get("provenance"),
             models_current_plan=bool(data.get("models_current_plan", False)),
             status=data.get("status", "not_run"),

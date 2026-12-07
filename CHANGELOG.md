@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Studio's promotion hazard settings show a workspace's own values when they were saved as text (for example `base_rate: "0.02"` in a hand-edited or older workspace). Before, Studio showed the built-in defaults instead, and saving the page replaced the workspace's values with them.
+- A workspace or scenario whose promotion hazard numbers were saved as text (for example `base_rate: "0.02"` in a hand-edited or older workspace) now reads them as numbers. Before, Studio's hazard page showed the built-in defaults instead of the workspace's values, saving any setting was refused, and runs could not start until every such value was retyped. The next save stores them as numbers.
 
 ## [4.0.0] - 2026-12-07
 
