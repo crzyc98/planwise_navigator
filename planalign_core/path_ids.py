@@ -70,7 +70,7 @@ def require_within(base: Path, path: Path) -> Path:
 
 
 def require_unlinked_within(base: Path, path: Path) -> Path:
-    """Return ``path`` if no part of it below ``base`` is a symlink.
+    """Return ``path`` if neither it nor any folder above it below ``base`` is a symlink.
 
     ``base`` itself may be reached through a symlink, as a configured root
     can be. ``path`` must also resolve strictly inside ``base`` (see
@@ -81,7 +81,7 @@ def require_unlinked_within(base: Path, path: Path) -> Path:
     except ValueError as exc:
         raise PathIdError(f"{path} is not inside {base}.") from exc
     current = base
-    for part in parts[:-1]:
+    for part in parts:
         current = current / part
         if current.is_symlink():
             raise PathIdError(f"{current} is a symbolic link.")

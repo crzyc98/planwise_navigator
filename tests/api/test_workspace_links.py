@@ -196,3 +196,17 @@ def test_run_delete_still_removes_a_real_run(tmp_path: Path) -> None:
     storage, workspace = _storage_with_runs(tmp_path)
     assert storage.delete_run(WORKSPACE_ID, SCENARIO_ID, RUN_ID) is True
     assert not (workspace / "scenarios" / SCENARIO_ID / "runs" / RUN_ID).exists()
+
+
+def test_require_unlinked_within_refuses_a_linked_target(tmp_path: Path) -> None:
+    from planalign_core.path_ids import PathIdError, require_unlinked_within
+
+    base = tmp_path / "base"
+    (base / "real").mkdir(parents=True)
+    try:
+        (base / "runs").symlink_to(base / "real", target_is_directory=True)
+    except OSError:
+        pytest.skip("links cannot be created here")
+    with pytest.raises(PathIdError):
+        require_unlinked_within(base, base / "runs")
+    assert require_unlinked_within(base, base / "real") == base / "real"
