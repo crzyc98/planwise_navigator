@@ -110,12 +110,12 @@ in parallel with `compareDCPlanAnalytics` and joins on
 
 ```bash
 planalign analyze cost --database iso.duckdb
-planalign analyze cost --database a.duckdb --database b.duckdb --export excel --output cost.xlsx
+planalign analyze cost --database a.duckdb,b.duckdb --export excel --output cost.xlsx
 planalign analyze cost --database iso.duckdb --vesting-schedule cliff_3_year \
     --forfeiture-policy reallocate_to_participants
 ```
 
-Repeat `--database` once per scenario to compare scenarios in one pass.
+`--database` takes a comma-separated list to compare scenarios in one pass. Giving the flag twice keeps only the last value.
 
 ### Excel
 

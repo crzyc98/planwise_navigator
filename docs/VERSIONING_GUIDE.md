@@ -52,7 +52,9 @@ on every push to `main`.
 - Review and merge the release PR. For a minor or major release, check
   `docs/overview.md` and the feature guides against what shipped first.
 - To name a release, run `python3 scripts/release.py prepare --name "..."`
-  locally and push to `release/next`.
+  locally and push to `release/next` just before merging the release PR. Any
+  feat, fix or perf merge to `main` after that rebuilds `release/next` without
+  the name, so it has to be done again.
 
 Never edit version numbers by hand.
 

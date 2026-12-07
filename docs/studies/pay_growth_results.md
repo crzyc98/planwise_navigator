@@ -225,7 +225,6 @@ These are recommendations for that review, not decisions.
 - **Scale:** replace it with a hire-to-existing pay ratio, as #1075 proposes. Scale
   has the largest effect but no stable meaning between censuses. #1126 should be
   settled in the same decision.
-- **Before relying on first-year results:** decide #1125.
 
 ## 25k addendum
 

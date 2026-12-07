@@ -52,10 +52,10 @@ Raw Census Data → Staging Models → Event Generation → Immutable Event Stor
                      (stg_*)        (modular engines)   (fct_yearly_events)   (point-in-time)
 ```
 
-1. **Staging layer** (`stg_*`, 20 models): clean and validate raw census data
-2. **Event generation** (`int_*`, 61 models): modular engines create UUID-stamped workforce and DC-plan events
-3. **Event store**: audit trail in `fct_yearly_events` (delete+insert by year)
-4. **Snapshot layer** (`fct_*`/`dim_*`, 22 mart models): point-in-time workforce states reconstructed from events
+1. **Staging layer** (`stg_*`): clean and validate raw census data
+2. **Event generation** (`int_*`): modular engines create UUID-stamped workforce and DC-plan events
+3. **Event store**: audit trail in `fct_yearly_events` (each run replaces the simulated year's rows)
+4. **Snapshot layer** (`fct_*`/`dim_*`): point-in-time workforce states reconstructed from events
 5. **Analytics**: scenario comparison, cost projection, and vesting analysis via PlanAlign Studio and batch exports
 
 ### Pipeline Stages (per simulation year)
