@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from planalign_fit.pack import REPORT_FILENAME
 from planalign_api.models.ensemble_job import (
     EnsembleEstimate,
     EnsembleJob,
@@ -26,7 +27,7 @@ from planalign_api.services.import_service import (
 )
 from planalign_api.services.param_fit.history import RECORD_FILENAME, HistoryStore
 from planalign_api.services.param_fit.jobs import JobStore as FitStore
-from planalign_api.services.param_fit.service import ParamFitService
+from planalign_api.services.param_fit.service import ParamFitError, ParamFitService
 from planalign_api.services.path_guard import ProtectedPathError
 from planalign_api.storage.workspace_storage import WorkspaceStorage
 
@@ -267,8 +268,7 @@ def test_imported_file_is_not_deleted_through_a_linked_data_folder(
     _link(workspace / "data", outside / "data")
 
     assert resolve_workspace_parquet_path(workspace, record, must_exist=False) is None
-    with pytest.raises(ProtectedPathError):
-        ImportService(root).delete_parquet_file(WS, record.file_id)
+    assert ImportService(root).delete_parquet_file(WS, record.file_id) is False
     assert census.is_file()
 
 
@@ -282,6 +282,110 @@ def test_import_session_is_not_read_or_cleaned_through_a_linked_folder(
     (session / "source.parquet").write_bytes(b"PAR1")
     _link(root / WS / "imports", outside / "imports")
 
-    with pytest.raises(ProtectedPathError):
-        ImportService(root).generate_parquet("imp1", WS)
+    service = ImportService(root)
+    assert service.get_session(WS, "imp1") is None
+    with pytest.raises(FileNotFoundError):
+        service.generate_parquet("imp1", WS)
     assert (session / "source.parquet").is_file()
+
+
+def test_imported_files_under_a_linked_folder_read_as_none(tmp_path: Path) -> None:
+    root, outside = tmp_path / "workspaces", tmp_path / "outside"
+    workspace = root / WS
+    (workspace / "data").mkdir(parents=True)
+    imports = outside / "imports"
+    imports.mkdir(parents=True)
+    census = workspace / "data" / "census.parquet"
+    census.write_bytes(b"PAR1")
+    record = _parquet_record(workspace, census)
+    (imports / "index.json").write_text(
+        json.dumps([json.loads(record.model_dump_json())])
+    )
+    (outside / "templates").mkdir()
+    (outside / "templates" / "t1.json").write_text("{}")
+    _link(workspace / "data" / "imports", imports)
+    _link(workspace / "templates" / "imports", outside / "templates")
+    service = ImportService(root)
+
+    assert service.list_parquet_files(WS) == []
+    assert service.find_parquet_by_path(WS, str(census)) is None
+    assert service.list_templates(WS) == []
+    assert service.get_template(WS, "t1") is None
+    with pytest.raises(ProtectedPathError):
+        service.save_parquet_record(WS, record)
+
+
+def test_run_start_census_check_passes_with_a_linked_imports_folder(
+    tmp_path: Path,
+) -> None:
+    from planalign_api.services.simulation.run_execution import validate_census
+
+    root, outside = tmp_path / "workspaces", tmp_path / "outside"
+    workspace = root / WS
+    (workspace / "data").mkdir(parents=True)
+    census = workspace / "data" / "census.parquet"
+    census.write_bytes(b"PAR1")
+    (outside / "imports").mkdir(parents=True)
+    _link(workspace / "data" / "imports", outside / "imports")
+    config: dict[str, dict[str, str]] = {
+        "setup": {"census_parquet_path": str(census), "census_as_of_date": "x"}
+    }
+
+    validate_census(WorkspaceStorage(root), config, "s1", WS)
+
+    assert Path(config["setup"]["census_parquet_path"]).name == "census.parquet"
+    assert "census_as_of_date" not in config["setup"]
+
+
+# -- linked sub-folders --------------------------------------------------------
+
+
+def test_fit_report_and_result_ignore_a_linked_pack_folder(tmp_path: Path) -> None:
+    storage = WorkspaceStorage(tmp_path / "workspaces")
+    workspace = storage.create_workspace(WorkspaceCreate(name="W"), {})
+    job_dir = storage.workspaces_root / workspace.id / "param_fits" / FIT_ID
+    job_dir.mkdir(parents=True)
+    _job_folder(job_dir, _fit("completed").model_dump_json())
+    outside = tmp_path / "outside_pack"
+    outside.mkdir()
+    (outside / REPORT_FILENAME).write_text("outside report")
+    (outside / "manifest.json").write_text(json.dumps({"pack_id": "outside"}))
+    _link(job_dir / "pack", outside)
+    service = ParamFitService(storage)
+
+    with pytest.raises(ParamFitError) as caught:
+        service.report(workspace.id, FIT_ID, "fit")
+    assert caught.value.status == 404
+    job = service.get(workspace.id, FIT_ID)
+    assert job.result is None
+    [summary] = service.list_jobs(workspace.id)
+    assert summary.pack_id is None
+    with pytest.raises(ProtectedPathError):
+        FitStore(storage.workspaces_root).pack_dir(workspace.id, FIT_ID)
+
+
+def test_fit_history_ignores_a_linked_files_folder(tmp_path: Path) -> None:
+    root = tmp_path / "workspaces"
+    set_dir = root / WS / "fit_history" / "hist_0123456789ab"
+    set_dir.mkdir(parents=True)
+    (set_dir / RECORD_FILENAME).write_text(json.dumps({"created_at": NOW.isoformat()}))
+    outside = tmp_path / "outside_files"
+    outside.mkdir()
+    (outside / "snapshot_2024.csv").write_text("employee_id\n1\n")
+    _link(set_dir / "files", outside)
+    store = HistoryStore(root)
+
+    assert store.get(WS, "hist_0123456789ab") is None
+    assert store.list_sets(WS) == []
+    assert store.current_digest(WS, "hist_0123456789ab") is None
+
+
+def test_ensemble_work_folder_refuses_a_link(tmp_path: Path) -> None:
+    root = tmp_path / "workspaces"
+    job_dir = root / WS / "ensembles" / ENS_ID
+    job_dir.mkdir(parents=True)
+    (tmp_path / "outside_work").mkdir()
+    _link(job_dir / "work", tmp_path / "outside_work")
+
+    with pytest.raises(ProtectedPathError):
+        EnsembleJobStore(root).work_dir(WS, ENS_ID)

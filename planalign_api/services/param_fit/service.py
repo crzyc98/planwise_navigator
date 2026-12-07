@@ -232,8 +232,12 @@ class ParamFitService:
     def report(self, workspace_id: str, job_id: str, kind: str) -> str:
         job = self.get(workspace_id, job_id)
         # get() only returns a record stored under this job's own folder.
-        pack_dir = self.jobs.pack_dir(workspace_id, job_id)
-        path = report_path(pack_dir, kind) if job.status == "completed" else None
+        pack_dir = self.jobs.checked_pack_dir(workspace_id, job_id)
+        path = (
+            report_path(pack_dir, kind)
+            if pack_dir is not None and job.status == "completed"
+            else None
+        )
         if path is None:
             raise ParamFitError(404, f"no {kind} report for this job")
         try:
@@ -546,7 +550,9 @@ class ParamFitService:
         return updated or job
 
     def _result(self, job: ParamFitJob):
-        pack_dir = self.jobs.pack_dir(job.workspace_id, job.job_id)
+        pack_dir = self.jobs.checked_pack_dir(job.workspace_id, job.job_id)
+        if pack_dir is None:
+            raise PackError("the job's pack folder is a symbolic link")
         return load_result(
             job,
             pack_dir,
@@ -560,10 +566,9 @@ class ParamFitService:
 
     def _summary(self, job: ParamFitJob) -> ParamFitJobSummary:
         pack_id, verdict = (None, None)
-        if job.status == "completed":
-            pack_id, verdict = pack_summary(
-                self.jobs.pack_dir(job.workspace_id, job.job_id)
-            )
+        pack_dir = self.jobs.checked_pack_dir(job.workspace_id, job.job_id)
+        if job.status == "completed" and pack_dir is not None:
+            pack_id, verdict = pack_summary(pack_dir)
         return ParamFitJobSummary(
             job_id=job.job_id,
             mode=job.mode,

@@ -80,7 +80,10 @@ class HistoryStore:
         )
 
     def files_dir(self, workspace_id: str, history_id: str) -> Path:
-        return self.set_dir(workspace_id, history_id) / FILES_DIRNAME
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return require_unlinked_folder(
+            self.workspaces_root, self.set_dir(workspace_id, history_id) / FILES_DIRNAME
+        )
 
     def upload_dir(self, workspace_id: str) -> Path:
         """Where uploads are streamed, beside the sets they become.
@@ -118,7 +121,12 @@ class HistoryStore:
         created_at = self._created_at(workspace_id, history_id)
         if created_at is None:
             return None
-        snapshot_set = _load(self.files_dir(workspace_id, history_id))
+        try:
+            files_dir = self.files_dir(workspace_id, history_id)
+        except ProtectedPathError:
+            logger.warning("Skipped linked fit history files of %s", history_id)
+            return None
+        snapshot_set = _load(files_dir)
         return _to_model(history_id, created_at, snapshot_set)
 
     def list_sets(self, workspace_id: str) -> list[HistorySet]:

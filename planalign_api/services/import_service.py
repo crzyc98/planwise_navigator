@@ -8,7 +8,7 @@ import os
 from dataclasses import asdict
 from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import duckdb
 import pandas as pd
@@ -38,6 +38,7 @@ from .mapping_validation import require_valid_mappings
 from planalign_core.path_ids import is_unlinked_within
 
 from .path_guard import (
+    ProtectedPathError,
     require_safe_path_component,
     require_unlinked_folder,
     resolve_child_path,
@@ -271,6 +272,22 @@ class ImportService:
     def _templates_path(self, workspace_id: str) -> Path:
         return self._ws_folder(workspace_id, "templates", "imports")
 
+    def _read_path(
+        self, workspace_id: str, build: Callable[[], Path]
+    ) -> Optional[Path]:
+        """``build()``, or None (logged) when a folder on the way is a symlink.
+
+        Reads treat a linked folder as holding nothing; writes and removals
+        call the path helpers directly and refuse it.
+        """
+        try:
+            return build()
+        except ProtectedPathError:
+            logger.warning(
+                "Ignoring a linked import folder in workspace %s", workspace_id
+            )
+            return None
+
     # ------------------------------------------------------------------
     # Audit log
     # ------------------------------------------------------------------
@@ -356,8 +373,10 @@ class ImportService:
         return session
 
     def get_session(self, workspace_id: str, import_id: str) -> Optional[ImportSession]:
-        metadata_path = self._metadata_path(workspace_id, import_id)
-        if not metadata_path.exists():
+        metadata_path = self._read_path(
+            workspace_id, lambda: self._metadata_path(workspace_id, import_id)
+        )
+        if metadata_path is None or not metadata_path.exists():
             return None
         data = json.loads(metadata_path.read_text())
         return ImportSession.model_validate(data)
@@ -417,8 +436,10 @@ class ImportService:
     def get_mapping(
         self, workspace_id: str, import_id: str
     ) -> Optional[List[FieldMapping]]:
-        mapping_path = self._mapping_path(workspace_id, import_id)
-        if not mapping_path.exists():
+        mapping_path = self._read_path(
+            workspace_id, lambda: self._mapping_path(workspace_id, import_id)
+        )
+        if mapping_path is None or not mapping_path.exists():
             return None
         data = json.loads(mapping_path.read_text())
         return [FieldMapping.model_validate(m) for m in data]
@@ -594,8 +615,10 @@ class ImportService:
         return pf
 
     def list_parquet_files(self, workspace_id: str) -> List[ParquetFile]:
-        index_path = self._index_path(workspace_id)
-        if not index_path.exists():
+        index_path = self._read_path(
+            workspace_id, lambda: self._index_path(workspace_id)
+        )
+        if index_path is None or not index_path.exists():
             return []
         files = json.loads(index_path.read_text())
         return [ParquetFile.model_validate(f) for f in files]
@@ -743,8 +766,10 @@ class ImportService:
         return template
 
     def list_templates(self, workspace_id: str) -> List[MappingTemplateSummary]:
-        tpl_path = self._templates_path(workspace_id)
-        if not tpl_path.exists():
+        tpl_path = self._read_path(
+            workspace_id, lambda: self._templates_path(workspace_id)
+        )
+        if tpl_path is None or not tpl_path.exists():
             return []
         summaries: List[MappingTemplateSummary] = []
         for fp in sorted(tpl_path.glob("*.json")):
@@ -766,7 +791,12 @@ class ImportService:
         self, workspace_id: str, template_id: str
     ) -> Optional[MappingTemplate]:
         safe_id = require_safe_path_component(template_id, label="template_id")
-        fp = self._templates_path(workspace_id) / f"{safe_id}.json"
+        tpl_path = self._read_path(
+            workspace_id, lambda: self._templates_path(workspace_id)
+        )
+        if tpl_path is None:
+            return None
+        fp = tpl_path / f"{safe_id}.json"
         if not fp.exists():
             return None
         return MappingTemplate.model_validate(json.loads(fp.read_text()))

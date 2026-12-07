@@ -79,7 +79,10 @@ class EnsembleJobStore:
             return None
 
     def work_dir(self, workspace_id: str, job_id: str) -> Path:
-        return self.job_dir(workspace_id, job_id) / WORK_DIRNAME
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return require_unlinked_folder(
+            self.workspaces_root, self.job_dir(workspace_id, job_id) / WORK_DIRNAME
+        )
 
     def save(self, job: EnsembleJob) -> None:
         directory = self.job_dir(job.workspace_id, job.job_id)

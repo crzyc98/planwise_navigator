@@ -31,6 +31,7 @@ from rich.console import Console
 from planalign_api.config import get_settings
 from planalign_api.constants import DEFAULT_MAX_RUNS_PER_SCENARIO
 from planalign_api.services.calibration_temp import find_orphaned_calibration_databases
+from planalign_api.services.current_result import CurrentResultIntegrityError
 from planalign_api.services.path_guard import PathGuardError, ProtectedPathError
 from planalign_api.storage.workspace_storage import WorkspaceStorage
 from planalign_core.path_ids import is_unlinked_within
@@ -132,8 +133,7 @@ def prune_workspace_runs(
 ) -> Dict[str, int]:
     """Apply the per-scenario run cap across every Studio workspace.
 
-    A scenario folder that cannot be pruned, because its name is not a valid
-    id or a folder on the way to its runs is a symbolic link, is named and
+    A scenario folder that cannot be pruned is named with the reason and
     skipped; the rest are still pruned.
     """
     totals = {"runs": 0, "bytes": 0}
@@ -143,34 +143,41 @@ def prune_workspace_runs(
     for scenario_dir in sorted(workspaces_root.glob("*/scenarios/*")):
         if not scenario_dir.is_dir():
             continue
-        result = _prune_scenario(storage, scenario_dir, max_runs, dry_run)
+        result, reason = _prune_scenario(storage, scenario_dir, max_runs, dry_run)
         if result is None:
             shown = scenario_dir.relative_to(workspaces_root).as_posix()
-            console.print(
-                f"Skipped {shown}: its name is not a valid id or a folder on "
-                "the way to its runs is a symbolic link"
-            )
+            console.print(f"Skipped {shown}: {reason}")
             continue
         totals["runs"] += result["removed_count"]
         totals["bytes"] += result["bytes_freed"]
     return totals
 
 
+_LINKED = "a folder on the way to its runs is a symbolic link"
+
+
 def _prune_scenario(
     storage: WorkspaceStorage, scenario_dir: Path, max_runs: int, dry_run: bool
-) -> Dict[str, Any] | None:
-    """The scenario's prune result, or None when it must be left alone."""
+) -> tuple[Dict[str, Any] | None, str]:
+    """The scenario's prune result, or None and why it must be left alone."""
     if not is_unlinked_within(storage.workspaces_root, scenario_dir / "runs"):
-        return None
+        return None, _LINKED
     try:
-        return storage.cleanup_old_runs(
+        result = storage.cleanup_old_runs(
             scenario_dir.parent.parent.name,
             scenario_dir.name,
             max_runs=max_runs,
             dry_run=dry_run,
         )
-    except (PathGuardError, ProtectedPathError):
-        return None
+    except PathGuardError:
+        return None, "its name is not a valid id"
+    except ProtectedPathError:
+        return None, _LINKED
+    except CurrentResultIntegrityError:
+        return None, "its current result record is damaged or names a missing run"
+    except OSError as exc:
+        return None, f"its folder could not be read ({exc.strerror or exc})"
+    return result, ""
 
 
 def load_storage_config(config_path: Path) -> Dict[str, Any]:

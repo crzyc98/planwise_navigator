@@ -308,3 +308,26 @@ def test_run_pruning_names_and_skips_a_folder_it_cannot_use(
     shown = capsys.readouterr().out
     for name in ("ws-1/scenarios/My Scenario", "ws-1/scenarios/.tmp", "ws-2"):
         assert name in shown
+
+
+@pytest.mark.cli
+def test_run_pruning_carries_on_past_a_damaged_current_result(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    workspaces = tmp_path / "workspaces"
+    good = _make_scenario_runs(workspaces, 5)
+    broken = workspaces / "ws-0" / "scenarios" / "sc-1"
+    for index in range(3):
+        (broken / "runs" / f"run-{index}").mkdir(parents=True)
+    (broken / "current_result.json").write_text(
+        json.dumps({"run_id": "6f1c2a3e-4b5d-4c6e-8f90-1a2b3c4d5e6f"})
+    )
+
+    totals = gc.prune_workspace_runs(workspaces, max_runs=1, dry_run=False)
+
+    assert totals["runs"] == 4
+    assert len(list(good.iterdir())) == 1
+    assert len(list((broken / "runs").iterdir())) == 3
+    shown = capsys.readouterr().out
+    assert "ws-0/scenarios/sc-1" in shown
+    assert "current result" in shown

@@ -73,13 +73,29 @@ class JobStore:
         )
 
     def pack_dir(self, workspace_id: str, job_id: str) -> Path:
-        return self.job_dir(workspace_id, job_id) / PACK_DIRNAME
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return self._sub_dir(workspace_id, job_id, PACK_DIRNAME)
 
     def work_dir(self, workspace_id: str, job_id: str) -> Path:
-        return self.job_dir(workspace_id, job_id) / WORK_DIRNAME
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return self._sub_dir(workspace_id, job_id, WORK_DIRNAME)
 
     def inputs_dir(self, workspace_id: str, job_id: str) -> Path:
-        return self.job_dir(workspace_id, job_id) / INPUTS_DIRNAME
+        """Raises ProtectedPathError when a folder on the way is a symlink."""
+        return self._sub_dir(workspace_id, job_id, INPUTS_DIRNAME)
+
+    def checked_pack_dir(self, workspace_id: str, job_id: str) -> Optional[Path]:
+        """``pack_dir``, or None (logged) when a folder on the way is a symlink."""
+        try:
+            return self.pack_dir(workspace_id, job_id)
+        except ProtectedPathError:
+            logger.warning("Skipped linked param-fit pack folder of %s", job_id)
+            return None
+
+    def _sub_dir(self, workspace_id: str, job_id: str, name: str) -> Path:
+        return require_unlinked_folder(
+            self.workspaces_root, self.job_dir(workspace_id, job_id) / name
+        )
 
     # -- records -------------------------------------------------------------
 
