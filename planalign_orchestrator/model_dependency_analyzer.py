@@ -31,7 +31,8 @@ def _dbt_compile_env(project_dir: Path) -> dict[str, str]:
     env = scrub_child_env(os.environ)
     env["DO_NOT_TRACK"] = "1"
     if (project_dir / "profiles.yml").is_file():
-        env["DBT_PROFILES_DIR"] = str(project_dir)
+        # Absolute: dbt runs with the project as its working directory.
+        env["DBT_PROFILES_DIR"] = str(project_dir.resolve())
     return env
 
 
