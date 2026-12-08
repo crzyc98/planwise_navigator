@@ -14,6 +14,7 @@ Features:
 
 from __future__ import annotations
 
+import os
 import json
 import logging
 import subprocess
@@ -35,6 +36,7 @@ from .run_pool import (
     resolve_worker_count,
 )
 from .utils import DatabaseConnectionManager, ExecutionMutex
+from planalign_core.process_security import scrub_child_env
 
 logger = logging.getLogger(__name__)
 
@@ -668,6 +670,7 @@ class ScenarioBatchRunner:
                 text=True,
                 encoding="utf-8",
                 check=True,
+                env=scrub_child_env(os.environ),
             )
             metadata["git_sha"] = result.stdout.strip()
         except Exception:
@@ -681,6 +684,7 @@ class ScenarioBatchRunner:
                 text=True,
                 encoding="utf-8",
                 check=True,
+                env=scrub_child_env(os.environ),
             )
             metadata["git_branch"] = result.stdout.strip()
         except Exception:
@@ -694,6 +698,7 @@ class ScenarioBatchRunner:
                 text=True,
                 encoding="utf-8",
                 check=True,
+                env=scrub_child_env(os.environ),
             )
             metadata["git_clean"] = len(result.stdout.strip()) == 0
         except Exception:

@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
+import os
 from pathlib import Path
 import subprocess
 from typing import Any
@@ -60,6 +61,7 @@ from planalign_api.services.report_snapshot_metrics import (
 )
 from planalign_api.services.run_trust import add_current_config_drift, read_run_trust
 from planalign_api.storage.workspace_storage import WorkspaceStorage
+from planalign_core.process_security import scrub_child_env
 
 __all__ = [
     "ReportAnchorError",
@@ -780,7 +782,11 @@ def _trust_warnings(name: str, trust: RunTrustResult) -> list[ReportWarning]:
 def _git_sha() -> str | None:
     try:
         return subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=scrub_child_env(os.environ),
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
