@@ -112,5 +112,5 @@ is useful evidence but was not a correctness gate.
   database and pre-existing run/archive signatures remained unchanged.
 
 Reproducible, PII-safe gate summaries are indexed in
-`specs/122-state-pipeline-redesign/phase-gates.md`; detailed databases and profiler
+[state-pipeline-phase-gates.md](state-pipeline-phase-gates.md); detailed databases and profiler
 samples remain ignored runtime artifacts.

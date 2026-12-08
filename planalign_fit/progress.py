@@ -5,8 +5,6 @@ doing without regex-guessing from log text. When ``PLANALIGN_FIT_PROGRESS=1``
 each milestone is printed as one sentinel-prefixed JSON line, mirroring the
 simulator's ``PLANALIGN_TELEMETRY|`` protocol. Plain CLI output is unchanged
 when the variable is unset.
-
-Contract: specs/588-studio-fit-backtest/contracts/progress-protocol.md
 """
 
 from __future__ import annotations

@@ -10,8 +10,6 @@ Because the comp columns are produced by the identical validated SQL, the
 per-year average compensation and YoY growth are *exact* relative to a full
 simulation under the same config -- the speedup comes purely from building
 fewer models, not from approximation.
-
-See ``specs/105-comp-calibration/`` for the spec, plan, and research decisions.
 """
 
 from __future__ import annotations

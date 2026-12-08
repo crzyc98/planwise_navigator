@@ -18,7 +18,7 @@ without the owner's approval.
   `DATABASE_PATH`, and never the shared `dbt/simulation.duckdb`.
 - Horizon 2026–2030, 3% headcount growth unless a cell says otherwise. Everything else
   stays at Studio's defaults for a new workspace: 12 evaluations, 3 seeds per
-  evaluation, a 0.5pp guardrail and the bounds in `specs/1114-calibration-search`.
+  evaluation, a 0.5pp guardrail and the bounds in `planalign_orchestrator/calibration_optimizer.py`.
 
 | Census | Rows | Note |
 | ------ | ---: | ---- |

@@ -1,1 +1,1 @@
-"""See ``specs/113-invariants-determinism/contracts/invariant-catalog.md``."""
+"""Multi-year invariant and determinism checks."""

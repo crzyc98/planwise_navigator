@@ -7,8 +7,6 @@ year range into an append-only ``run_metadata`` table inside the target
 database, and warns (never blocks) when the database was last written under a
 different configuration or seed — turning silent mixed-generation results into
 a loud, actionable signal.
-
-Contract: specs/109-config-drift-detection/contracts/run-metadata.md
 """
 
 from __future__ import annotations

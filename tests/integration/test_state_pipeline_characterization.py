@@ -19,7 +19,7 @@ def test_frozen_ab_database_matches_checked_characterization() -> None:
     characterization_path = Path(
         os.environ.get(
             "F122_CHARACTERIZATION",
-            "specs/122-state-pipeline-redesign/baseline-characterization.json",
+            "tests/fixtures/state_pipeline/baseline-characterization.json",
         )
     )
     assert characterization_path.exists(), "checked characterization is missing"

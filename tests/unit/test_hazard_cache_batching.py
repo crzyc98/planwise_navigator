@@ -9,8 +9,6 @@ instead of six separate single-model invocations, while preserving:
 - the ``hazard_params_hash`` dbt var on every call,
 - ``--full-refresh`` semantics, and
 - per-model failure attribution (FR-012).
-
-See specs/121-reduce-dbt-invocations/contracts/hazard-cache-batch.md.
 """
 
 from unittest.mock import MagicMock, patch

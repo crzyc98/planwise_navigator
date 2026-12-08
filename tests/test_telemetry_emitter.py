@@ -1,7 +1,4 @@
-"""Fast tests for the structured telemetry emitter (feature 094).
-
-Contract: specs/094-live-run-dashboard/contracts/telemetry-stdout-protocol.md
-"""
+"""Fast tests for the structured telemetry emitter (feature 094)."""
 
 import io
 import json

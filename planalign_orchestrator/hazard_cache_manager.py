@@ -419,8 +419,7 @@ class HazardCacheManager:
                 # int_effective_parameters, materialized just above; hazard_cache_metadata
                 # refs the caches), so the built tables are byte-identical to the
                 # per-model rebuild. It replaces five subprocess launches + project
-                # parses with one. See
-                # specs/121-reduce-dbt-invocations/contracts/hazard-cache-batch.md.
+                # parses with one.
                 batch_models = [*self.CACHE_MODELS, self.METADATA_MODEL]
                 self.logger.info(
                     "Rebuilding hazard caches + metadata in one invocation: %s",

@@ -104,7 +104,7 @@ def test_write_refuses_overwrite_without_force(tmp_path) -> None:
 
 
 def test_emitted_scorecard_validates_against_documented_schema() -> None:
-    schema_path = Path("specs/131-backtest-scorecard/contracts/scorecard.schema.json")
+    schema_path = Path("docs/guides/scorecard.schema.json")
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     jsonschema.Draft202012Validator(schema).validate(json.loads(to_json(_scorecard())))
 

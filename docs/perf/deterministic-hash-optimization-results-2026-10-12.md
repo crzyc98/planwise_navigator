@@ -48,7 +48,7 @@ speed.
 Related decisions: [native epic #469](https://github.com/crzyc98/planwise_navigator/issues/469),
 [feasibility gate #471](https://github.com/crzyc98/planwise_navigator/issues/471),
 [state pipeline redesign](state-pipeline-redesign.md),
-[invocation-consolidation decision](../../specs/132-collapse-dbt-invocations/evidence/decision-log.md),
+[invocation-consolidation decision](invocation-consolidation-decision-log.md),
 and [frozen DuckDB semantics](../guides/duckdb_upgrade.md).
 
 ## Implementation

@@ -1,8 +1,4 @@
-"""Fast tests for per-run telemetry state in TelemetryService (feature 094).
-
-Contracts: specs/094-live-run-dashboard/contracts/websocket-messages.md
-Data model: specs/094-live-run-dashboard/data-model.md
-"""
+"""Fast tests for per-run telemetry state in TelemetryService (feature 094)."""
 
 import asyncio
 import json

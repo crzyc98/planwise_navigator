@@ -6,7 +6,7 @@ Compares two already-built isolated DuckDB files (does NOT build sims itself):
     F121_TIER_B_DB       — a full 5-year run WITH Tier B (cumulative A+B)
     F121_TIER_B_DB2      — (optional) a second identical-seed Tier B run, for determinism
 
-Build per specs/121-reduce-dbt-invocations/quickstart.md, then:
+Build each with a full isolated `planalign simulate` run, then:
 
     F121_BASELINE_DB=/tmp/f121/baseline.duckdb \
     F121_TIER_B_DB=/tmp/f121/afterB.duckdb \

@@ -1,7 +1,6 @@
 """Render docs/perf/run_cost_profile.md from recorded timing samples.
 
-Section set and ordering are contractual (specs/116-profile-run-cost/
-contracts/timing-data.md §2): decision criteria appear before any results,
+Section set and ordering are contractual: decision criteria appear before any results,
 and re-running against the same samples regenerates byte-identical output
 (no timestamps of its own — campaign timestamps come from campaign.json).
 

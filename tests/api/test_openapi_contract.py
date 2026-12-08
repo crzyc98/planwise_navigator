@@ -3,7 +3,7 @@
 Compares the live generated OpenAPI schema against a committed snapshot so
 that unintentional changes to paths, methods, or response models fail with a
 reviewable diff. To update the snapshot after an intentional API change, see
-specs/115-api-contract-tests/quickstart.md.
+"Updating the OpenAPI snapshot" in docs/development.md.
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ def test_openapi_schema_matches_committed_snapshot() -> None:
         "OpenAPI schema drifted from the committed snapshot:\n"
         f"  {summary}\n"
         "If this change is intentional, regenerate the snapshot per "
-        "specs/115-api-contract-tests/quickstart.md and review the diff."
+        "'Updating the OpenAPI snapshot' in docs/development.md and review the diff."
     )
 
 

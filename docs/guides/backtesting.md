@@ -81,7 +81,7 @@ The command writes:
 - `<pack>/backtest/scorecard.md` for review;
 - `<pack>/backtest/scorecard.json` for automation.
 
-The machine contract is [scorecard.schema.json](../../specs/131-backtest-scorecard/contracts/scorecard.schema.json).
+The machine contract is [scorecard.schema.json](scorecard.schema.json).
 `schema_version` follows semantic versioning: incompatible field or meaning
 changes increment the major version; backward-compatible additions increment
 minor; documentation-only clarifications increment patch. Consumers should

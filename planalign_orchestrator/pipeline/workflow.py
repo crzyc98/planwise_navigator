@@ -166,7 +166,6 @@ class WorkflowBuilder:
         # validation rules and stage telemetry still run against the built tables. The
         # start year is intentionally left split, because FOUNDATION full-refreshes
         # there and --full-refresh applies to a whole invocation.
-        # See specs/121-reduce-dbt-invocations/research.md Decision 4.
         if year != start_year:
             initialization_models = [*initialization_models, *foundation_models]
             foundation_models = []
@@ -274,8 +273,7 @@ class WorkflowBuilder:
         mart ``fct_compensation_growth`` is added explicitly (it is absent from
         the standard STATE_ACCUMULATION list).
 
-        See ``specs/105-comp-calibration/research.md`` Decision 3. The DC models
-        are intentionally excluded so the build is materially faster while the
+        The DC models are intentionally excluded so the build is materially faster while the
         comp columns remain bit-for-bit identical to a full simulation.
         """
         if year == start_year:

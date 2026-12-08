@@ -1,7 +1,7 @@
 """Typed schema for Feature 116 run-cost profile artifacts.
 
 These models are the normative contract between the measurement scripts and
-the report builder (specs/116-profile-run-cost/contracts/timing-data.md).
+the report builder.
 `build_report.py` must fail loudly on any mismatch — never coerce silently.
 """
 

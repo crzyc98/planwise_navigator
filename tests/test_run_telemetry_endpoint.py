@@ -1,7 +1,4 @@
-"""Fast tests for GET /api/scenarios/{scenario_id}/run/telemetry (feature 094).
-
-Contract: specs/094-live-run-dashboard/contracts/rest-telemetry-snapshot.md
-"""
+"""Fast tests for GET /api/scenarios/{scenario_id}/run/telemetry (feature 094)."""
 
 import pytest
 from fastapi.testclient import TestClient

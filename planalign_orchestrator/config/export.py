@@ -927,8 +927,7 @@ def _export_employer_match_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
 
             # Feature 099: Export tenure_graded_bands from Pydantic model.
             # Legacy employer_match_status='tenure_based' configs are auto-migrated
-            # to the superseding 'tenure_graded' shape on export (see
-            # specs/099-tenure-graded-match/contracts/config-schema.md).
+            # to the superseding 'tenure_graded' shape on export.
             tenure_graded_bands = employer_data.get("tenure_graded_bands") or []
             # Only migrate legacy tiers when no native bands exist, so a properly
             # configured tenure_graded scenario with leftover tenure_match_tiers
@@ -1147,8 +1146,7 @@ def _export_employer_match_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
             # Feature 099: Tenure-graded multi-tier match bands (for tenure_graded mode).
             # Unlike tenure_match_tiers/points_match_tiers above, these are saved by the
             # Studio UI already in decimal form (employee_min/employee_max/match_rate as
-            # 0.02/0.08/1.00, not percentages) to match the macro's expected shape — see
-            # specs/099-tenure-graded-match/contracts/config-schema.md.
+            # 0.02/0.08/1.00, not percentages) to match the macro's expected shape.
             tenure_graded_bands = dc_plan_dict.get("tenure_graded_bands")
             # Only migrate legacy tiers when no native bands were saved. This covers
             # scenarios saved before band persistence existed (status=tenure_graded

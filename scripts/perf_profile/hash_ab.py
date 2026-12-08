@@ -274,7 +274,7 @@ def compare_campaign(output: Path, samples: list[dict]) -> dict:
         }
     )
     exclusions = load_exclusion_manifest(
-        ROOT / "specs/122-state-pipeline-redesign/contracts/parity-exclusions.yaml"
+        ROOT / "tests/fixtures/state_pipeline/parity-exclusions.yaml"
     ).exclusions
     comparisons = {}
     for sample in scored:
