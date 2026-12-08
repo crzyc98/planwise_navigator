@@ -108,9 +108,8 @@ def test_event_publication_matches_frozen_full_scale_baseline() -> None:
         baseline_db=baseline,
         candidate_db=candidate,
         characterization_path=ROOT
-        / "specs/122-state-pipeline-redesign/baseline-characterization.json",
-        exclusions_path=ROOT
-        / "specs/122-state-pipeline-redesign/contracts/parity-exclusions.yaml",
+        / "tests/fixtures/state_pipeline/baseline-characterization.json",
+        exclusions_path=ROOT / "tests/fixtures/state_pipeline/parity-exclusions.yaml",
         phase="event_publication",
     )
 

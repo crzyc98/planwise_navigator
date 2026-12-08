@@ -3,9 +3,9 @@
 Feature 099: each tenure band carries its own ordered, cumulative list of
 deferral-rate match tiers (not just one flat rate + one max-deferral cap).
 Supersedes the single-tier `TenureMatchTier`/`tenure_match_tiers` shape on
-`EmployerMatchSettings` (see specs/099-tenure-graded-match/).
+`EmployerMatchSettings`.
 
-Entities defined here (see specs/099-tenure-graded-match/data-model.md):
+Entities defined here:
     - TenureBandMatchTier: a single cumulative deferral-rate step within a band.
     - TenureGradedMatchBand: a tenure range plus its ordered tier schedule.
     - migrate_legacy_tenure_based_config(): one-tier backward-compat shim.
@@ -101,8 +101,7 @@ def migrate_legacy_tenure_based_config(
 
     Legacy `TenureMatchTier` entries (`min_years`, `max_years`, `match_rate`,
     `max_deferral_pct`, both percentages as whole numbers) become one-tier
-    `TenureGradedMatchBand` dicts (decimal form), per the backward-compatibility
-    contract in specs/099-tenure-graded-match/contracts/config-schema.md.
+    `TenureGradedMatchBand` dicts (decimal form), for backward compatibility.
 
     Fires for both:
       - legacy `tenure_based` configs, and

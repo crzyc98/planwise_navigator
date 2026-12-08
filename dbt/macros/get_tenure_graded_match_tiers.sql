@@ -23,7 +23,7 @@
     - employee_max (decimal)
     - match_rate (decimal)
 
-  Consumer-side join contract (see specs/099-tenure-graded-match/contracts/config-schema.md):
+  Consumer-side join contract:
     Callers MUST filter
       WHERE ec.years_of_service >= tier.band_min_years
         AND (tier.band_max_years IS NULL OR ec.years_of_service < tier.band_max_years)

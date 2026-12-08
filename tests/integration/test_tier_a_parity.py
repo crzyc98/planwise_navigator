@@ -6,7 +6,7 @@ It compares two already-built isolated DuckDB files:
     F121_BASELINE_DB   — a full 5-year run on HEAD *before* Tier A
     F121_CANDIDATE_DB  — a full 5-year run *with* Tier A (batched hazard cache)
 
-Build them per specs/121-reduce-dbt-invocations/quickstart.md, then:
+Build each with a full isolated `planalign simulate` run, then:
 
     F121_BASELINE_DB=/tmp/f121/baseline.duckdb \
     F121_CANDIDATE_DB=/tmp/f121/afterA.duckdb \

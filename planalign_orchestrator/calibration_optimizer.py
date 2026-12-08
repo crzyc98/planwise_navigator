@@ -117,7 +117,7 @@ class AutoCalibrationSettings(BaseModel):
     solve_raise_budget: bool = False
     raise_budget_limit_pct: float = Field(default=1.0, gt=0, le=5.0)
 
-    # -- horizon mode: see specs/1114-calibration-search/spec.md -----------------
+    # -- horizon mode ------------------------------------------------------------
     raise_min: float = Field(default=0.01, ge=0, le=0.25)
     raise_max: float = Field(default=0.10, ge=0, le=0.25)
     hire_pay_ratio_min: float = Field(default=0.9, ge=0.5, le=1.5)

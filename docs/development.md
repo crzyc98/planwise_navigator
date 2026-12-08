@@ -38,6 +38,23 @@ Fixtures live in `tests/fixtures/` (in-memory/populated/isolated databases, mock
 runners, sample workforce data). Pre-commit runs black + ruff; CI additionally runs
 mypy. Before pushing: `pytest -m fast && (cd dbt && dbt compile)`.
 
+### Updating the OpenAPI snapshot
+
+`tests/api/test_openapi_contract.py` compares the generated API schema with a committed
+snapshot. After an intentional API change, regenerate it and review the diff in the PR:
+
+```bash
+python -c "
+import json
+from planalign_api.main import create_app
+json.dump(create_app().openapi(), open('tests/api/snapshots/openapi_schema.json', 'w'), indent=2, sort_keys=True)
+"
+git diff tests/api/snapshots/openapi_schema.json
+```
+
+A new route that should not require the API token (like `/api/health`) also needs its
+`(path, method)` added to `PUBLIC_ROUTES` in `tests/api/test_route_auth_coverage.py`.
+
 ## Validating behavioral changes — the isolated-DB rule
 
 `dbt/simulation.duckdb` is the **shared dev database**: fine for quick reads, never

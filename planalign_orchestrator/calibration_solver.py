@@ -1,8 +1,7 @@
 """Horizon solver: finds raises, hire pay growth and hire pay ratio for a target.
 
 Pure search logic, so it can be tested without a simulation. It measures how
-growth responds to each lever, then takes bounded steps from that response. See
-``specs/1114-calibration-search/spec.md``.
+growth responds to each lever, then takes bounded steps from that response.
 """
 
 from __future__ import annotations

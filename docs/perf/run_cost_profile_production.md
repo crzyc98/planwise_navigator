@@ -204,4 +204,4 @@ command count overstates the prize by roughly 2×.
 all-marts parity clean) and stopped; the larger addressable block is now the
 ~17s of orchestrator Python (#521).
 
-Full reasoning: `specs/132-collapse-dbt-invocations/evidence/decision-log.md`.
+Full reasoning: [invocation-consolidation-decision-log.md](invocation-consolidation-decision-log.md).

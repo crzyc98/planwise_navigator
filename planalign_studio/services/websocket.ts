@@ -1,8 +1,7 @@
 /**
  * WebSocket hooks for real-time simulation telemetry.
  *
- * Feature 094: useRunTelemetry implements the reliability contract in
- * specs/094-live-run-dashboard/contracts/websocket-messages.md —
+ * Feature 094: useRunTelemetry implements the reliability contract:
  * exponential-backoff reconnect (counter in refs, not React state),
  * full snapshot resync on every (re)connect, staleness detection, REST
  * polling fallback, and guaranteed terminal-state convergence.

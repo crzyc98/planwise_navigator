@@ -7,7 +7,6 @@ year is left split (FOUNDATION full-refreshes there).
 
 These lock the invocation-shape change at the unit level; byte-level output parity is
 verified separately by the deferred full-census run (tests/integration/test_tier_b_parity.py).
-See specs/121-reduce-dbt-invocations/research.md Decision 4.
 """
 
 from planalign_core.constants import (

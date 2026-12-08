@@ -4,7 +4,6 @@ Emits single-line JSON records to stdout with a sentinel prefix at run, stage,
 and year boundaries. The Studio API subprocess-streams stdout and parses these
 records deterministically instead of regex-guessing progress from log text.
 
-Contract: specs/094-live-run-dashboard/contracts/telemetry-stdout-protocol.md
 Emission is gated by the ``PLANALIGN_STRUCTURED_TELEMETRY=1`` environment
 variable so plain CLI usage is unaffected.
 """

@@ -2,8 +2,7 @@
 
 Thin re-export shim. The canonical implementation now lives in
 ``planalign_orchestrator.change_validation`` (so ``planalign validate-change`` and the
-tests share one source of truth). See
-specs/121-reduce-dbt-invocations/contracts/correctness-parity.md.
+tests share one source of truth).
 """
 
 from __future__ import annotations
