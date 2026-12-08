@@ -46,6 +46,7 @@ def test_frontend_env_has_no_api_credentials() -> None:
         "::1",
         "0.0.0.0",
         "[::]",
+        "[::1]",
         "localhost",
         "studio-1.example.com",
         "studio_1.example.com.",
@@ -116,7 +117,7 @@ def test_dbt_compile_env_is_scrubbed_untracked_and_pinned(tmp_path: Path) -> Non
 
     _assert_scrubbed(env)
     assert env["DO_NOT_TRACK"] == "1"
-    assert env["DBT_PROFILES_DIR"] == str(tmp_path)
+    assert env["DBT_PROFILES_DIR"] == str(tmp_path.resolve())
     assert "DBT_PROFILES_DIR" not in {
         key
         for key in model_dependency_analyzer._dbt_compile_env(tmp_path / "none")
@@ -176,7 +177,7 @@ def test_scenario_worker_drops_credentials_on_start(
 
 
 def test_blank_host_variable_means_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PLANALIGN_API_HOST", "")
+    monkeypatch.setenv("PLANALIGN_API_HOST", "  ")
 
     assert studio._resolve_bind_host(None) == "127.0.0.1"
 
@@ -199,12 +200,19 @@ def _spawns_without_env(path: Path) -> list[str]:
         and node.func.attr in _SPAWNERS
         and isinstance(node.func.value, ast.Name)
         and node.func.value.id == "subprocess"
-        and not any(keyword.arg == "env" for keyword in node.keywords)
+        and not any(
+            keyword.arg == "env" and ast.unparse(keyword.value) != "os.environ"
+            for keyword in node.keywords
+        )
     ]
 
 
 def test_every_subprocess_call_names_its_environment() -> None:
-    """A call without ``env=`` inherits the API credentials; pass a scrubbed one."""
+    """A call without ``env=`` inherits the API credentials; pass a scrubbed one.
+
+    This catches the usual slip only. It does not see ``asyncio`` subprocesses,
+    ``os.system`` or ``from subprocess import run``; none is used today.
+    """
     root = Path(__file__).parents[2]
     missing = [
         hit
@@ -213,3 +221,17 @@ def test_every_subprocess_call_names_its_environment() -> None:
         for hit in _spawns_without_env(path)
     ]
     assert missing == []
+
+
+def test_dbt_profile_path_is_absolute_for_a_relative_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """dbt runs inside the project, so a relative path would point at dbt/dbt."""
+    (tmp_path / "dbt").mkdir()
+    (tmp_path / "dbt" / "profiles.yml").write_text("planalign: {}\n")
+    monkeypatch.chdir(tmp_path)
+
+    env = model_dependency_analyzer._dbt_compile_env(Path("dbt"))
+
+    assert Path(env["DBT_PROFILES_DIR"]).is_absolute()
+    assert Path(env["DBT_PROFILES_DIR"]) == (tmp_path / "dbt").resolve()

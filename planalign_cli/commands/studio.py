@@ -298,7 +298,9 @@ def _detect_lan_ip() -> str:
 
 def _resolve_bind_host(host: str | None) -> str:
     """Resolve an explicit CLI host or the API's safe environment default."""
-    configured_host = host or os.environ.get("PLANALIGN_API_HOST") or "127.0.0.1"
+    configured_host = (
+        host or os.environ.get("PLANALIGN_API_HOST") or ""
+    ).strip() or "127.0.0.1"
     if configured_host == "auto":
         return _detect_lan_ip()
     if not _is_valid_bind_host(configured_host):
@@ -312,8 +314,9 @@ def _resolve_bind_host(host: str | None) -> str:
 
 def _is_valid_bind_host(host: str) -> bool:
     """An IP address or an RFC 1123 host name; nothing a shell could act on."""
-    if host in _WILDCARD_HOSTS:
-        return True
+    # A bracketed IPv6 address ("[::1]") is checked as the address inside.
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
     # An IPv6 zone ("fe80::1%eth0") may hold any text, so it is refused.
     if "%" in host:
         return False
