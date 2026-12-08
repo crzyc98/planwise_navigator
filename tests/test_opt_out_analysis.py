@@ -128,7 +128,7 @@ class TestEndpointContract:
         assert result.suggested_rate == pytest.approx(0.5, abs=0.001)
         assert result.lookback_years == 3
         assert result.hire_date_column_used == "hire_date"
-        assert result.source_file == str(csv_path)
+        assert result.source_file == csv_path.name
 
 
 # ===========================================================================

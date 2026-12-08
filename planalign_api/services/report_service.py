@@ -400,7 +400,8 @@ def _append_provenance(
             config_fingerprint=trust.config_fingerprint,
             random_seed=trust.random_seed,
             run_timestamp=trust.run_timestamp,
-            source_result=str(resolved.path),
+            # Where the result was found (run, scenario, workspace...), not its path.
+            source_result=resolved.source,
             git_sha=_git_sha(),
         )
     )

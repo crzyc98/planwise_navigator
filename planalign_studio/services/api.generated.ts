@@ -6335,11 +6335,6 @@ export interface components {
              * @description 1-based row number
              */
             row_number: number;
-            /**
-             * Value
-             * @description Problematic value (None if null)
-             */
-            value: string | null;
         };
         /**
          * DataQualityWarning

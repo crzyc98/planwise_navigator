@@ -803,10 +803,11 @@ def get_scenario_run_health(
     try:
         context = resolve_scenario_read_context(scenario_path, verify_database=False)
     except CurrentResultIntegrityError as exc:
+        logger.warning("Current result integrity failure: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=str(exc),
-        )
+            detail="Current result integrity failure",
+        ) from exc
     if context.result_run_id is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -7460,23 +7460,10 @@
             "description": "1-based row number",
             "title": "Row Number",
             "type": "integer"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Problematic value (None if null)",
-            "title": "Value"
           }
         },
         "required": [
-          "row_number",
-          "value"
+          "row_number"
         ],
         "title": "DataQualitySample",
         "type": "object"

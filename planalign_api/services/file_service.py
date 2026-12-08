@@ -880,7 +880,7 @@ class FileService:
 
                 # Get up to 5 sample rows
                 sample_rows = conn.execute(f"""
-                    SELECT rn, val FROM (
+                    SELECT rn FROM (
                         SELECT ROW_NUMBER() OVER () AS rn, CAST("{col}" AS VARCHAR) AS val
                         FROM census
                     ) WHERE val IS NULL OR TRIM(val) = ''
@@ -888,9 +888,7 @@ class FileService:
                     LIMIT 5
                 """).fetchall()
 
-                samples = [
-                    {"row_number": row[0], "value": row[1]} for row in sample_rows
-                ]
+                samples = [{"row_number": row[0]} for row in sample_rows]
 
                 severity = (
                     "error" if col in self.DATA_QUALITY_CRITICAL_FIELDS else "warning"
@@ -938,7 +936,7 @@ class FileService:
 
                 # Get up to 5 samples
                 sample_rows = conn.execute(f"""
-                    SELECT rn, val FROM (
+                    SELECT rn FROM (
                         SELECT ROW_NUMBER() OVER () AS rn, CAST("{col}" AS VARCHAR) AS val
                         FROM census
                     ) WHERE val IS NOT NULL AND TRIM(val) != ''
@@ -947,9 +945,7 @@ class FileService:
                     LIMIT 5
                 """).fetchall()
 
-                samples = [
-                    {"row_number": row[0], "value": row[1]} for row in sample_rows
-                ]
+                samples = [{"row_number": row[0]} for row in sample_rows]
 
                 pct = round((affected_count / row_count) * 100, 1)
 
@@ -992,7 +988,7 @@ class FileService:
 
                 # Get up to 5 samples
                 sample_rows = conn.execute(f"""
-                    SELECT rn, val FROM (
+                    SELECT rn FROM (
                         SELECT ROW_NUMBER() OVER () AS rn,
                                CAST("{col}" AS VARCHAR) AS val,
                                TRY_CAST("{col}" AS DOUBLE) AS num_val
@@ -1002,9 +998,7 @@ class FileService:
                     LIMIT 5
                 """).fetchall()
 
-                samples = [
-                    {"row_number": row[0], "value": row[1]} for row in sample_rows
-                ]
+                samples = [{"row_number": row[0]} for row in sample_rows]
 
                 pct = round((affected_count / row_count) * 100, 1)
 
@@ -1341,7 +1335,7 @@ class FileService:
                     else "All employees (no recent hire data)"
                 ),
                 "distribution": distribution,
-                "source_file": str(file_path),
+                "source_file": Path(file_path).name,
                 "as_of_date": resolved_as_of.date.isoformat(),
                 "as_of_date_source": resolved_as_of.source,
                 "fallback_notice": (
@@ -1750,7 +1744,7 @@ class FileService:
                     "analysis_type": analysis_desc,
                     "compensation_annualized": annualized,
                     "levels": levels,
-                    "source_file": str(file_path),
+                    "source_file": Path(file_path).name,
                 }
             else:
                 # No level data - provide overall distribution with suggested bands
@@ -1840,7 +1834,7 @@ class FileService:
                         "avg_compensation": round(overall_stats[11], 2),
                     },
                     "suggested_levels": suggested_levels,
-                    "source_file": str(file_path),
+                    "source_file": Path(file_path).name,
                 }
         finally:
             conn.close()

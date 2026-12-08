@@ -384,7 +384,7 @@ class CensusAnalysisService:
                 as_of_date=resolved_as_of.date,
                 as_of_date_source=resolved_as_of.source,
                 hce_compensation_threshold=hce_threshold,
-                source_file=file_path,
+                source_file=Path(file_path).name,
                 message=self._message(overall, comp_col, deferral_col),
             )
         finally:

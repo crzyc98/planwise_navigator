@@ -1009,6 +1009,44 @@ class TestDataQualityNumeric:
 # =============================================================================
 
 
+class TestDataQualitySamples:
+    def test_samples_give_row_numbers_without_cell_values(
+        self, file_service, tmp_workspace
+    ):
+        """A warning says which rows to fix; it does not repeat their values (#1357)."""
+        workspace_root, workspace_id = tmp_workspace
+        content = _create_csv(
+            workspace_root,
+            workspace_id,
+            "test.csv",
+            columns=[
+                "employee_id",
+                "employee_hire_date",
+                "employee_gross_compensation",
+                "employee_birth_date",
+                "employee_termination_date",
+                "active",
+            ],
+            rows=[
+                ["EMP001", "2020-01-15", "-5000", "1985-06-01", "", "true"],
+                ["EMP002", "2021-03-01", "80000", "1990-02-15", "", "true"],
+            ],
+        )
+
+        _, metadata, _ = file_service.save_uploaded_file(
+            workspace_id, content, "test.csv"
+        )
+
+        samples = [
+            sample
+            for warning in metadata["data_quality_warnings"]
+            for sample in warning["samples"]
+        ]
+        assert samples
+        assert all(set(sample) == {"row_number"} for sample in samples)
+        assert "-5000" not in str(metadata["data_quality_warnings"])
+
+
 class TestDataQualityBackwardCompat:
     """Test backward compatibility of data_quality_warnings field."""
 
