@@ -6,8 +6,10 @@ Starts both the FastAPI backend and the React/Vite frontend.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -24,6 +26,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from planalign_api.trusted_hosts import LOOPBACK_HOSTS
+from planalign_core.process_security import scrub_child_env
 
 if TYPE_CHECKING:
     from planalign_api.config import APISettings
@@ -34,6 +37,8 @@ _LOOPBACK_HOSTS = LOOPBACK_HOSTS
 # studio.py is at planalign_cli/commands/studio.py: commands/ -> planalign_cli/ -> root
 _PROJECT_ROOT = Path(__file__).parent.parent.parent
 _WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]"}
+# One RFC 1123 host name label: letters, digits and inner hyphens.
+_HOST_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 
 
 def _repair_workspaces_on_startup() -> None:
@@ -136,6 +141,23 @@ def _kill_port(port: int) -> bool:
         return False
 
 
+def _windows_listener_pid(line: str, port: int) -> int | None:
+    """The PID from a netstat line that is listening on exactly ``port``.
+
+    A line reads ``TCP  0.0.0.0:8000  0.0.0.0:0  LISTENING  1234``. The port
+    is compared whole, so 8000 does not match 80001 or a remote address.
+    """
+    parts = line.split()
+    if len(parts) < 5 or parts[3] != "LISTENING":
+        return None
+    if parts[1].rsplit(":", 1)[-1] != str(port):
+        return None
+    try:
+        return int(parts[-1])
+    except ValueError:
+        return None
+
+
 def _kill_port_windows(port: int) -> None:
     """Kill processes using the specified port on Windows."""
     result = subprocess.run(
@@ -145,12 +167,9 @@ def _kill_port_windows(port: int) -> None:
     )
     pids_to_kill: set[int] = set()
     for line in result.stdout.splitlines():
-        if f":{port}" in line and "LISTENING" in line:
-            parts = line.split()
-            try:
-                pids_to_kill.add(int(parts[-1]))
-            except (ValueError, IndexError):
-                continue
+        pid = _windows_listener_pid(line, port)
+        if pid is not None:
+            pids_to_kill.add(pid)
     for pid in pids_to_kill:
         subprocess.run(
             ["taskkill", "/F", "/PID", str(pid)],
@@ -165,7 +184,7 @@ def _port_is_free_windows(port: int) -> bool:
         ["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True
     )
     return not any(
-        f":{port}" in line and "LISTENING" in line
+        _windows_listener_pid(line, port) is not None
         for line in result.stdout.splitlines()
     )
 
@@ -277,7 +296,26 @@ def _resolve_bind_host(host: str | None) -> str:
     )
     if configured_host == "auto":
         return _detect_lan_ip()
+    if not _is_valid_bind_host(configured_host):
+        console.print(
+            f"[red]Invalid host {escape(repr(configured_host))}. "
+            "Use an IP address or a host name.[/red]"
+        )
+        raise SystemExit(1)
     return configured_host
+
+
+def _is_valid_bind_host(host: str) -> bool:
+    """An IP address or an RFC 1123 host name; nothing a shell could act on."""
+    if host in _WILDCARD_HOSTS:
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return len(host) <= 253 and all(
+            _HOST_LABEL.fullmatch(label) for label in host.split(".")
+        )
 
 
 def _url_host(bind_host: str) -> str:
@@ -308,9 +346,8 @@ def _load_api_settings(bind_host: str, env_file: Path) -> "APISettings":
 
 def _frontend_env(bind_host: str, api_port: int, display_host: str) -> dict[str, str]:
     """Environment for npm and the Vite dev server, without the API token."""
-    env = os.environ.copy()
     # Vite proxies to the API and never authenticates itself.
-    env.pop("PLANALIGN_API_TOKEN", None)
+    env = scrub_child_env(os.environ)
     env.pop("VITE_API_URL", None)
     env.pop("VITE_WS_URL", None)
     env["PLANALIGN_API_HOST"] = bind_host
@@ -732,7 +769,8 @@ def launch_studio(
                 console.print("[yellow]  Installing frontend dependencies...[/yellow]")
                 npm_cmd = _get_npm_command()
                 install_result = subprocess.run(
-                    [npm_cmd, "install"],
+                    # The lockfile's exact versions, and no package scripts.
+                    [npm_cmd, "ci", "--ignore-scripts"],
                     cwd=str(frontend_dir),
                     env=_frontend_env(bind_host, api_port, display_host),
                     capture_output=not verbose,

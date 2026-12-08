@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Union
 
 from planalign_core.network_config import load_network_config
+from planalign_core.process_security import scrub_child_env
 
 __all__ = ["load_network_config", "test_subprocess_with_proxy"]
 
@@ -27,8 +28,8 @@ def test_subprocess_with_proxy(
     """Execute a subprocess command with proxy and CA environment variables."""
     config = load_network_config()
 
-    if env is None:
-        env = os.environ.copy()
+    # The command never needs the Studio API's credentials.
+    env = scrub_child_env(os.environ if env is None else env)
 
     if config.proxy.http_proxy:
         env["HTTP_PROXY"] = config.proxy.http_proxy
