@@ -10,6 +10,7 @@ here is presentation: differences from the anchor scenario. Rendering lives in
 
 from __future__ import annotations
 
+import os
 import logging
 import subprocess
 from datetime import datetime, timezone
@@ -44,6 +45,7 @@ from planalign_api.services.report_design import describe_plan_design
 from planalign_api.services.report_render import ReportTemplateError, render_report
 from planalign_api.services.run_trust import add_current_config_drift, read_run_trust
 from planalign_api.storage.workspace_storage import WorkspaceStorage
+from planalign_core.process_security import scrub_child_env
 
 __all__ = [
     "ReportAnchorError",
@@ -419,7 +421,11 @@ def _trust_warnings(name: str, trust: RunTrustResult) -> list[ReportWarning]:
 def _git_sha() -> str | None:
     try:
         return subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=scrub_child_env(os.environ),
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None

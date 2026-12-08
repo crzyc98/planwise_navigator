@@ -6,8 +6,10 @@ Starts both the FastAPI backend and the React/Vite frontend.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -24,6 +26,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from planalign_api.trusted_hosts import LOOPBACK_HOSTS
+from planalign_core.process_security import scrub_child_env
 
 if TYPE_CHECKING:
     from planalign_api.config import APISettings
@@ -34,6 +37,8 @@ _LOOPBACK_HOSTS = LOOPBACK_HOSTS
 # studio.py is at planalign_cli/commands/studio.py: commands/ -> planalign_cli/ -> root
 _PROJECT_ROOT = Path(__file__).parent.parent.parent
 _WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]"}
+# One host name label: letters, digits, and inner hyphens or underscores.
+_HOST_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?")
 
 
 def _repair_workspaces_on_startup() -> None:
@@ -136,25 +141,41 @@ def _kill_port(port: int) -> bool:
         return False
 
 
+def _windows_listener_pid(line: str, port: int) -> int | None:
+    """The PID from a netstat line that is listening on exactly ``port``.
+
+    A line reads ``TCP  0.0.0.0:8000  0.0.0.0:0  LISTENING  1234``. The port
+    is compared whole, so 8000 does not match 80001 or a remote address.
+    """
+    parts = line.split()
+    if len(parts) < 5 or parts[3] != "LISTENING":
+        return None
+    if parts[1].rsplit(":", 1)[-1] != str(port):
+        return None
+    try:
+        return int(parts[-1])
+    except ValueError:
+        return None
+
+
 def _kill_port_windows(port: int) -> None:
     """Kill processes using the specified port on Windows."""
     result = subprocess.run(
         ["netstat", "-ano", "-p", "TCP"],
         capture_output=True,
         text=True,
+        env=scrub_child_env(os.environ),
     )
     pids_to_kill: set[int] = set()
     for line in result.stdout.splitlines():
-        if f":{port}" in line and "LISTENING" in line:
-            parts = line.split()
-            try:
-                pids_to_kill.add(int(parts[-1]))
-            except (ValueError, IndexError):
-                continue
+        pid = _windows_listener_pid(line, port)
+        if pid is not None:
+            pids_to_kill.add(pid)
     for pid in pids_to_kill:
         subprocess.run(
             ["taskkill", "/F", "/PID", str(pid)],
             capture_output=True,
+            env=scrub_child_env(os.environ),
         )
     if pids_to_kill:
         time.sleep(0.5)
@@ -162,10 +183,13 @@ def _kill_port_windows(port: int) -> None:
 
 def _port_is_free_windows(port: int) -> bool:
     result = subprocess.run(
-        ["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True
+        ["netstat", "-ano", "-p", "TCP"],
+        capture_output=True,
+        text=True,
+        env=scrub_child_env(os.environ),
     )
     return not any(
-        f":{port}" in line and "LISTENING" in line
+        _windows_listener_pid(line, port) is not None
         for line in result.stdout.splitlines()
     )
 
@@ -176,6 +200,7 @@ def _unix_listener_pids(port: int) -> list[int]:
         capture_output=True,
         text=True,
         check=False,
+        env=scrub_child_env(os.environ),
     )
     return [int(value) for value in result.stdout.split() if value.isdigit()]
 
@@ -188,6 +213,7 @@ def _owned_unix_pids(pids: list[int], uid: int) -> list[int]:
             capture_output=True,
             text=True,
             check=False,
+            env=scrub_child_env(os.environ),
         ).stdout.strip()
         try:
             if owner and int(owner) == uid:
@@ -271,13 +297,53 @@ def _detect_lan_ip() -> str:
 
 
 def _resolve_bind_host(host: str | None) -> str:
-    """Resolve an explicit CLI host or the API's safe environment default."""
-    configured_host = (
-        host if host else os.environ.get("PLANALIGN_API_HOST", "127.0.0.1")
-    )
+    """Resolve an explicit CLI host or the API's safe environment default.
+
+    A blank flag falls through to ``PLANALIGN_API_HOST``, and a blank variable
+    to loopback.
+    """
+    flag = (host or "").strip()
+    variable = os.environ.get("PLANALIGN_API_HOST", "").strip()
+    configured_host = flag or variable or "127.0.0.1"
     if configured_host == "auto":
         return _detect_lan_ip()
-    return configured_host
+    bind_host = _checked_bind_host(configured_host)
+    if bind_host is None:
+        console.print(
+            f"[red]Invalid host {escape(repr(configured_host))}. "
+            "Use an IP address or a host name.[/red]"
+        )
+        raise SystemExit(1)
+    return bind_host
+
+
+def _checked_bind_host(host: str) -> str | None:
+    """``host`` as the servers can bind it, or None when it is not acceptable.
+
+    Accepted: an IP address or a host name, so nothing a shell could act on.
+    A bracketed IPv6 address ("[::1]") is returned without the brackets. An
+    IPv6 zone ("fe80::1%eth0") may hold any text, so it is refused.
+    """
+    if "%" in host:
+        return None
+    if host.startswith("[") and host.endswith("]"):
+        inside = host[1:-1]
+        return inside if _is_ip(inside, version=6) else None
+    if _is_ip(host):
+        return host
+    name = host.removesuffix(".")
+    named = len(name) <= 253 and all(
+        _HOST_LABEL.fullmatch(label) for label in name.split(".")
+    )
+    return host if named else None
+
+
+def _is_ip(text: str, version: int | None = None) -> bool:
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return version is None or address.version == version
 
 
 def _url_host(bind_host: str) -> str:
@@ -308,9 +374,8 @@ def _load_api_settings(bind_host: str, env_file: Path) -> "APISettings":
 
 def _frontend_env(bind_host: str, api_port: int, display_host: str) -> dict[str, str]:
     """Environment for npm and the Vite dev server, without the API token."""
-    env = os.environ.copy()
     # Vite proxies to the API and never authenticates itself.
-    env.pop("PLANALIGN_API_TOKEN", None)
+    env = scrub_child_env(os.environ)
     env.pop("VITE_API_URL", None)
     env.pop("VITE_WS_URL", None)
     env["PLANALIGN_API_HOST"] = bind_host
@@ -732,7 +797,8 @@ def launch_studio(
                 console.print("[yellow]  Installing frontend dependencies...[/yellow]")
                 npm_cmd = _get_npm_command()
                 install_result = subprocess.run(
-                    [npm_cmd, "install"],
+                    # The lockfile's exact versions, and no package scripts.
+                    [npm_cmd, "ci", "--ignore-scripts"],
                     cwd=str(frontend_dir),
                     env=_frontend_env(bind_host, api_port, display_host),
                     capture_output=not verbose,

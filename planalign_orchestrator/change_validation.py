@@ -45,6 +45,7 @@ from planalign_orchestrator.state_pipeline_validation import (
     load_exclusion_manifest,
     verify_characterization_database,
 )
+from planalign_core.process_security import scrub_child_env
 
 DEFAULT_EXCLUDED: Tuple[str, ...] = ("created_at", "snapshot_created_at")
 AUDIT_TABLES = frozenset({"run_metadata", "run_execution_metadata"})
@@ -73,6 +74,7 @@ def discover_marts(dbt_dir: str | Path) -> List[str]:
         capture_output=True,
         text=True,
         check=True,
+        env=scrub_child_env(os.environ),
     )
     names = [ln.strip() for ln in out.stdout.splitlines() if ln.strip()]
     return [
@@ -645,7 +647,11 @@ def _sha256(path: Path) -> Optional[str]:
 
 def _git(repo_root: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", *args], cwd=str(repo_root), capture_output=True, text=True
+        ["git", *args],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        env=scrub_child_env(os.environ),
     )
 
 
@@ -738,7 +744,7 @@ def _run_build(
     """Run one ``planalign simulate`` into an isolated DB; capture wall/RSS/count."""
     if db_path.exists():
         db_path.unlink()
-    env = dict(os.environ)
+    env = scrub_child_env(os.environ)
     env["DATABASE_PATH"] = str(db_path)
     cmd = [
         _planalign_exe(),

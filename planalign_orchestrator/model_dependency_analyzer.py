@@ -9,17 +9,31 @@ while preserving data integrity and execution order requirements.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Set, Optional, Any
 from collections import defaultdict, deque
 
+from planalign_core.process_security import scrub_child_env
+
+from .dbt_executable import find_dbt_executable
 from .model_execution_types import (
     ModelClassifier,
     ModelExecutionType,
     ModelClassification,
 )
+
+
+def _dbt_compile_env(project_dir: Path) -> dict[str, str]:
+    """dbt's environment: no API credentials, no usage tracking, the project's profile."""
+    env = scrub_child_env(os.environ)
+    env["DO_NOT_TRACK"] = "1"
+    if (project_dir / "profiles.yml").is_file():
+        # Absolute: dbt runs with the project as its working directory.
+        env["DBT_PROFILES_DIR"] = str(project_dir.resolve())
+    return env
 
 
 @dataclass
@@ -137,14 +151,18 @@ class ModelDependencyAnalyzer:
 
         if not manifest_path.exists():
             # Generate manifest if it doesn't exist
+            dbt = find_dbt_executable()
+            if dbt is None:
+                raise RuntimeError("dbt executable not found; cannot build manifest")
             try:
                 subprocess.run(
-                    ["dbt", "compile"],
+                    [dbt, "compile", "--threads", "1"],
                     cwd=self.dbt_project_dir,
                     check=True,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
+                    env=_dbt_compile_env(self.dbt_project_dir),
                 )
             except subprocess.CalledProcessError as e:
                 raise RuntimeError(f"Failed to compile dbt project for manifest: {e}")

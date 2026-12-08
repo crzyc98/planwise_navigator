@@ -8,6 +8,7 @@ changed, so it doubles as a gate for humans and agents (Claude/Codex).
 
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -26,13 +27,17 @@ from planalign_orchestrator.change_validation import (
     run_frozen_validation,
     run_validation_campaign,
 )
+from planalign_core.process_security import scrub_child_env
 
 console = Console()
 
 
 def _repo_root() -> Path:
     res = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        env=scrub_child_env(os.environ),
     )
     if res.returncode != 0:
         raise typer.BadParameter("Not inside a git repository.")
