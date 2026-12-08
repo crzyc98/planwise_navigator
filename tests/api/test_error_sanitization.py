@@ -30,6 +30,7 @@ from planalign_orchestrator.calibration_runner import CalibrationRun
 from planalign_api.services.export_service import (
     EXPORT_FAILED_MESSAGE,
     ExportService,
+    ExportWorkspaceRunningError,
 )
 from planalign_api.services.file_service import FileService
 from planalign_api.storage.workspace_storage import WorkspaceStorage
@@ -306,3 +307,20 @@ def test_bulk_import_failure_warning_is_sanitized(tmp_path, monkeypatch):
     assert len(warnings) == 1
     assert "error_id:" in warnings[0]
     _assert_no_leak(str(warnings))
+
+
+def test_bulk_export_keeps_the_reason_a_workspace_was_skipped(tmp_path, monkeypatch):
+    storage, workspace_id, _ = _scenario(tmp_path)
+    service = ExportService(storage)
+    reason = "Cannot export workspace while simulation is running"
+
+    def _running(*args: object, **kwargs: object) -> object:
+        raise ExportWorkspaceRunningError(reason)
+
+    monkeypatch.setattr(service, "export_workspace", _running)
+    result, _ = service._export_for_bulk("op", workspace_id, tmp_path / "out")
+    assert result.error == reason
+
+    monkeypatch.setattr(service, "export_workspace", _raise_secret)
+    result, _ = service._export_for_bulk("op", workspace_id, tmp_path / "out")
+    assert result.error == EXPORT_FAILED_MESSAGE

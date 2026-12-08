@@ -31,9 +31,6 @@ class DataQualitySample(APIModel):
     """A sample row exhibiting a data quality issue."""
 
     row_number: int = Field(..., description="1-based row number")
-    value: Optional[str] = Field(
-        None, description="Always empty: cell values are not returned (#1357)"
-    )
 
 
 class DataQualityWarning(APIModel):

@@ -6335,11 +6335,6 @@ export interface components {
              * @description 1-based row number
              */
             row_number: number;
-            /**
-             * Value
-             * @description Always empty: cell values are not returned (#1357)
-             */
-            value: string | null;
         };
         /**
          * DataQualityWarning

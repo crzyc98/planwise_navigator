@@ -524,8 +524,9 @@ class ExportService:
 
             try:
                 return ExportManifest(**manifest_data)
-            except Exception as e:
-                errors.append(f"Invalid manifest format: {e}")
+            except Exception:
+                logger.exception("Invalid manifest in workspace archive")
+                errors.append("Invalid manifest format")
                 return None
 
     def _check_name_conflicts(
@@ -916,14 +917,18 @@ class ExportService:
             if workspace:
                 self.bulk_exports.set_current(operation_id, workspace.name)
             archive_path, result = self.export_workspace(workspace_id, export_dir)
-        except Exception:
+        except Exception as exc:
             logger.exception(f"Failed to export workspace {workspace_id}")
+            # These two say what the user can do and name no server path.
+            expected = (ExportWorkspaceNotFoundError, ExportWorkspaceRunningError)
             return (
                 ExportResult(
                     workspace_id=workspace_id,
                     workspace_name=workspace.name if workspace else "Unknown",
                     status=ExportStatus.FAILED,
-                    error=EXPORT_FAILED_MESSAGE,
+                    error=(
+                        str(exc) if isinstance(exc, expected) else EXPORT_FAILED_MESSAGE
+                    ),
                 ),
                 None,
             )

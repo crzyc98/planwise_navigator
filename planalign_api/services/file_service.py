@@ -880,7 +880,7 @@ class FileService:
 
                 # Get up to 5 sample rows
                 sample_rows = conn.execute(f"""
-                    SELECT rn, val FROM (
+                    SELECT rn FROM (
                         SELECT ROW_NUMBER() OVER () AS rn, CAST("{col}" AS VARCHAR) AS val
                         FROM census
                     ) WHERE val IS NULL OR TRIM(val) = ''
@@ -936,7 +936,7 @@ class FileService:
 
                 # Get up to 5 samples
                 sample_rows = conn.execute(f"""
-                    SELECT rn, val FROM (
+                    SELECT rn FROM (
                         SELECT ROW_NUMBER() OVER () AS rn, CAST("{col}" AS VARCHAR) AS val
                         FROM census
                     ) WHERE val IS NOT NULL AND TRIM(val) != ''
@@ -988,7 +988,7 @@ class FileService:
 
                 # Get up to 5 samples
                 sample_rows = conn.execute(f"""
-                    SELECT rn, val FROM (
+                    SELECT rn FROM (
                         SELECT ROW_NUMBER() OVER () AS rn,
                                CAST("{col}" AS VARCHAR) AS val,
                                TRY_CAST("{col}" AS DOUBLE) AS num_val

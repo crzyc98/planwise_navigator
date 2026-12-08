@@ -7460,23 +7460,10 @@
             "description": "1-based row number",
             "title": "Row Number",
             "type": "integer"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Always empty: cell values are not returned (#1357)",
-            "title": "Value"
           }
         },
         "required": [
-          "row_number",
-          "value"
+          "row_number"
         ],
         "title": "DataQualitySample",
         "type": "object"
