@@ -37,8 +37,8 @@ _LOOPBACK_HOSTS = LOOPBACK_HOSTS
 # studio.py is at planalign_cli/commands/studio.py: commands/ -> planalign_cli/ -> root
 _PROJECT_ROOT = Path(__file__).parent.parent.parent
 _WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]"}
-# One RFC 1123 host name label: letters, digits and inner hyphens.
-_HOST_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+# One host name label: letters, digits, and inner hyphens or underscores.
+_HOST_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?")
 
 
 def _repair_workspaces_on_startup() -> None:
@@ -164,6 +164,7 @@ def _kill_port_windows(port: int) -> None:
         ["netstat", "-ano", "-p", "TCP"],
         capture_output=True,
         text=True,
+        env=scrub_child_env(os.environ),
     )
     pids_to_kill: set[int] = set()
     for line in result.stdout.splitlines():
@@ -174,6 +175,7 @@ def _kill_port_windows(port: int) -> None:
         subprocess.run(
             ["taskkill", "/F", "/PID", str(pid)],
             capture_output=True,
+            env=scrub_child_env(os.environ),
         )
     if pids_to_kill:
         time.sleep(0.5)
@@ -181,7 +183,10 @@ def _kill_port_windows(port: int) -> None:
 
 def _port_is_free_windows(port: int) -> bool:
     result = subprocess.run(
-        ["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True
+        ["netstat", "-ano", "-p", "TCP"],
+        capture_output=True,
+        text=True,
+        env=scrub_child_env(os.environ),
     )
     return not any(
         _windows_listener_pid(line, port) is not None
@@ -195,6 +200,7 @@ def _unix_listener_pids(port: int) -> list[int]:
         capture_output=True,
         text=True,
         check=False,
+        env=scrub_child_env(os.environ),
     )
     return [int(value) for value in result.stdout.split() if value.isdigit()]
 
@@ -207,6 +213,7 @@ def _owned_unix_pids(pids: list[int], uid: int) -> list[int]:
             capture_output=True,
             text=True,
             check=False,
+            env=scrub_child_env(os.environ),
         ).stdout.strip()
         try:
             if owner and int(owner) == uid:
@@ -291,9 +298,7 @@ def _detect_lan_ip() -> str:
 
 def _resolve_bind_host(host: str | None) -> str:
     """Resolve an explicit CLI host or the API's safe environment default."""
-    configured_host = (
-        host if host else os.environ.get("PLANALIGN_API_HOST", "127.0.0.1")
-    )
+    configured_host = host or os.environ.get("PLANALIGN_API_HOST") or "127.0.0.1"
     if configured_host == "auto":
         return _detect_lan_ip()
     if not _is_valid_bind_host(configured_host):
@@ -309,12 +314,16 @@ def _is_valid_bind_host(host: str) -> bool:
     """An IP address or an RFC 1123 host name; nothing a shell could act on."""
     if host in _WILDCARD_HOSTS:
         return True
+    # An IPv6 zone ("fe80::1%eth0") may hold any text, so it is refused.
+    if "%" in host:
+        return False
     try:
         ipaddress.ip_address(host)
         return True
     except ValueError:
-        return len(host) <= 253 and all(
-            _HOST_LABEL.fullmatch(label) for label in host.split(".")
+        name = host.removesuffix(".")
+        return len(name) <= 253 and all(
+            _HOST_LABEL.fullmatch(label) for label in name.split(".")
         )
 
 

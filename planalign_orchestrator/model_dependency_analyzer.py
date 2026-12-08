@@ -155,7 +155,7 @@ class ModelDependencyAnalyzer:
                 raise RuntimeError("dbt executable not found; cannot build manifest")
             try:
                 subprocess.run(
-                    [dbt, "compile"],
+                    [dbt, "compile", "--threads", "1"],
                     cwd=self.dbt_project_dir,
                     check=True,
                     capture_output=True,

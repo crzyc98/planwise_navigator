@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import queue
 import subprocess
@@ -39,7 +40,16 @@ def test_frontend_env_has_no_api_credentials() -> None:
 
 
 @pytest.mark.parametrize(
-    "host", ["127.0.0.1", "::1", "0.0.0.0", "[::]", "localhost", "studio-1.example.com"]
+    "host",
+    [
+        "127.0.0.1",
+        "::1",
+        "0.0.0.0",
+        "[::]",
+        "localhost",
+        "studio-1.example.com",
+        "studio_1.example.com.",
+    ],
 )
 def test_bind_host_accepts_addresses_and_host_names(host: str) -> None:
     assert studio._resolve_bind_host(host) == host
@@ -47,7 +57,16 @@ def test_bind_host_accepts_addresses_and_host_names(host: str) -> None:
 
 @pytest.mark.parametrize(
     "host",
-    ["127.0.0.1 & calc", "host;rm", "a b", "-leading.example", "x" * 254, "a..b"],
+    [
+        "127.0.0.1 & calc",
+        "host;rm",
+        "a b",
+        "-leading.example",
+        "x" * 254,
+        "a..b",
+        "::1%&calc",
+        "fe80::1%eth0",
+    ],
 )
 def test_bind_host_refuses_anything_else(host: str) -> None:
     with pytest.raises(SystemExit):
@@ -116,7 +135,7 @@ def test_manifest_compile_uses_the_environments_dbt(tmp_path: Path) -> None:
     ):
         analyzer._load_dbt_manifest()
 
-    assert run.call_args.args[0] == ["/venv/dbt", "compile"]
+    assert run.call_args.args[0] == ["/venv/dbt", "compile", "--threads", "1"]
     _assert_scrubbed(run.call_args.kwargs["env"])
 
 
@@ -135,6 +154,10 @@ def test_git_metadata_calls_are_scrubbed() -> None:
 def test_scenario_worker_drops_credentials_on_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # A copy, so the worker's clean-up does not touch this process's variables.
+    real = os.environ
+    environ = dict(real)
+    monkeypatch.setattr(os, "environ", environ)
     monkeypatch.setattr(run_pool.os, "setsid", lambda: None, raising=False)
     monkeypatch.setattr(run_pool.signal, "signal", lambda *args: None)
     umask: list[bool] = []
@@ -146,6 +169,47 @@ def test_scenario_worker_drops_credentials_on_start(
 
     run_pool._worker_loop(jobs, queue.Queue(), lambda job: {})
 
-    assert TOKEN not in os.environ
-    assert SECRET not in os.environ
+    assert TOKEN not in environ
+    assert SECRET not in environ
+    assert TOKEN in real
     assert umask == [True]
+
+
+def test_blank_host_variable_means_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PLANALIGN_API_HOST", "")
+
+    assert studio._resolve_bind_host(None) == "127.0.0.1"
+
+
+_SPAWNERS = {"run", "Popen", "check_output", "check_call", "call"}
+_PACKAGES = (
+    "planalign_cli",
+    "planalign_orchestrator",
+    "planalign_core",
+    "planalign_api",
+)
+
+
+def _spawns_without_env(path: Path) -> list[str]:
+    return [
+        f"{path}:{node.lineno}"
+        for node in ast.walk(ast.parse(path.read_text()))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _SPAWNERS
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "subprocess"
+        and not any(keyword.arg == "env" for keyword in node.keywords)
+    ]
+
+
+def test_every_subprocess_call_names_its_environment() -> None:
+    """A call without ``env=`` inherits the API credentials; pass a scrubbed one."""
+    root = Path(__file__).parents[2]
+    missing = [
+        hit
+        for package in _PACKAGES
+        for path in sorted((root / package).rglob("*.py"))
+        for hit in _spawns_without_env(path)
+    ]
+    assert missing == []

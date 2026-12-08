@@ -32,6 +32,7 @@ from planalign_api.models.provenance import (
     utc_now,
 )
 from planalign_api.services.client_paths import redact_server_paths
+from planalign_core.process_security import scrub_child_env
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +132,7 @@ def capture_source_state(
             check=True,
             capture_output=True,
             timeout=10,
+            env=scrub_child_env(os.environ),
         ).stdout
     except (OSError, subprocess.SubprocessError):
         capture_findings.append(
@@ -159,6 +161,7 @@ def _capture_commit(
                 capture_output=True,
                 text=True,
                 timeout=5,
+                env=scrub_child_env(os.environ),
             )
             .stdout.strip()
             .lower()
@@ -208,6 +211,7 @@ def _dirty_tree_fingerprint(project_root: Path, status: bytes) -> str:
         check=True,
         capture_output=True,
         timeout=10,
+        env=scrub_child_env(os.environ),
     ).stdout
     if any(entry.startswith(b"160000 ") for entry in index.split(b"\0")):
         raise CaptureError(
@@ -221,6 +225,7 @@ def _dirty_tree_fingerprint(project_root: Path, status: bytes) -> str:
         check=True,
         capture_output=True,
         timeout=20,
+        env=scrub_child_env(os.environ),
     ).stdout
     digest.update(diff)
     untracked = subprocess.run(
@@ -229,6 +234,7 @@ def _dirty_tree_fingerprint(project_root: Path, status: bytes) -> str:
         check=True,
         capture_output=True,
         timeout=10,
+        env=scrub_child_env(os.environ),
     ).stdout.split(b"\0")
     total = len(status) + len(diff)
     for raw_name in sorted(name for name in untracked if name):
