@@ -45,8 +45,6 @@ def test_frontend_env_has_no_api_credentials() -> None:
         "127.0.0.1",
         "::1",
         "0.0.0.0",
-        "[::]",
-        "[::1]",
         "localhost",
         "studio-1.example.com",
         "studio_1.example.com.",
@@ -54,6 +52,19 @@ def test_frontend_env_has_no_api_credentials() -> None:
 )
 def test_bind_host_accepts_addresses_and_host_names(host: str) -> None:
     assert studio._resolve_bind_host(host) == host
+
+
+@pytest.mark.parametrize(("host", "bound"), [("[::1]", "::1"), ("[::]", "::")])
+def test_bracketed_ipv6_host_is_bound_without_brackets(host: str, bound: str) -> None:
+    assert studio._resolve_bind_host(host) == bound
+
+
+def test_blank_flag_falls_through_to_the_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PLANALIGN_API_HOST", "0.0.0.0")
+
+    assert studio._resolve_bind_host(" ") == "0.0.0.0"
 
 
 @pytest.mark.parametrize(
@@ -67,6 +78,9 @@ def test_bind_host_accepts_addresses_and_host_names(host: str) -> None:
         "a..b",
         "::1%&calc",
         "fe80::1%eth0",
+        "[127.0.0.1]",
+        "[localhost]",
+        "[::1%&calc]",
     ],
 )
 def test_bind_host_refuses_anything_else(host: str) -> None:
@@ -201,7 +215,8 @@ def _spawns_without_env(path: Path) -> list[str]:
         and isinstance(node.func.value, ast.Name)
         and node.func.value.id == "subprocess"
         and not any(
-            keyword.arg == "env" and ast.unparse(keyword.value) != "os.environ"
+            keyword.arg == "env"
+            and ast.unparse(keyword.value) not in {"os.environ", "None"}
             for keyword in node.keywords
         )
     ]
@@ -211,7 +226,9 @@ def test_every_subprocess_call_names_its_environment() -> None:
     """A call without ``env=`` inherits the API credentials; pass a scrubbed one.
 
     This catches the usual slip only. It does not see ``asyncio`` subprocesses,
-    ``os.system`` or ``from subprocess import run``; none is used today.
+    ``os.system`` or ``from subprocess import run`` (none is used today), or
+    an unscrubbed copy such as ``dict(os.environ)``, which the API process
+    needs for itself.
     """
     root = Path(__file__).parents[2]
     missing = [

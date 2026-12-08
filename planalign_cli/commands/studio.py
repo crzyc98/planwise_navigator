@@ -297,37 +297,53 @@ def _detect_lan_ip() -> str:
 
 
 def _resolve_bind_host(host: str | None) -> str:
-    """Resolve an explicit CLI host or the API's safe environment default."""
-    configured_host = (
-        host or os.environ.get("PLANALIGN_API_HOST") or ""
-    ).strip() or "127.0.0.1"
+    """Resolve an explicit CLI host or the API's safe environment default.
+
+    A blank flag falls through to ``PLANALIGN_API_HOST``, and a blank variable
+    to loopback.
+    """
+    flag = (host or "").strip()
+    variable = os.environ.get("PLANALIGN_API_HOST", "").strip()
+    configured_host = flag or variable or "127.0.0.1"
     if configured_host == "auto":
         return _detect_lan_ip()
-    if not _is_valid_bind_host(configured_host):
+    bind_host = _checked_bind_host(configured_host)
+    if bind_host is None:
         console.print(
             f"[red]Invalid host {escape(repr(configured_host))}. "
             "Use an IP address or a host name.[/red]"
         )
         raise SystemExit(1)
-    return configured_host
+    return bind_host
 
 
-def _is_valid_bind_host(host: str) -> bool:
-    """An IP address or an RFC 1123 host name; nothing a shell could act on."""
-    # A bracketed IPv6 address ("[::1]") is checked as the address inside.
-    if host.startswith("[") and host.endswith("]"):
-        host = host[1:-1]
-    # An IPv6 zone ("fe80::1%eth0") may hold any text, so it is refused.
+def _checked_bind_host(host: str) -> str | None:
+    """``host`` as the servers can bind it, or None when it is not acceptable.
+
+    Accepted: an IP address or a host name, so nothing a shell could act on.
+    A bracketed IPv6 address ("[::1]") is returned without the brackets. An
+    IPv6 zone ("fe80::1%eth0") may hold any text, so it is refused.
+    """
     if "%" in host:
-        return False
+        return None
+    if host.startswith("[") and host.endswith("]"):
+        inside = host[1:-1]
+        return inside if _is_ip(inside, version=6) else None
+    if _is_ip(host):
+        return host
+    name = host.removesuffix(".")
+    named = len(name) <= 253 and all(
+        _HOST_LABEL.fullmatch(label) for label in name.split(".")
+    )
+    return host if named else None
+
+
+def _is_ip(text: str, version: int | None = None) -> bool:
     try:
-        ipaddress.ip_address(host)
-        return True
+        address = ipaddress.ip_address(text)
     except ValueError:
-        name = host.removesuffix(".")
-        return len(name) <= 253 and all(
-            _HOST_LABEL.fullmatch(label) for label in name.split(".")
-        )
+        return False
+    return version is None or address.version == version
 
 
 def _url_host(bind_host: str) -> str:
