@@ -302,7 +302,7 @@ class JobRunner:
             message = sanitize_job_error(
                 logger, job.job_id, event="Parameter fit job failed"
             )
-            self._write_log_quietly(job, tail)
+            self._write_log(job, tail)
             self._fail(job, JobError(kind="unexpected", message=message, status=500))
         finally:
             self.store.clear_process(job.workspace_id, job.job_id)
@@ -416,17 +416,14 @@ class JobRunner:
 
         self.store.update(job.workspace_id, job.job_id, _mark)
 
-    def _write_log_quietly(self, job: ParamFitJob, tail: deque[str]) -> None:
-        """Write the log on the failure path, where it must not stop the job failing."""
-        try:
-            self._write_log(job, tail)
-        except OSError:
-            logger.exception("Could not write the log for job %s", job.job_id)
-
     def _write_log(self, job: ParamFitJob, tail: deque[str]) -> None:
-        directory = self.store.checked_job_dir(job.workspace_id, job.job_id)
-        if directory is not None and directory.is_dir():
-            (directory / LOG_FILENAME).write_text("\n".join(tail) + "\n", "utf-8")
+        """Write the output tail. A log that cannot be written never changes the job's outcome."""
+        try:
+            directory = self.store.checked_job_dir(job.workspace_id, job.job_id)
+            if directory is not None and directory.is_dir():
+                (directory / LOG_FILENAME).write_text("\n".join(tail) + "\n", "utf-8")
+        except Exception:  # noqa: BLE001 -- the job's own result still stands
+            logger.exception("Could not write the log for job %s", job.job_id)
 
 
 def _mark_running(job: ParamFitJob) -> None:
