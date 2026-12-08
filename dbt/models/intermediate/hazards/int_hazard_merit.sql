@@ -12,11 +12,13 @@ WITH years AS (
 levels AS (
     SELECT level_id FROM {{ ref('stg_config_job_levels') }}
 ),
+-- Band labels come from the band seeds that assign_age_band and assign_tenure_band
+-- read, so every employee's bands have a merit row whatever the bands are called.
 tenure AS (
-    SELECT DISTINCT tenure_band FROM {{ ref('stg_config_termination_hazard_tenure_multipliers') }}
+    SELECT DISTINCT band_label AS tenure_band FROM {{ ref('config_tenure_bands') }}
 ),
 age AS (
-    SELECT DISTINCT age_band FROM {{ ref('stg_config_termination_hazard_age_multipliers') }}
+    SELECT DISTINCT band_label AS age_band FROM {{ ref('config_age_bands') }}
 ),
 -- Dynamic parameter resolution for merit rates by job level
 parameter_resolution AS (
