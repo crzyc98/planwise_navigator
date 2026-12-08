@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import logging
 import os
 import shutil
@@ -18,7 +19,11 @@ import yaml
 from planalign_core.constants import DATABASE_FILENAME
 
 from ...models.studio_config import validate_studio_config
-from ..seed_config_validator import describe_seed_errors, validate_seed_configs
+from ..seed_config_validator import (
+    band_label_mismatches,
+    describe_seed_errors,
+    validate_seed_configs,
+)
 from ...storage.workspace_storage import WorkspaceStorage
 from ..child_env import build_child_env
 from ..client_paths import workspace_paths
@@ -384,14 +389,54 @@ def write_config(config: Dict[str, Any], config_path: Path) -> None:
         yaml.dump(config, handle, default_flow_style=False)
 
 
+def _seed_labels(seeds_dir: Path, name: str, column: str) -> Optional[List[str]]:
+    """One column of a seed file, or None when the file or column is absent."""
+    path = seeds_dir / f"{name}.csv"
+    if not path.is_file():
+        return None
+    with open(path, newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        if column not in (reader.fieldnames or []):
+            return None
+        return [row[column] for row in reader]
+
+
+def hazard_label_warnings(seeds_dir: Path) -> List[str]:
+    """Bands and promotion multiplier rows in a run's seeds that do not pair up.
+
+    A seed file this cannot read is skipped: the check only warns, and dbt
+    reports an unusable seed itself.
+    """
+    warnings: List[str] = []
+    for band_type in ("age", "tenure"):
+        bands = _seed_labels(seeds_dir, f"config_{band_type}_bands", "band_label")
+        rows = _seed_labels(
+            seeds_dir,
+            f"config_promotion_hazard_{band_type}_multipliers",
+            f"{band_type}_band",
+        )
+        if bands is None or rows is None:
+            continue
+        warnings.extend(
+            message[0].upper() + message[1:] + "."
+            for message in band_label_mismatches(band_type, bands, rows)
+        )
+    return warnings
+
+
 def write_seeds(
-    config: Dict[str, Any], run_dir: Path, pack_seeds_dir: Optional[Path] = None
+    config: Dict[str, Any],
+    run_dir: Path,
+    pack_seeds_dir: Optional[Path] = None,
+    warn: Optional[Callable[[str], None]] = None,
 ) -> None:
     """Materialize a run's seeds: defaults, then pack seeds, then config.
 
     ``pack_seeds_dir`` holds the seeds of a parameter pack applied to the
     scenario (#588). They replace the shipped defaults, and config-driven seeds
     (promotion hazard, bands) are written last so Studio edits still win.
+    Bands and promotion multiplier rows that do not pair up go to ``warn``,
+    or to the log when there is none.
     """
     from planalign_orchestrator.exceptions import ConfigurationError
     from planalign_orchestrator.pipeline.seed_writer import write_all_seed_csvs
@@ -411,6 +456,8 @@ def write_seeds(
         for seed in sorted(pack_seeds_dir.glob("*.csv")):
             shutil.copy2(seed, seeds_dir / seed.name)
     write_all_seed_csvs(config, seeds_dir)
+    for message in hazard_label_warnings(seeds_dir):
+        (warn or logger.warning)(message)
 
 
 def apply_run_pack(

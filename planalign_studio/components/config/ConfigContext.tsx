@@ -12,6 +12,7 @@ import { participantBehaviorFormFields, validateBelowDefaultSettings, validateEa
 import { validateNumericInputs } from './NumericInput';
 import { extractCensusPath, resolveCensusFields } from './censusConfig';
 import { minimumWageFromConfig, minimumWageSaveErrors } from './minimumWage';
+import { hazardBandMismatches } from './hazardBands';
 import { acquisitionSaveErrors, acquisitionsFromConfig } from './acquisitions';
 import { grandfatheredDesignFromConfig, inheritedDesignIds, mergedDesignConfig } from './grandfatheredDesign';
 import { grandfatheredDesignErrors } from './grandfatheredDesignValidation';
@@ -882,6 +883,14 @@ export function ConfigProvider({ activeWorkspace, scenarioId, children }: Config
         if (allBandErrors.length > 0) {
           setSaveStatus('error');
           setSaveMessage(allBandErrors.map(e => e.message).join('; '));
+          return false;
+        }
+      }
+      if (promotionHazardConfig && bandConfig) {
+        const mismatches = hazardBandMismatches(promotionHazardConfig, bandConfig);
+        if (mismatches.length > 0) {
+          setSaveStatus('error');
+          setSaveMessage(`Promotion hazard rows do not match the bands: ${mismatches.join('; ')}. Under Promotion Hazard, choose "Match rows to bands", then check the multipliers.`);
           return false;
         }
       }
