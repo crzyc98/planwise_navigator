@@ -80,7 +80,9 @@ export function hazardBandMismatches(hazard: PromotionHazardConfig, bands: BandC
         .map(label => `${type} band '${label}' has no promotion multiplier, so nobody in it is promoted`),
       ...rowLabels.filter(label => !bandLabels.includes(label))
         .map(label => `promotion multiplier '${label}' matches no ${type} band`),
-      ...[...new Set(rowLabels.filter((label, index) => rowLabels.indexOf(label) !== index))]
+      // Two bands sharing a label is a band problem, which the band checks report.
+      ...[...new Set(bandLabels)]
+        .filter(label => rowLabels.filter(row => row === label).length > bandLabels.filter(b => b === label).length)
         .map(label => `promotion multiplier '${label}' is listed twice`),
     ];
   });

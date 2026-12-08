@@ -104,6 +104,12 @@ it('reports a repeated row, and matching removes it', () => {
   ]);
 });
 
+it('leaves two bands that share a label to the band checks', () => {
+  const bands: BandConfig = { ...BANDS, tenure_bands: [{ ...TENURE[0], band_label: 'Z' }, { ...TENURE[1], band_label: 'Z' }] };
+  const hazard = { ...HAZARD, tenure_multipliers: [{ tenure_band: 'Z', multiplier: 0.5 }, { tenure_band: 'Z', multiplier: 1.2 }] };
+  expect(hazardBandMismatches(hazard, bands)).toEqual([]);
+});
+
 it('matches leftover rows to bands by label, then by position, then starts at 1', () => {
   const renamedBands: BandConfig = {
     age_bands: [AGE[0], { ...AGE[1], band_label: 'Early career' }, AGE[2]],
