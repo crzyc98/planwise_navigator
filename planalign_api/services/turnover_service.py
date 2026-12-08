@@ -196,7 +196,7 @@ class TurnoverAnalysisService:
                     total_employees=total_employees,
                     total_terminated=0,
                     analysis_type="All employees",
-                    source_file=str(file_path),
+                    source_file=Path(file_path).name,
                     as_of_date=resolved_as_of.date,
                     as_of_date_source=resolved_as_of.source,
                     message=(
@@ -274,7 +274,7 @@ class TurnoverAnalysisService:
                 total_employees=total_employees,
                 total_terminated=total_terminated,
                 analysis_type="All employees",
-                source_file=str(file_path),
+                source_file=Path(file_path).name,
                 message=message,
                 as_of_date=resolved_as_of.date,
                 as_of_date_source=resolved_as_of.source,

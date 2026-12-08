@@ -7470,7 +7470,7 @@
                 "type": "null"
               }
             ],
-            "description": "Problematic value (None if null)",
+            "description": "Always empty: cell values are not returned (#1357)",
             "title": "Value"
           }
         },

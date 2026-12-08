@@ -6337,7 +6337,7 @@ export interface components {
             row_number: number;
             /**
              * Value
-             * @description Problematic value (None if null)
+             * @description Always empty: cell values are not returned (#1357)
              */
             value: string | null;
         };

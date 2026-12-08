@@ -472,8 +472,9 @@ def _with_effective_year(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
     except FileNotFoundError as exc:
+        logger.warning("Scenario result not found: %s", exc)
         raise HTTPException(
-            status_code=404, detail=f"Scenario result not found: {exc}"
+            status_code=404, detail="Scenario result not found"
         ) from exc
     if combined is None:
         return response
@@ -803,7 +804,10 @@ def compare_grandfathered_cost(
     except VestingEvidenceError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=f"Scenario result not found: {exc}")
+        logger.warning("Scenario result not found: %s", exc)
+        raise HTTPException(
+            status_code=404, detail="Scenario result not found"
+        ) from exc
 
 
 # ---------------------------------------------------------------------------

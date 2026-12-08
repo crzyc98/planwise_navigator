@@ -145,9 +145,8 @@ async def batch_websocket(
         while True:
             try:
                 # Wait for client messages (or heartbeat timeout)
-                data = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
-                # Handle client commands if needed
-                logger.debug(f"Received from batch client: {data}")
+                # Client frames are read and dropped; they are never logged.
+                await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
                 continue
 
             except asyncio.TimeoutError:

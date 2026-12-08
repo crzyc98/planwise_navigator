@@ -103,9 +103,6 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)],
 )
 
-# Set log level for our modules
-logging.getLogger("planalign_api").setLevel(logging.DEBUG)
-
 # /api/docs and /api/redoc render Swagger UI / ReDoc, which load their JS/CSS
 # from cdn.jsdelivr.net and (ReDoc) Google Fonts, plus an inline bootstrap
 # <script>/<style> FastAPI generates itself. They exist only when
@@ -122,6 +119,25 @@ _DOCS_CSP = (
     "frame-ancestors 'none'"
 )
 _API_CSP = "default-src 'none'; frame-ancestors 'none'"
+
+
+_BASELINE_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+def _cors_headers(request: Request, allowed_origins: list[str]) -> dict[str, str]:
+    """CORS headers for a response that never passes through CORSMiddleware."""
+    origin = request.headers.get("origin")
+    if origin is None or origin not in allowed_origins:
+        return {}
+    return {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Credentials": "true",
+        "Vary": "Origin",
+    }
 
 
 def _content_security_policy(
@@ -483,6 +499,10 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     settings = get_settings()
+    # Debug logs can hold request detail, so they are on only in debug mode.
+    logging.getLogger("planalign_api").setLevel(
+        logging.DEBUG if settings.debug else logging.INFO
+    )
 
     app = FastAPI(
         title="PlanAlign API",
@@ -535,12 +555,13 @@ def create_app() -> FastAPI:
         set_request_id(request_id)
         response = await call_next(request)
         response.headers[REQUEST_ID_HEADER] = request_id
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers.update(_BASELINE_SECURITY_HEADERS)
         response.headers["Content-Security-Policy"] = _content_security_policy(
             request, response, docs_paths
         )
+        # API responses can hold employee data; Studio's own files may be cached.
+        if not request.scope.get(STUDIO_PAGE_SCOPE_KEY):
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @app.exception_handler(PathGuardError)
@@ -584,7 +605,15 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=500,
             content={"detail": GENERIC_500_DETAIL},
-            headers={REQUEST_ID_HEADER: request_id or new_request_id()},
+            # This response is built outside the middleware, so it sets the
+            # same headers itself.
+            headers={
+                REQUEST_ID_HEADER: request_id or new_request_id(),
+                **_BASELINE_SECURITY_HEADERS,
+                "Content-Security-Policy": _API_CSP,
+                "Cache-Control": "no-store",
+                **_cors_headers(request, settings.cors_origins),
+            },
         )
 
     # Include routers. The auth router handles Studio session sign-in/sign-out,

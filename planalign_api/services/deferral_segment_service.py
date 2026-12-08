@@ -121,7 +121,7 @@ class DeferralSegmentAnalysisService:
                 active_filter=self._active_filter(columns),
                 as_of=resolved_as_of.date,
                 as_of_source=resolved_as_of.source,
-                source_file=file_path,
+                source_file=Path(file_path).name,
             )
         finally:
             conn.close()

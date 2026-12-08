@@ -61,6 +61,9 @@ MAX_IMPORT_SIZE_BYTES = 1 * 1024 * 1024 * 1024
 # Current manifest schema version
 MANIFEST_VERSION = "1.0"
 
+# Clients get this; the exception itself, which can name server paths, is logged.
+EXPORT_FAILED_MESSAGE = "The export failed. See the server log for details."
+
 # Private temporary directory prefix for single exports. Bulk exports live in
 # BulkExportStore (bulk_export_store.py).
 SINGLE_EXPORT_DIR_PREFIX = "planalign_export_"
@@ -463,9 +466,9 @@ class ExportService:
 
             conflict = self._check_name_conflicts(manifest.workspace_name)
 
-        except Exception as e:
+        except Exception:
             logger.exception("Error validating archive")
-            errors.append(f"Validation error: {str(e)}")
+            errors.append("The archive could not be validated")
             return ImportValidationResponse(
                 valid=False, errors=errors, warnings=warnings
             )
@@ -642,7 +645,7 @@ class ExportService:
                 status=ExportStatus.SUCCESS,
             )
 
-        except Exception as e:
+        except Exception:
             logger.exception(f"Failed to export workspace {workspace_id}")
             # Clean up partial archive (and private temp dir if we created it)
             if created_temp_dir is not None:
@@ -653,7 +656,7 @@ class ExportService:
                 workspace_id=workspace_id,
                 workspace_name=workspace_name,
                 status=ExportStatus.FAILED,
-                error=str(e),
+                error=EXPORT_FAILED_MESSAGE,
             )
 
     def import_workspace(
@@ -913,14 +916,14 @@ class ExportService:
             if workspace:
                 self.bulk_exports.set_current(operation_id, workspace.name)
             archive_path, result = self.export_workspace(workspace_id, export_dir)
-        except Exception as e:
+        except Exception:
             logger.exception(f"Failed to export workspace {workspace_id}")
             return (
                 ExportResult(
                     workspace_id=workspace_id,
                     workspace_name=workspace.name if workspace else "Unknown",
                     status=ExportStatus.FAILED,
-                    error=str(e),
+                    error=EXPORT_FAILED_MESSAGE,
                 ),
                 None,
             )

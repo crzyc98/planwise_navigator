@@ -27,13 +27,18 @@ from planalign_api.services.calibration_process import ProcessRegistry
 from planalign_orchestrator.calibration_worker import WorkerRequest
 from planalign_orchestrator.calibration_runner import CalibrationRun
 
-from planalign_api.services.export_service import ExportService
+from planalign_api.services.export_service import (
+    EXPORT_FAILED_MESSAGE,
+    ExportService,
+)
 from planalign_api.services.file_service import FileService
 from planalign_api.storage.workspace_storage import WorkspaceStorage
 
 SECRET_PATH = "/Users/nobody/secret/census.duckdb"
 SECRET_SQL = "SELECT * FROM secret_table WHERE password = 'hunter2'"
 SECRET_DETAIL = f"{SECRET_SQL} ({SECRET_PATH})"
+
+STUDIO_ORIGIN = "http://localhost:5173"
 
 CENSUS_UPLOAD = {
     "file": ("census.csv", b"employee_id,age\n1,42\n"),
@@ -89,6 +94,51 @@ def test_unhandled_exception_returns_sanitized_500_with_request_id(
     assert request_id
     # Correlation ID reaches the logs together with full details.
     assert request_id in caplog.text
+    assert SECRET_PATH in caplog.text
+
+
+def test_unhandled_exception_response_keeps_the_security_headers(tmp_path, monkeypatch):
+    """A 500 is built outside the middleware, so it sets the headers itself."""
+    monkeypatch.delenv("PLANALIGN_API_TOKEN", raising=False)
+    app = create_app()
+
+    @app.get("/api/__test/boom")
+    async def boom() -> dict:
+        raise RuntimeError(SECRET_DETAIL)
+
+    client = TestClient(app, raise_server_exceptions=False)
+    allowed = client.get("/api/__test/boom", headers={"Origin": STUDIO_ORIGIN})
+    other = client.get("/api/__test/boom", headers={"Origin": "http://evil.example"})
+
+    assert allowed.status_code == 500
+    assert allowed.headers["X-Content-Type-Options"] == "nosniff"
+    assert allowed.headers["X-Frame-Options"] == "DENY"
+    assert allowed.headers["Referrer-Policy"] == "no-referrer"
+    assert "default-src 'none'" in allowed.headers["Content-Security-Policy"]
+    assert allowed.headers["Cache-Control"] == "no-store"
+    # Without these the browser hides the 500 from Studio's dev server.
+    assert allowed.headers["Access-Control-Allow-Origin"] == STUDIO_ORIGIN
+    assert allowed.headers["Access-Control-Allow-Credentials"] == "true"
+    assert "Access-Control-Allow-Origin" not in other.headers
+
+
+def test_api_responses_are_not_cached(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+
+    assert client.get("/api/workspaces").headers["Cache-Control"] == "no-store"
+    assert client.get("/api/missing").headers["Cache-Control"] == "no-store"
+
+
+def test_failed_export_reports_a_fixed_message(tmp_path, monkeypatch, caplog):
+    storage, workspace_id, _ = _scenario(tmp_path)
+    service = ExportService(storage)
+    monkeypatch.setattr("py7zr.SevenZipFile", _raise_secret)
+
+    with caplog.at_level(logging.ERROR):
+        _, result = service.export_workspace(workspace_id, tmp_path / "out")
+
+    assert result.status == "failed"
+    assert result.error == EXPORT_FAILED_MESSAGE
     assert SECRET_PATH in caplog.text
 
 

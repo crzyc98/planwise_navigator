@@ -65,7 +65,7 @@ class OptOutAnalysisService:
             self._load_file(conn, safe_path, suffix)
             hire_col, deferral_col = self._detect_columns(conn)
             return self._compute_result(
-                conn, hire_col, deferral_col, lookback_years, file_path
+                conn, hire_col, deferral_col, lookback_years, Path(file_path).name
             )
         finally:
             conn.close()

@@ -526,7 +526,7 @@ class BandService:
                     },
                 ),
                 analysis_type=analysis_type,
-                source_file=str(file_path),
+                source_file=Path(file_path).name,
                 as_of_date=resolved_as_of.date,
                 as_of_date_source=resolved_as_of.source,
                 fallback_notice=(
@@ -765,7 +765,7 @@ class BandService:
                     },
                 ),
                 analysis_type="All employees",
-                source_file=str(file_path),
+                source_file=Path(file_path).name,
                 as_of_date=resolved_as_of.date,
                 as_of_date_source=resolved_as_of.source,
             )
