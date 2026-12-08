@@ -285,3 +285,27 @@ def test_label_warnings_skip_a_seed_file_they_cannot_read(tmp_path: Path) -> Non
         "Age_Band,multiplier\nB,1\n"
     )
     assert hazard_label_warnings(tmp_path) == []
+
+
+def test_workspace_save_compares_bands_with_the_rows_it_falls_back_to(
+    tmp_path: Path,
+) -> None:
+    """Bands saved without hazard rows are checked against the default rows."""
+    from planalign_api.routers import workspaces as workspaces_router
+
+    storage = WorkspaceStorage(tmp_path)
+    workspace = storage.create_workspace(WorkspaceCreate(name="Base"), {})
+    app = FastAPI()
+    app.include_router(workspaces_router.router, prefix="/api/workspaces")
+    app.dependency_overrides[workspaces_router.get_storage] = lambda: storage
+    client = TestClient(app)
+    renamed = {"age_bands": _bands("< 25", "Early career")}
+    response = client.put(
+        f"/api/workspaces/{workspace.id}", json={"base_config": renamed}
+    )
+    assert response.status_code == 422, response.text
+    matched = {**_overrides(("< 25", "25-34")), "tenure_bands": _bands("< 2")}
+    response = client.put(
+        f"/api/workspaces/{workspace.id}", json={"base_config": matched}
+    )
+    assert response.status_code == 200, response.text

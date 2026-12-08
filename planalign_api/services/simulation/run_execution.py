@@ -435,8 +435,8 @@ def write_seeds(
     ``pack_seeds_dir`` holds the seeds of a parameter pack applied to the
     scenario (#588). They replace the shipped defaults, and config-driven seeds
     (promotion hazard, bands) are written last so Studio edits still win.
-    Bands and promotion multiplier rows that do not pair up are logged and
-    passed to ``warn``.
+    Bands and promotion multiplier rows that do not pair up go to ``warn``,
+    or to the log when there is none.
     """
     from planalign_orchestrator.exceptions import ConfigurationError
     from planalign_orchestrator.pipeline.seed_writer import write_all_seed_csvs
@@ -457,9 +457,7 @@ def write_seeds(
             shutil.copy2(seed, seeds_dir / seed.name)
     write_all_seed_csvs(config, seeds_dir)
     for message in hazard_label_warnings(seeds_dir):
-        logger.warning("%s", message)
-        if warn is not None:
-            warn(message)
+        (warn or logger.warning)(message)
 
 
 def apply_run_pack(

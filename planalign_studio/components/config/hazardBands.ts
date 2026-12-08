@@ -70,7 +70,7 @@ export function hazardForReplacedBands(
   return withRows(hazard, type, rows);
 }
 
-/** One message per band without a multiplier row and per row without a band. */
+/** One message per band without a multiplier row, row without a band, and repeated row. */
 export function hazardBandMismatches(hazard: PromotionHazardConfig, bands: BandConfig): string[] {
   return (['age', 'tenure'] as const).flatMap(type => {
     const bandLabels = bandsOf(bands, type).map(band => band.band_label);
@@ -80,6 +80,8 @@ export function hazardBandMismatches(hazard: PromotionHazardConfig, bands: BandC
         .map(label => `${type} band '${label}' has no promotion multiplier, so nobody in it is promoted`),
       ...rowLabels.filter(label => !bandLabels.includes(label))
         .map(label => `promotion multiplier '${label}' matches no ${type} band`),
+      ...[...new Set(rowLabels.filter((label, index) => rowLabels.indexOf(label) !== index))]
+        .map(label => `promotion multiplier '${label}' is listed twice`),
     ];
   });
 }

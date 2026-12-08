@@ -93,6 +93,17 @@ it('reports bands without a row and rows without a band', () => {
   ]);
 });
 
+it('reports a repeated row, and matching removes it', () => {
+  // A leftover row 'Z' and a band renamed to 'Z' leave two rows on one label.
+  const bands: BandConfig = { ...BANDS, tenure_bands: [TENURE[0], { ...TENURE[1], band_label: 'Z' }] };
+  const hazard = { ...HAZARD, tenure_multipliers: [HAZARD.tenure_multipliers[0], { tenure_band: 'Z', multiplier: 1.2 }, { tenure_band: 'Z', multiplier: 9 }] };
+  expect(hazardBandMismatches(hazard, bands)).toEqual(["promotion multiplier 'Z' is listed twice"]);
+  expect(matchHazardToBands(hazard, bands).tenure_multipliers).toEqual([
+    { tenure_band: '< 2', multiplier: 0.5 },
+    { tenure_band: 'Z', multiplier: 1.2 },
+  ]);
+});
+
 it('matches leftover rows to bands by label, then by position, then starts at 1', () => {
   const renamedBands: BandConfig = {
     age_bands: [AGE[0], { ...AGE[1], band_label: 'Early career' }, AGE[2]],

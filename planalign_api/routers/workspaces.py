@@ -193,16 +193,19 @@ def list_recent_workspaces(
 def _validate_base_config_seeds(
     base_config: Optional[Dict[str, Any]],
     stored: Optional[Dict[str, Any]] = None,
+    resolved: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Validate seed config sections in base_config atomically.
 
     Also refuses a band left without a promotion multiplier row, unless the
-    ``stored`` config already had that mismatch (#1397).
+    ``stored`` config already had that mismatch (#1397). ``resolved`` is
+    ``base_config`` as the engine resolves it, so a section left out counts
+    with the defaults it falls back to.
     """
     if not base_config:
         return
     errors = validate_seed_configs(base_config) or new_hazard_band_mismatches(
-        stored, base_config
+        stored, resolved or base_config
     )
     if errors:
         raise HTTPException(
@@ -286,8 +289,12 @@ def update_workspace(
     Validates seed config sections (promotion_hazard, age_bands, tenure_bands)
     atomically — if any section is invalid, the entire update is rejected.
     """
-    saved = storage.get_workspace(workspace_id)
-    _validate_base_config_seeds(data.base_config, saved.base_config if saved else None)
+    if data.base_config and storage.get_workspace(workspace_id) is not None:
+        _validate_base_config_seeds(
+            data.base_config,
+            storage.merge_overrides(workspace_id, {}),
+            storage.preview_base_config(workspace_id, data.base_config),
+        )
 
     workspace = storage.update_workspace(
         workspace_id,
