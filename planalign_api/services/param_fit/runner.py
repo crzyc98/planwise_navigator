@@ -295,14 +295,16 @@ class JobRunner:
         return_code: Optional[int] = None
         try:
             return_code = self._run_in_slot(job, paths, tail, failure)
+            # Before the terminal status, so a finished job always has its log.
+            self._write_log(job, tail)
             self._finalize(job, paths, return_code, tail, failure)
         except Exception:  # noqa: BLE001 -- surfaced on the job record
             message = sanitize_job_error(
                 logger, job.job_id, event="Parameter fit job failed"
             )
+            self._write_log_quietly(job, tail)
             self._fail(job, JobError(kind="unexpected", message=message, status=500))
         finally:
-            self._write_log(job, tail)
             self.store.clear_process(job.workspace_id, job.job_id)
             self.registry.release(job.job_id)
             if self.on_finished is not None:
@@ -413,6 +415,13 @@ class JobRunner:
             target.completed_at = datetime.now(timezone.utc)
 
         self.store.update(job.workspace_id, job.job_id, _mark)
+
+    def _write_log_quietly(self, job: ParamFitJob, tail: deque[str]) -> None:
+        """Write the log on the failure path, where it must not stop the job failing."""
+        try:
+            self._write_log(job, tail)
+        except OSError:
+            logger.exception("Could not write the log for job %s", job.job_id)
 
     def _write_log(self, job: ParamFitJob, tail: deque[str]) -> None:
         directory = self.store.checked_job_dir(job.workspace_id, job.job_id)
