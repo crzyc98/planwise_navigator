@@ -4,7 +4,9 @@ Scenario names, ids, file names, config values and messages can carry text a
 user typed. Written into a report verbatim, a ``|`` adds a table column, a line
 break starts a forged heading or row, and ``<script>`` becomes raw HTML.
 
-Underscores are left alone: inside a word they never start emphasis, and ids
+``&`` and ``>`` are left alone: neither can open a tag, and Studio shows some
+reports as plain text, where an entity would be read literally. Underscores
+are left alone too: inside a word they never start emphasis, and ids
 such as ``scenario_id_1`` must render exactly as they do today. A ``<`` is only
 escaped where it could open a tag or autolink, so band labels like ``< 25``
 keep their bytes.
@@ -24,8 +26,6 @@ _INLINE = str.maketrans(
         "*": "\\*",
         "[": "\\[",
         "]": "\\]",
-        "&": "&amp;",
-        ">": "&gt;",
     }
 )
 

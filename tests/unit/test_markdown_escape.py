@@ -48,8 +48,8 @@ def _assert_inert(text: str) -> None:
         ("a|b", "a\\|b"),
         ("x\r\ny\nz", "x y z"),
         ("`*[]\\", "\\`\\*\\[\\]\\\\"),
-        ("<script>&", "&lt;script&gt;&amp;"),
-        ("</b><!--", "&lt;/b&gt;&lt;!--"),
+        ("<script>&", "&lt;script>&"),
+        ("</b><!--", "&lt;/b>&lt;!--"),
         (42, "42"),
     ],
 )
@@ -82,7 +82,7 @@ def test_evidence_pack_escapes_scenario_name(tmp_path: Path) -> None:
         build_evidence_pack(target, "total_compensation", 2025, 2027)
     )
     _assert_inert(text)
-    assert "- Scenario: a\\|b # Forged &lt;script&gt;" in text
+    assert "- Scenario: a\\|b # Forged &lt;script>" in text
 
 
 def test_cross_evidence_pack_escapes_names_and_config(tmp_path: Path) -> None:

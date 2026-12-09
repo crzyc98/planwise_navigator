@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -55,23 +56,77 @@ class _FakeURLFetcher:
 
 def test_fetcher_refuses_before_weasyprint_fetches() -> None:
     fake = SimpleNamespace(URLFetcher=_FakeURLFetcher)
-    fetcher = report_render._restricted_url_fetcher(fake, None)
+    refused: list[str] = []
+    fetcher = report_render._restricted_url_fetcher(fake, None, refused)
 
-    with pytest.raises(ValueError, match="own folder"):
+    with pytest.raises(ValueError, match="refused"):
         fetcher.fetch("https://example.com/track.png")
     assert fetcher.fetch("data:text/plain,ok") == "response"
 
     assert fetcher.fetched == ["data:text/plain,ok"]
+    assert refused == ["https://example.com/track.png"]
     assert fetcher.options["allowed_protocols"] == {"data", "file"}
 
 
 def test_fetcher_for_weasyprint_before_68_is_a_function() -> None:
     fetched: list[str] = []
     fake = SimpleNamespace(default_url_fetcher=fetched.append)
-    fetch = report_render._restricted_url_fetcher(fake, None)
+    fetch = report_render._restricted_url_fetcher(fake, None, [])
 
-    with pytest.raises(ValueError, match="own folder"):
+    with pytest.raises(ValueError, match="refused"):
         fetch("file:///etc/passwd")
     fetch("data:text/plain,ok")
 
     assert fetched == ["data:text/plain,ok"]
+
+
+class _FakeHTML:
+    """Stands in for weasyprint.HTML: fetches every URL it is told about."""
+
+    urls: list[str] = []
+
+    def __init__(self, *, url_fetcher: _FakeURLFetcher, **_: object) -> None:
+        self._fetcher = url_fetcher
+
+    def write_pdf(self, target: str) -> None:
+        for url in self.urls:
+            try:
+                self._fetcher.fetch(url)
+            except ValueError:
+                continue  # WeasyPrint logs a failed fetch and carries on.
+        Path(target).write_bytes(b"%PDF")
+
+
+@pytest.fixture
+def fake_weasyprint(monkeypatch: pytest.MonkeyPatch) -> type[_FakeHTML]:
+    module = ModuleType("weasyprint")
+    module.HTML = _FakeHTML  # type: ignore[attr-defined]
+    module.URLFetcher = _FakeURLFetcher  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "weasyprint", module)
+    monkeypatch.setattr(
+        report_render, "_configure_macos_weasyprint_paths", lambda: None
+    )
+    return _FakeHTML
+
+
+def test_pdf_with_a_refused_link_fails_and_leaves_no_file(
+    tmp_path: Path, fake_weasyprint: type[_FakeHTML], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fake_weasyprint, "urls", ["https://example.com/font.css"])
+    output = tmp_path / "report.pdf"
+
+    with pytest.raises(report_render.ReportTemplateError, match="example.com/font.css"):
+        report_render._write_pdf("<html/>", output, tmp_path)
+
+    assert not output.exists()
+
+
+def test_pdf_with_only_allowed_links_is_written(
+    tmp_path: Path, fake_weasyprint: type[_FakeHTML], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fake_weasyprint, "urls", ["data:text/plain,ok"])
+    output = tmp_path / "report.pdf"
+
+    report_render._write_pdf("<html/>", output, None)
+
+    assert output.read_bytes() == b"%PDF"

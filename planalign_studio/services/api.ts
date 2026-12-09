@@ -547,7 +547,7 @@ export async function resetSimulation(scenarioId: string): Promise<{
 }
 
 export async function getSimulationResults(scenarioId: string, population: string = 'all'): Promise<SimulationResults> {
-  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/results?population=${population}`);
+  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/results?population=${encodeURIComponent(population)}`);
   return handleResponse<SimulationResults>(response);
 }
 
@@ -564,7 +564,7 @@ export async function downloadResultsExport(
 ): Promise<void> {
   // E087: Use workspace-scoped endpoint for reliable export
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/results/export?format=${format}`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/results/export?format=${encodeURIComponent(format)}`,
   );
   if (!response.ok) await handleResponse<never>(response);
   const extension = format === 'excel' ? 'xlsx' : 'csv';
@@ -976,7 +976,7 @@ export async function fetchRunLogs(
 }
 
 export async function downloadRunLog(scenarioId: string, runId: string): Promise<void> {
-  await downloadArtifact(scenarioId, `runs/${encodeURIComponent(runId)}/simulation.log`, 'simulation.log');
+  await downloadArtifact(scenarioId, `runs/${runId}/simulation.log`, 'simulation.log');
 }
 
 // ============================================================================

@@ -65,8 +65,12 @@ class DatabaseInitializer:
         conn.execute("SET threads=4")
         conn.execute("SET enable_progress_bar=true")
 
-        # Load the bundled extensions. httpfs is deliberately absent: the
-        # engine reads only local files and must not fetch over the network.
+        # The engine reads only local files. httpfs is not loaded here, and
+        # DuckDB must not fetch and load it on demand for an http(s) or s3 path.
+        conn.execute("SET autoinstall_known_extensions=false")
+        conn.execute("SET autoload_known_extensions=false")
+
+        # Load the bundled extensions.
         extensions = ["parquet", "json"]
         for ext in extensions:
             try:

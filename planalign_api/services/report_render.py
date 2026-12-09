@@ -456,29 +456,32 @@ def is_allowed_report_resource(url: str, template_dir: Path | None) -> bool:
     return target.is_relative_to(template_dir.resolve())
 
 
-def _require_allowed_resource(url: str, template_dir: Path | None) -> None:
-    if not is_allowed_report_resource(url, template_dir):
-        raise ValueError(
-            f"Report templates can only load files from their own folder: {url!r}"
-        )
-
-
-def _restricted_url_fetcher(weasyprint: Any, template_dir: Path | None) -> Any:
+def _restricted_url_fetcher(
+    weasyprint: Any, template_dir: Path | None, refused: list[str]
+) -> Any:
     """WeasyPrint URL fetcher that refuses anything a report may not load.
 
-    WeasyPrint takes a URLFetcher object from version 68 and a function before.
+    Refused URLs are added to ``refused``: WeasyPrint only logs a failed
+    fetch, so the caller reports them. WeasyPrint takes a URLFetcher object
+    from version 68 and a function before.
     """
+
+    def check(url: str) -> None:
+        if not is_allowed_report_resource(url, template_dir):
+            refused.append(url)
+            raise ValueError(f"Report resource refused: {url!r}")
+
     if not hasattr(weasyprint, "URLFetcher"):
 
         def fetch(url: str, *args: Any, **kwargs: Any) -> Any:
-            _require_allowed_resource(url, template_dir)
+            check(url)
             return weasyprint.default_url_fetcher(url, *args, **kwargs)
 
         return fetch
 
     class ReportURLFetcher(weasyprint.URLFetcher):  # type: ignore[misc]
         def fetch(self, url: str, headers: Any = None) -> Any:
-            _require_allowed_resource(url, template_dir)
+            check(url)
             return super().fetch(url, headers)
 
     return ReportURLFetcher(allowed_protocols={"data", "file"}, allow_redirects=False)
@@ -494,18 +497,26 @@ def _write_pdf(html: str, output: Path, template_dir: Path | None = None) -> Non
             "PDF reports require WeasyPrint plus its native macOS libraries. "
             "Install with 'brew install weasyprint', then restart Studio."
         ) from exc
+    refused: list[str] = []
     try:
         # Relative links in a custom template resolve beside the template.
         HTML(
             string=html,
             base_url=str(template_dir) if template_dir else None,
-            url_fetcher=_restricted_url_fetcher(weasyprint, template_dir),
+            url_fetcher=_restricted_url_fetcher(weasyprint, template_dir, refused),
         ).write_pdf(str(output))
     except (OSError, AssertionError) as exc:
         raise RuntimeError(
             "WeasyPrint could not render the report template. "
             "Restart Studio after updating PlanAlign and retry."
         ) from exc
+    if refused:
+        output.unlink(missing_ok=True)
+        raise ReportTemplateError(
+            "The report template links files it may not load: "
+            f"{', '.join(sorted(set(refused)))}. A template can only use "
+            "files in its own folder; copy them there and link them by name."
+        )
 
 
 def _configure_macos_weasyprint_paths() -> None:
@@ -621,7 +632,7 @@ def _html_appendix(report: ScenarioReport) -> str:
 
 
 class ReportTemplateError(ValueError):
-    """A custom report template is missing or lacks the ``{{ body }}`` slot."""
+    """A custom report template is missing, lacks ``{{ body }}`` or links outside files."""
 
 
 _PLACEHOLDERS = "{{ title }}, {{ body }} and {{ trace }}"

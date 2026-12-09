@@ -328,7 +328,7 @@ export function useRunTelemetry(
       setState(retryCountRef.current > 0 ? 'reconnecting' : 'connecting');
     }
 
-    const ws = new WebSocket(websocketUrl(`/ws/simulation/${runId}`));
+    const ws = new WebSocket(websocketUrl(`/ws/simulation/${encodeURIComponent(runId)}`));
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -471,7 +471,7 @@ export function useBatchSocket(batchId: string | null): UseBatchSocketResult {
 
     setStatus(prev => ({ ...prev, isConnecting: true, error: null }));
 
-    const ws = new WebSocket(websocketUrl(`/ws/batch/${batchId}`));
+    const ws = new WebSocket(websocketUrl(`/ws/batch/${encodeURIComponent(batchId)}`));
     wsRef.current = ws;
 
     ws.onopen = () => {
