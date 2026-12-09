@@ -29,6 +29,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
+from _version import __version__
 from planalign_core.process_security import restrict_file_permissions
 
 from .config import get_settings
@@ -516,7 +517,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="PlanAlign API",
         description="Backend API for PlanAlign Studio - Workforce Simulation Platform",
-        version="0.1.0",
+        version=__version__,
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,

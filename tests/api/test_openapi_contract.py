@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from fastapi.routing import iter_route_contexts
 
+from _version import __version__
 from planalign_api.main import RUN_CONSISTENCY_HEADERS, SCENARIO_READ_ROUTES, create_app
 from planalign_api.models.system import HealthResponse, SystemStatus
 
@@ -61,6 +62,9 @@ def test_openapi_schema_matches_committed_snapshot() -> None:
     baseline = json.loads(SNAPSHOT_PATH.read_text())
     # Round-trip through JSON so tuples/ints compare identically to the file.
     actual = json.loads(json.dumps(create_app().openapi()))
+    # The version follows each release, so it is not part of the contract.
+    baseline["info"].pop("version", None)
+    actual["info"].pop("version", None)
 
     if actual == baseline:
         return
@@ -75,6 +79,10 @@ def test_openapi_schema_matches_committed_snapshot() -> None:
         "If this change is intentional, regenerate the snapshot per "
         "'Updating the OpenAPI snapshot' in docs/development.md and review the diff."
     )
+
+
+def test_openapi_schema_reports_the_release_version() -> None:
+    assert create_app().openapi()["info"]["version"] == __version__
 
 
 def test_all_scenario_reads_declare_consistency_headers() -> None:
