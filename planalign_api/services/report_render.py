@@ -500,23 +500,25 @@ def _write_pdf(html: str, output: Path, template_dir: Path | None = None) -> Non
     refused: list[str] = []
     try:
         # Relative links in a custom template resolve beside the template.
-        HTML(
+        # Layout fetches every linked resource, so refusals are known before
+        # anything is written.
+        document = HTML(
             string=html,
             base_url=str(template_dir) if template_dir else None,
             url_fetcher=_restricted_url_fetcher(weasyprint, template_dir, refused),
-        ).write_pdf(str(output))
+        ).render()
+        if refused:
+            raise ReportTemplateError(
+                "The report template links files it may not load: "
+                f"{', '.join(sorted(set(refused)))}. A template can only use "
+                "files in its own folder; copy them there and link them by name."
+            )
+        document.write_pdf(str(output))
     except (OSError, AssertionError) as exc:
         raise RuntimeError(
             "WeasyPrint could not render the report template. "
             "Restart Studio after updating PlanAlign and retry."
         ) from exc
-    if refused:
-        output.unlink(missing_ok=True)
-        raise ReportTemplateError(
-            "The report template links files it may not load: "
-            f"{', '.join(sorted(set(refused)))}. A template can only use "
-            "files in its own folder; copy them there and link them by name."
-        )
 
 
 def _configure_macos_weasyprint_paths() -> None:

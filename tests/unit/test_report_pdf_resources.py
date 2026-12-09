@@ -88,12 +88,15 @@ class _FakeHTML:
     def __init__(self, *, url_fetcher: _FakeURLFetcher, **_: object) -> None:
         self._fetcher = url_fetcher
 
-    def write_pdf(self, target: str) -> None:
+    def render(self) -> _FakeHTML:
         for url in self.urls:
             try:
                 self._fetcher.fetch(url)
             except ValueError:
                 continue  # WeasyPrint logs a failed fetch and carries on.
+        return self
+
+    def write_pdf(self, target: str) -> None:
         Path(target).write_bytes(b"%PDF")
 
 
