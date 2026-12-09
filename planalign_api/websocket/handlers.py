@@ -5,9 +5,10 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import WebSocket, WebSocketDisconnect, status
 
 from .manager import ConnectionManager, get_connection_manager
+from ..websocket_limits import MAX_CLIENT_FRAME_BYTES
 from ..services.telemetry_service import TelemetryService, get_telemetry_service
 
 logger = logging.getLogger(__name__)
@@ -42,7 +43,8 @@ async def simulation_websocket(
     if telemetry is None:
         telemetry = get_telemetry_service()
 
-    await manager.connect(websocket, run_id)
+    if not await manager.connect(websocket, run_id):
+        return
 
     # Subscribe to telemetry updates (replays a full snapshot first)
     queue = telemetry.subscribe(run_id)
@@ -139,14 +141,18 @@ async def batch_websocket(
         }
     )
     channel = f"batch_{batch_id}"
-    await manager.connect(websocket, channel, initial_data=initial_data)
+    if not await manager.connect(websocket, channel, initial_data=initial_data):
+        return
 
     try:
         while True:
             try:
                 # Wait for client messages (or heartbeat timeout)
                 # Client frames are read and dropped; they are never logged.
-                await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
+                frame = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
+                if len(frame) > MAX_CLIENT_FRAME_BYTES:
+                    await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
+                    break
                 continue
 
             except asyncio.TimeoutError:

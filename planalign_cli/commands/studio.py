@@ -24,6 +24,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from planalign_api.trusted_hosts import LOOPBACK_HOSTS
+from planalign_api.websocket_limits import MAX_CLIENT_FRAME_BYTES
 
 if TYPE_CHECKING:
     from planalign_api.config import APISettings
@@ -440,6 +441,8 @@ def _api_command(bind_host: str, api_port: int, *, reload: bool) -> list[str]:
         # The API decides which proxies to trust (PLANALIGN_API_TRUSTED_PROXIES),
         # so uvicorn must not rewrite the client address and scheme first.
         "--no-proxy-headers",
+        "--ws-max-size",
+        str(MAX_CLIENT_FRAME_BYTES),
         *reload_args,
     ]
 

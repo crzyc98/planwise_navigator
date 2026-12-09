@@ -20,7 +20,7 @@ if platform.system() == "Windows":
         asyncio.WindowsProactorEventLoopPolicy()  # type: ignore[attr-defined]
     )
 
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
@@ -81,6 +81,7 @@ from .session_sockets import run_while_authenticated
 from .studio_static import STUDIO_CSP, STUDIO_PAGE_SCOPE_KEY, StudioFiles
 from .token_throttle import forwarded_entries, parse_forwarded_ip
 from .websocket.handlers import simulation_websocket, batch_websocket
+from .websocket_limits import MAX_CLIENT_FRAME_BYTES, is_valid_channel_id
 from .services.bulk_export_store import BULK_EXPORT_PRUNE_INTERVAL_SECONDS
 from .services.current_result import CurrentResultIntegrityError
 from .services.sql_security import has_glob_character
@@ -366,6 +367,14 @@ def require_local_docs_client(request: Request) -> None:
     """
     if not _is_local_client(request):
         raise HTTPException(status_code=404, detail="Not Found")
+
+
+async def _require_channel_id(websocket: WebSocket, channel_id: str) -> bool:
+    """Refuse a WebSocket whose run or batch id is malformed, before accept."""
+    if is_valid_channel_id(channel_id):
+        return True
+    await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+    return False
 
 
 def _register_docs_routes(app: FastAPI, *, local_only: bool) -> None:
@@ -784,6 +793,8 @@ def create_app() -> FastAPI:
             return
         if not await require_websocket_api_token(websocket):
             return
+        if not await _require_channel_id(websocket, run_id):
+            return
         await run_while_authenticated(
             websocket, simulation_websocket(websocket, run_id)
         )
@@ -794,6 +805,8 @@ def create_app() -> FastAPI:
         if not await require_websocket_origin(websocket):
             return
         if not await require_websocket_api_token(websocket):
+            return
+        if not await _require_channel_id(websocket, batch_id):
             return
         await run_while_authenticated(websocket, batch_websocket(websocket, batch_id))
 
@@ -823,6 +836,7 @@ if __name__ == "__main__":
         host=settings.host,
         port=settings.port,
         reload=settings.debug,
+        ws_max_size=MAX_CLIENT_FRAME_BYTES,
         # The API decides which proxies to trust (PLANALIGN_API_TRUSTED_PROXIES).
         proxy_headers=False,
     )

@@ -149,14 +149,30 @@ def check_supplied_token(
     if not supplied_token or not expected_token:
         return TokenResult(valid=False)
     already_counted = bool(conn.scope.get(_FAILURE_COUNTED_SCOPE_KEY))
+    client = client_key(conn, get_settings())
     result = get_token_throttle().check(
-        client_key(conn, get_settings()),
+        client,
         lambda: _tokens_match(supplied_token, expected_token),
         count_failure=not already_counted,
     )
+    if not result.valid and not already_counted:
+        _log_auth_failure(conn, client, locked_out=result.retry_after is not None)
     if not result.valid and result.retry_after is None:
         conn.scope[_FAILURE_COUNTED_SCOPE_KEY] = True
     return result
+
+
+def _log_auth_failure(
+    conn: HTTPConnection, client: str | None, *, locked_out: bool
+) -> None:
+    """Warn about a refused token; the supplied token is never logged."""
+    logger.warning(
+        "auth_failure reason=%s client=%s method=%s path=%r",
+        "locked_out" if locked_out else "wrong_token",
+        client or "unidentified",
+        conn.scope.get("method", "WEBSOCKET"),
+        conn.url.path,
+    )
 
 
 def too_many_attempts_error(retry_after: int) -> HTTPException:
@@ -242,6 +258,16 @@ def is_request_authenticated(request: Request) -> bool:
     return _has_valid_session_cookie(
         request.cookies, expected_token
     ) or _has_valid_header_token(request, expected_token)
+
+
+def request_session_id(request: Request) -> str | None:
+    """Return the valid session a request is signed in with, or None."""
+    expected_token = get_settings().api_token
+    if expected_token is None or not _has_valid_session_cookie(
+        request.cookies, expected_token
+    ):
+        return None
+    return request.cookies.get(SESSION_COOKIE_NAME)
 
 
 async def require_api_token(request: Request) -> None:

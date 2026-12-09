@@ -7,11 +7,20 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Dict, Iterator, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    status,
+)
 from fastapi.responses import FileResponse
 
 from planalign_core.path_ids import is_unlinked_within
 
+from ..auth import request_session_id
 from ..config import APISettings, get_settings
 from ..errors import sanitize_error
 from ..models.simulation import (
@@ -1237,11 +1246,14 @@ def get_run_details(
 def create_artifact_download_url(
     scenario_id: str,
     artifact_path: str,
+    request: Request,
     storage: WorkspaceStorage = Depends(get_storage),
 ) -> dict[str, str]:
-    """Authorize an artifact and issue a short-lived browser download URL."""
+    """Authorize an artifact and issue a single-use, short-lived download URL."""
     download_artifact(scenario_id, artifact_path, storage)
-    ticket = create_artifact_ticket(scenario_id, artifact_path)
+    ticket = create_artifact_ticket(
+        scenario_id, artifact_path, session_id=request_session_id(request)
+    )
     return {"url": f"/api/artifact-download/{ticket}"}
 
 
