@@ -22,6 +22,7 @@ if platform.system() == "Windows":
 
 import uvicorn
 
+from planalign_api.websocket_limits import MAX_CLIENT_FRAME_BYTES
 from planalign_core.process_security import restrict_file_permissions
 
 
@@ -49,6 +50,7 @@ def main():
         port=args.port,
         reload=args.reload,
         reload_dirs=args.reload_dir,
+        ws_max_size=MAX_CLIENT_FRAME_BYTES,
         # The API decides which proxies to trust (PLANALIGN_API_TRUSTED_PROXIES).
         proxy_headers=False,
     )

@@ -37,6 +37,17 @@ def normalize_host(host: str) -> str:
     return host
 
 
+async def _reject(scope: Scope, receive: Receive, send: Send) -> None:
+    """Answer 400, or close a WebSocket whose server cannot send HTTP denials."""
+    if scope["type"] == "websocket" and "websocket.http.response" not in scope.get(
+        "extensions", {}
+    ):
+        await send({"type": "websocket.close", "code": 1008})
+        return
+    response = PlainTextResponse("Invalid host header", status_code=400)
+    await response(scope, receive, send)
+
+
 class TrustedHostMiddleware:
     """Answer 400 to any request whose Host is not in ``allowed_hosts``."""
 
@@ -51,7 +62,6 @@ class TrustedHostMiddleware:
             hosts = Headers(scope=scope).getlist("host")
             host = normalize_host(hosts[0]) if len(hosts) == 1 else ""
             if not host or host not in self.allowed_hosts:
-                response = PlainTextResponse("Invalid host header", status_code=400)
-                await response(scope, receive, send)
+                await _reject(scope, receive, send)
                 return
         await self.app(scope, receive, send)

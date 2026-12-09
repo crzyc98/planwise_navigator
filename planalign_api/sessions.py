@@ -96,6 +96,12 @@ class SessionStore:
                 )
             return record.token_digest is None
 
+    def is_live(self, session_id: str) -> bool:
+        """Return whether session_id exists and is unexpired, whatever its token."""
+        with self._lock:
+            record = self._sessions.get(session_id)
+            return record is not None and record.expires_at > self._now()
+
     def revoke(self, session_id: str | None) -> None:
         """Remove a session id if present."""
         if not session_id:

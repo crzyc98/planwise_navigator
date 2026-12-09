@@ -93,7 +93,7 @@ def test_download_large_archived_artifact(
     assert f'filename="{filename}"' in response.headers["content-disposition"]
 
 
-def test_signed_download_url_streams_only_authorized_file(artifact_storage):
+def test_download_url_streams_the_authorized_file_once(artifact_storage):
     storage, scenario_path = artifact_storage
     artifact = scenario_path / "runs" / "run-1" / "results.xlsx"
     artifact.parent.mkdir(parents=True)
@@ -108,20 +108,38 @@ def test_signed_download_url_streams_only_authorized_file(artifact_storage):
             "/api/scenarios/scenario-1/artifact-download-url/runs/run-1/results.xlsx"
         )
         assert issued.status_code == 200
-        download = client.get(issued.json()["url"])
+        url = issued.json()["url"]
+        assert client.get(url + "tampered").status_code == 403
+        download = client.get(url)
         assert download.content == b"download bytes"
         assert download.headers["content-disposition"].endswith(
             'filename="results.xlsx"'
         )
-        assert client.get(issued.json()["url"] + "tampered").status_code == 403
+        assert client.get(url).status_code == 403
 
 
-def test_signed_download_ticket_expires(artifact_storage, monkeypatch):
-    storage, scenario_path = artifact_storage
-    (scenario_path / "results.xlsx").write_bytes(b"data")
-    monkeypatch.setattr(artifact_tickets.time, "time", lambda: 1000)
-    ticket = artifact_tickets.create_artifact_ticket("scenario-1", "results.xlsx")
-    monkeypatch.setattr(artifact_tickets.time, "time", lambda: 1061)
+def test_download_ticket_expires():
+    now = [1000.0]
+    store = artifact_tickets.ArtifactTicketStore(clock=lambda: now[0])
+    live = store.issue("scenario-1", "results.xlsx")
+    stale = store.issue("scenario-1", "results.xlsx")
+
+    now[0] += artifact_tickets.TICKET_TTL_SECONDS - 1
+    assert store.redeem(live) is not None
+    now[0] += 1
+    assert store.redeem(stale) is None
+
+
+def test_ticket_store_is_bounded():
+    store = artifact_tickets.ArtifactTicketStore(max_tickets=2)
+    oldest = store.issue("scenario-1", "a.xlsx")
+    kept = [store.issue("scenario-1", name) for name in ("b.xlsx", "c.xlsx")]
+
+    assert store.redeem(oldest) is None
+    assert all(store.redeem(ticket) is not None for ticket in kept)
+
+
+def test_unknown_ticket_is_refused():
     with pytest.raises(HTTPException) as exc_info:
-        artifact_tickets.verify_artifact_ticket(ticket)
+        artifact_tickets.verify_artifact_ticket("not-a-ticket")
     assert exc_info.value.status_code == 403

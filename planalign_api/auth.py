@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import logging
 import secrets
+import time
 
 from fastapi import HTTPException, Request, WebSocket, status
 from starlette.requests import HTTPConnection
@@ -58,6 +59,8 @@ def _is_origin_allowed(origin: str | None, allowed_origins: Sequence[str]) -> bo
 # A WebSocket handshake's own origin uses the matching http(s) scheme.
 _ORIGIN_SCHEMES = {"ws": "http", "wss": "https"}
 logger = logging.getLogger(__name__)
+UNIDENTIFIED_LOG_INTERVAL_SECONDS = 10.0
+_last_unidentified_log = float("-inf")
 # One warning per process about an untrusted X-Forwarded-Proto: https.
 _warned_untrusted_forwarded_proto = False
 
@@ -149,14 +152,42 @@ def check_supplied_token(
     if not supplied_token or not expected_token:
         return TokenResult(valid=False)
     already_counted = bool(conn.scope.get(_FAILURE_COUNTED_SCOPE_KEY))
+    client = client_key(conn, get_settings())
     result = get_token_throttle().check(
-        client_key(conn, get_settings()),
+        client,
         lambda: _tokens_match(supplied_token, expected_token),
         count_failure=not already_counted,
     )
+    # Refusals during a lockout are not logged; the wrong token that began
+    # the lockout is.
+    if not result.valid and result.retry_after is None and not already_counted:
+        _log_auth_failure(conn, client, locked_out=result.lockout_started)
     if not result.valid and result.retry_after is None:
         conn.scope[_FAILURE_COUNTED_SCOPE_KEY] = True
     return result
+
+
+def _log_auth_failure(
+    conn: HTTPConnection, client: str | None, *, locked_out: bool
+) -> None:
+    """Warn about a refused token; the supplied token is never logged.
+
+    A client that cannot be identified is never locked out, so its warnings
+    are limited to one per UNIDENTIFIED_LOG_INTERVAL_SECONDS.
+    """
+    global _last_unidentified_log
+    if client is None:
+        now = time.monotonic()
+        if now - _last_unidentified_log < UNIDENTIFIED_LOG_INTERVAL_SECONDS:
+            return
+        _last_unidentified_log = now
+    logger.warning(
+        "auth_failure reason=%s client=%s method=%s path=%r",
+        "wrong_token_locked_out" if locked_out else "wrong_token",
+        client or "unidentified",
+        conn.scope.get("method", "WEBSOCKET"),
+        conn.url.path,
+    )
 
 
 def too_many_attempts_error(retry_after: int) -> HTTPException:
@@ -242,6 +273,17 @@ def is_request_authenticated(request: Request) -> bool:
     return _has_valid_session_cookie(
         request.cookies, expected_token
     ) or _has_valid_header_token(request, expected_token)
+
+
+def request_session_id(request: Request) -> str | None:
+    """Return the live session named by the request's cookie, or None.
+
+    For requests that have already been authenticated.
+    """
+    session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if session_id and get_session_store().is_live(session_id):
+        return session_id
+    return None
 
 
 async def require_api_token(request: Request) -> None:

@@ -4,10 +4,14 @@ import asyncio
 import logging
 from typing import Awaitable, Callable, Dict, List, Set
 
-from fastapi import WebSocket
+from fastapi import WebSocket, status
 from starlette.websockets import WebSocketDisconnect
 
 logger = logging.getLogger(__name__)
+
+# Open sockets allowed on one run or batch channel, and on the whole server.
+MAX_CONNECTIONS_PER_CHANNEL = 16
+MAX_CONNECTIONS = 256
 
 
 class ConnectionManager:
@@ -18,6 +22,8 @@ class ConnectionManager:
     def __init__(self):
         # Connections grouped by run_id
         self._connections: Dict[str, Set[WebSocket]] = {}
+        # Every socket from admission until disconnect(), counted by the caps.
+        self._admitted: Dict[str, Set[WebSocket]] = {}
         # Lock for thread-safe operations
         self._lock = asyncio.Lock()
 
@@ -26,29 +32,54 @@ class ConnectionManager:
         websocket: WebSocket,
         run_id: str,
         initial_data: dict | None = None,
-    ) -> None:
-        """Accept and register a WebSocket, optionally replaying a snapshot."""
-        await websocket.accept()
+    ) -> bool:
+        """Accept and register a WebSocket, optionally replaying a snapshot.
 
-        # Send the snapshot before registering the socket. This prevents an
-        # execution update from overtaking the initial state during reconnect.
-        if initial_data is not None:
-            await websocket.send_json(initial_data)
+        Returns False, with the socket refused, when the channel or the
+        server already has as many open sockets as allowed.
+        """
+        async with self._lock:
+            admitted = self._admit_locked(websocket, run_id)
+        if not admitted:
+            logger.warning("Refused a WebSocket for run %s: too many open", run_id)
+            await websocket.close(code=status.WS_1013_TRY_AGAIN_LATER)
+            return False
+
+        try:
+            await websocket.accept()
+            # Send the snapshot before registering the socket. This prevents an
+            # execution update from overtaking the initial state during reconnect.
+            if initial_data is not None:
+                await websocket.send_json(initial_data)
+        except BaseException:
+            await self.disconnect(websocket, run_id)
+            raise
 
         async with self._lock:
-            if run_id not in self._connections:
-                self._connections[run_id] = set()
-            self._connections[run_id].add(websocket)
+            self._connections.setdefault(run_id, set()).add(websocket)
 
         logger.info(f"WebSocket connected for run {run_id}")
+        return True
+
+    def _admit_locked(self, websocket: WebSocket, run_id: str) -> bool:
+        """Count the socket against the caps, or return False when full."""
+        channel = self._admitted.get(run_id, set())
+        total = sum(len(sockets) for sockets in self._admitted.values())
+        if len(channel) >= MAX_CONNECTIONS_PER_CHANNEL or total >= MAX_CONNECTIONS:
+            return False
+        self._admitted.setdefault(run_id, set()).add(websocket)
+        return True
 
     async def disconnect(self, websocket: WebSocket, run_id: str) -> None:
         """Remove a WebSocket connection."""
         async with self._lock:
-            if run_id in self._connections:
-                self._connections[run_id].discard(websocket)
-                if not self._connections[run_id]:
-                    del self._connections[run_id]
+            for sockets_by_run in (self._connections, self._admitted):
+                sockets = sockets_by_run.get(run_id)
+                if sockets is None:
+                    continue
+                sockets.discard(websocket)
+                if not sockets:
+                    del sockets_by_run[run_id]
 
         logger.info(f"WebSocket disconnected for run {run_id}")
 
