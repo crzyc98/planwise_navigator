@@ -1249,7 +1249,7 @@ def create_artifact_download_url(
     request: Request,
     storage: WorkspaceStorage = Depends(get_storage),
 ) -> dict[str, str]:
-    """Authorize an artifact and issue a single-use, short-lived download URL."""
+    """Authorize an artifact and issue a short-lived browser download URL."""
     download_artifact(scenario_id, artifact_path, storage)
     ticket = create_artifact_ticket(
         scenario_id, artifact_path, session_id=request_session_id(request)
