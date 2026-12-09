@@ -65,8 +65,9 @@ class DatabaseInitializer:
         conn.execute("SET threads=4")
         conn.execute("SET enable_progress_bar=true")
 
-        # Install required extensions
-        extensions = ["parquet", "httpfs", "json"]
+        # Load the bundled extensions. httpfs is deliberately absent: the
+        # engine reads only local files and must not fetch over the network.
+        extensions = ["parquet", "json"]
         for ext in extensions:
             try:
                 conn.execute(f"INSTALL {ext}")

@@ -227,7 +227,7 @@ async function handleResponse<T>(res: Response): Promise<T> {
 export async function uploadFile(workspaceId: string, file: File): Promise<ImportSession> {
   const form = new FormData();
   form.append('file', file);
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/imports/upload`, {
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/imports/upload`, {
     method: 'POST',
     body: form,
   });
@@ -235,7 +235,7 @@ export async function uploadFile(workspaceId: string, file: File): Promise<Impor
 }
 
 export async function selectSheet(workspaceId: string, importId: string, sheetName: string): Promise<ImportSession> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/imports/${importId}/sheet`, {
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(importId)}/sheet`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sheet_name: sheetName }),
@@ -248,7 +248,7 @@ export async function saveMapping(
   importId: string,
   fieldMappings: FieldMapping[],
 ): Promise<MappingSaveResponse> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/imports/${importId}/mapping`, {
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(importId)}/mapping`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ field_mappings: fieldMappings }),
@@ -257,18 +257,18 @@ export async function saveMapping(
 }
 
 export async function getRawPreview(workspaceId: string, importId: string): Promise<PreviewResponse> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/imports/${importId}/preview`);
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(importId)}/preview`);
   return handleResponse<PreviewResponse>(res);
 }
 
 export async function getMappedPreview(workspaceId: string, importId: string): Promise<MappedPreviewResponse> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/imports/${importId}/mapped-preview`);
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(importId)}/mapped-preview`);
   return handleResponse<MappedPreviewResponse>(res);
 }
 
 /** CSV of rows that broke a plausibility rule: row number, employee ID, rules. */
 export async function downloadFlaggedRows(workspaceId: string, importId: string): Promise<void> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/imports/${importId}/flagged-rows`);
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(importId)}/flagged-rows`);
   if (!res.ok) {
     const text = await res.text().catch(() => res.statusText);
     throw new Error(`HTTP ${res.status}: ${text}`);
@@ -277,7 +277,7 @@ export async function downloadFlaggedRows(workspaceId: string, importId: string)
 }
 
 export async function getImportStatus(workspaceId: string, importId: string): Promise<ImportSession> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/imports/${importId}`);
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(importId)}`);
   return handleResponse<ImportSession>(res);
 }
 
@@ -286,7 +286,7 @@ export async function generateParquet(
   importId: string,
   censusAsOfDate: string,
 ): Promise<GenerateResponse> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/imports/${importId}/generate`, {
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(importId)}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ census_as_of_date: censusAsOfDate }),
@@ -300,7 +300,7 @@ export async function setCensusAsOfDate(
   censusAsOfDate: string,
 ): Promise<ParquetFile> {
   const res = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/parquet-files/${fileId}/census-as-of-date`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/parquet-files/${encodeURIComponent(fileId)}/census-as-of-date`,
     {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -311,12 +311,12 @@ export async function setCensusAsOfDate(
 }
 
 export async function listParquetFiles(workspaceId: string): Promise<ParquetFilesResponse> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/parquet-files`);
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/parquet-files`);
   return handleResponse<ParquetFilesResponse>(res);
 }
 
 export async function downloadParquetFile(workspaceId: string, fileId: string, filename: string): Promise<void> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/parquet-files/${fileId}/download`);
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/parquet-files/${encodeURIComponent(fileId)}/download`);
   if (!res.ok) {
     const text = await res.text().catch(() => res.statusText);
     throw new Error(`HTTP ${res.status}: ${text}`);
@@ -325,7 +325,7 @@ export async function downloadParquetFile(workspaceId: string, fileId: string, f
 }
 
 export async function deleteParquetFile(workspaceId: string, fileId: string): Promise<void> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/parquet-files/${fileId}`, {
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/parquet-files/${encodeURIComponent(fileId)}`, {
     method: 'DELETE',
   });
   if (res.status === 204) return;
@@ -334,12 +334,12 @@ export async function deleteParquetFile(workspaceId: string, fileId: string): Pr
 }
 
 export async function getSuggestions(workspaceId: string, importId: string): Promise<SuggestionsResponse> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/imports/${importId}/suggestions`);
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(importId)}/suggestions`);
   return handleResponse<SuggestionsResponse>(res);
 }
 
 export async function listTemplates(workspaceId: string): Promise<MappingTemplatesResponse> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/mapping-templates`);
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/mapping-templates`);
   return handleResponse<MappingTemplatesResponse>(res);
 }
 
@@ -349,7 +349,7 @@ export async function saveTemplate(
   name: string,
   description?: string,
 ): Promise<SaveTemplateResponse> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/mapping-templates`, {
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/mapping-templates`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ import_id: importId, name, description }),
@@ -362,7 +362,7 @@ export async function applyTemplate(
   importId: string,
   templateId: string,
 ): Promise<MappingSaveResponse> {
-  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/imports/${importId}/apply-template`, {
+  const res = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/imports/${encodeURIComponent(importId)}/apply-template`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ template_id: templateId }),

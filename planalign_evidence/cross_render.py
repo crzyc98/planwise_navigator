@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from planalign_core.markdown import escape_markdown, markdown_code
+
 from .cross_models import (
     ConfigDifference,
     CrossScenarioEvidencePack,
@@ -23,13 +25,14 @@ def _provenance(label: str, provenance: PackProvenance) -> list[str]:
     timestamp = provenance.run_timestamp
     seed = provenance.random_seed
     return [
-        f"### {label}: {provenance.scenario_name or provenance.scenario_id} (`{provenance.scenario_id}`)",
+        f"### {label}: {escape_markdown(provenance.scenario_name or provenance.scenario_id)} "
+        f"({markdown_code(provenance.scenario_id)})",
         "",
-        f"- Run ID: `{provenance.run_id}`",
+        f"- Run ID: {markdown_code(provenance.run_id)}",
         f"- Run timestamp: {timestamp.isoformat() if timestamp else 'Unavailable'}",
         f"- Random seed: {seed if seed is not None else 'Unavailable'}",
         f"- Configuration fingerprint: `{provenance.config_fingerprint or 'Unavailable'}`",
-        f"- Result store: `{provenance.result_store}`",
+        f"- Result store: {markdown_code(provenance.result_store)}",
         f"- Verification: {provenance.verification_disposition}",
         "",
     ]
@@ -44,7 +47,7 @@ _MISSING_SIDE = {"only_a": "b", "only_b": "a"}
 def _cell(item: ConfigDifference, side: str) -> str:
     value = item.value_a if side == "a" else item.value_b
     if value is not None:
-        return f"`{value}`"
+        return markdown_code(value)
     return "Not set" if _MISSING_SIDE.get(item.status) == side else "—"
 
 
@@ -60,7 +63,7 @@ def _config_lines(differences: tuple[ConfigDifference, ...]) -> list[str]:
     )
     for item in differences:
         lines.append(
-            f"| `{item.path}` | {_cell(item, 'a')} | {_cell(item, 'b')} | "
+            f"| {markdown_code(item.path)} | {_cell(item, 'a')} | {_cell(item, 'b')} | "
             f"{_STATUS_LABELS[item.status]} |"
         )
     return lines
@@ -116,7 +119,9 @@ def _difference_lines(pack: CrossScenarioEvidencePack) -> list[str]:
         f"- Scenario B population: **{human_value(change.population_b)}** (`QB.population`)",
     ]
     if change.shares_suppressed_reason:
-        lines.append(f"- Share treatment: {change.shares_suppressed_reason}")
+        lines.append(
+            f"- Share treatment: {escape_markdown(change.shares_suppressed_reason)}"
+        )
     return lines
 
 
@@ -142,7 +147,7 @@ def _citation_lines(pack: CrossScenarioEvidencePack) -> list[str]:
     ):
         lines.extend(
             [
-                f"{query_id} ({label}) — result store `{provenance.result_store}`:",
+                f"{query_id} ({label}) — result store {markdown_code(provenance.result_store)}:",
                 "",
                 "```sql",
                 figure.citations[0].query,
@@ -160,7 +165,8 @@ def _citation_lines(pack: CrossScenarioEvidencePack) -> list[str]:
 def render_cross_evidence_pack(pack: CrossScenarioEvidencePack) -> str:
     """Render canonical UTF-8/LF Markdown citing one query per scenario."""
     warnings = [
-        f"- **{w.severity.title()} — {w.code}:** {w.message}" for w in pack.warnings
+        f"- **{w.severity.title()} — {w.code}:** {escape_markdown(w.message)}"
+        for w in pack.warnings
     ] or ["None"]
     sections = [
         [f"# Cross-Scenario Evidence Pack: {pack.change.label}, {pack.change.year}"],
@@ -174,7 +180,7 @@ def render_cross_evidence_pack(pack: CrossScenarioEvidencePack) -> str:
         [
             "## Executive interpretation",
             "",
-            *(f"- {s}" for s in pack.executive_summary),
+            *(f"- {escape_markdown(s)}" for s in pack.executive_summary),
         ],
         _config_lines(pack.config_differences),
         _difference_lines(pack),

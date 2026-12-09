@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import unquote, urlsplit
 
 from planalign_api.models.census_tie_out import CensusTieOut, CensusTieOutRow
 from planalign_api.models.report import ReportScenario, ReportYear, ScenarioReport
@@ -422,7 +423,7 @@ def render_report(
     if fmt == "html":
         output.write_text(render_html(report, template_dir), encoding="utf-8")
     elif fmt == "pdf":
-        _write_pdf(render_html(report, template_dir), output)
+        _write_pdf(render_html(report, template_dir), output, template_dir)
     elif fmt == "pptx":
         from planalign_api.services.report_pptx import render_pptx
 
@@ -432,9 +433,61 @@ def render_report(
     return output
 
 
-def _write_pdf(html: str, output: Path) -> None:
+def _file_url_path(url_path: str) -> str:
+    """The local path a file: URL names (``/C:/x`` is ``C:/x`` on Windows)."""
+    path = unquote(url_path)
+    return path[1:] if re.match(r"/[A-Za-z]:", path) else path
+
+
+def is_allowed_report_resource(url: str, template_dir: Path | None) -> bool:
+    """Whether a report may load this URL while rendering to PDF.
+
+    Inline ``data:`` URLs (the built-in chart) and files inside the custom
+    template's directory are allowed. Network URLs and other files are not.
+    """
+    parts = urlsplit(url)
+    if parts.scheme == "data":
+        return True
+    if parts.scheme != "file" or parts.netloc not in ("", "localhost"):
+        return False
+    if template_dir is None:
+        return False
+    target = Path(_file_url_path(parts.path)).resolve()
+    return target.is_relative_to(template_dir.resolve())
+
+
+def _require_allowed_resource(url: str, template_dir: Path | None) -> None:
+    if not is_allowed_report_resource(url, template_dir):
+        raise ValueError(
+            f"Report templates can only load files from their own folder: {url!r}"
+        )
+
+
+def _restricted_url_fetcher(weasyprint: Any, template_dir: Path | None) -> Any:
+    """WeasyPrint URL fetcher that refuses anything a report may not load.
+
+    WeasyPrint takes a URLFetcher object from version 68 and a function before.
+    """
+    if not hasattr(weasyprint, "URLFetcher"):
+
+        def fetch(url: str, *args: Any, **kwargs: Any) -> Any:
+            _require_allowed_resource(url, template_dir)
+            return weasyprint.default_url_fetcher(url, *args, **kwargs)
+
+        return fetch
+
+    class ReportURLFetcher(weasyprint.URLFetcher):  # type: ignore[misc]
+        def fetch(self, url: str, headers: Any = None) -> Any:
+            _require_allowed_resource(url, template_dir)
+            return super().fetch(url, headers)
+
+    return ReportURLFetcher(allowed_protocols={"data", "file"}, allow_redirects=False)
+
+
+def _write_pdf(html: str, output: Path, template_dir: Path | None = None) -> None:
     _configure_macos_weasyprint_paths()
     try:
+        import weasyprint
         from weasyprint import HTML
     except (ImportError, OSError) as exc:
         raise RuntimeError(
@@ -442,7 +495,12 @@ def _write_pdf(html: str, output: Path) -> None:
             "Install with 'brew install weasyprint', then restart Studio."
         ) from exc
     try:
-        HTML(string=html, base_url=str(output.parent)).write_pdf(str(output))
+        # Relative links in a custom template resolve beside the template.
+        HTML(
+            string=html,
+            base_url=str(template_dir) if template_dir else None,
+            url_fetcher=_restricted_url_fetcher(weasyprint, template_dir),
+        ).write_pdf(str(output))
     except (OSError, AssertionError) as exc:
         raise RuntimeError(
             "WeasyPrint could not render the report template. "

@@ -64,8 +64,7 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
           <h1 className="text-2xl font-bold text-danger-ink mb-4">Something went wrong</h1>
           <pre className="bg-danger-surface p-4 rounded text-sm overflow-auto">
             {error?.message}
-            {'\n\n'}
-            {error?.stack}
+            {import.meta.env.DEV && `\n\n${error?.stack ?? ''}`}
           </pre>
           <button
             className="mt-4 px-4 py-2 bg-danger-solid text-ink-inverse rounded"

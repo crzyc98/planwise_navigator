@@ -38,6 +38,9 @@ def test_view_route_and_required_audit_sections_are_registered() -> None:
 
 def test_provenance_downloads_use_authenticated_api_client() -> None:
     source = (ROOT / "services" / "api.ts").read_text(encoding="utf-8")
-    assert "fetchWithAuth(`${API_BASE}/api/runs/${runId}/provenance`" in source
+    assert (
+        "fetchWithAuth(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/provenance`"
+        in source
+    )
     assert "headers: { Accept: 'application/zip' }" in source
     assert "headers: { Accept: 'application/json' }" in source

@@ -59,6 +59,29 @@ describe('browser downloads', () => {
     expect(anchor.click).not.toHaveBeenCalled();
   });
 
+  it('refuses a download link that does not point at the download endpoint', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ url: 'https://example.com/results.xlsx' }),
+    )));
+
+    await expect(downloadArtifact('scenario-1', 'runs/run-1/results.xlsx', 'results.xlsx'))
+      .rejects.toThrow('unexpected download link');
+    expect(anchor.click).not.toHaveBeenCalled();
+  });
+
+  it('encodes ids and path segments but keeps the slashes', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ url: '/api/artifact-download/one-time-ticket' }),
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await downloadArtifact('a/b?c', 'runs/run 1/res#ults.xlsx', 'results.xlsx');
+
+    expect(fetchMock.mock.calls[0][0]).toContain(
+      '/scenarios/a%2Fb%3Fc/artifact-download-url/runs/run%201/res%23ults.xlsx',
+    );
+  });
+
   it('removes the download link if the click fails', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
       JSON.stringify({ url: '/api/artifact-download/one-time-ticket' }),

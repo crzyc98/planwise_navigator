@@ -6,6 +6,8 @@ import re
 from decimal import Decimal
 from typing import Protocol
 
+from planalign_core.markdown import escape_markdown, markdown_code
+
 from .models import EvidencePack, EvidencePackEnvelope
 
 # Half of the smallest displayed step per unit: values below it round to zero.
@@ -42,12 +44,12 @@ def render_evidence_pack(pack: EvidencePack) -> str:
         "",
         "## Provenance",
         "",
-        f"- Scenario: {provenance.scenario_name or provenance.scenario_id} (`{provenance.scenario_id}`)",
-        f"- Run ID: `{provenance.run_id}`",
+        f"- Scenario: {escape_markdown(provenance.scenario_name or provenance.scenario_id)} ({markdown_code(provenance.scenario_id)})",
+        f"- Run ID: {markdown_code(provenance.run_id)}",
         f"- Run timestamp: {provenance.run_timestamp.isoformat() if provenance.run_timestamp else 'Unavailable'}",
         f"- Random seed: {provenance.random_seed if provenance.random_seed is not None else 'Unavailable'}",
         f"- Configuration fingerprint: `{provenance.config_fingerprint or 'Unavailable'}`",
-        f"- Result store: `{provenance.result_store}`",
+        f"- Result store: {markdown_code(provenance.result_store)}",
         f"- Verification: {provenance.verification_disposition}",
         "",
         "## Warnings",
@@ -55,13 +57,13 @@ def render_evidence_pack(pack: EvidencePack) -> str:
     ]
     lines.extend(
         [
-            f"- **{warning.severity.title()} — {warning.code}:** {warning.message}"
+            f"- **{warning.severity.title()} — {warning.code}:** {escape_markdown(warning.message)}"
             for warning in pack.warnings
         ]
         or ["None"]
     )
     lines.extend(["", "## Executive interpretation", ""])
-    lines.extend(f"- {item}" for item in pack.executive_summary)
+    lines.extend(f"- {escape_markdown(item)}" for item in pack.executive_summary)
     lines.extend(
         [
             "",
@@ -75,7 +77,9 @@ def render_evidence_pack(pack: EvidencePack) -> str:
         ]
     )
     if change.shares_suppressed_reason:
-        lines.append(f"- Share treatment: {change.shares_suppressed_reason}")
+        lines.append(
+            f"- Share treatment: {escape_markdown(change.shares_suppressed_reason)}"
+        )
     lines.extend(
         [
             "",
@@ -118,7 +122,7 @@ def render_evidence_pack(pack: EvidencePack) -> str:
             "",
             "## Citations",
             "",
-            f"Result store: `{provenance.result_store}`",
+            f"Result store: {markdown_code(provenance.result_store)}",
             "",
             "```sql",
             pack.change.base_value.citation.query,
@@ -150,7 +154,7 @@ def format_figure(figure: FigureLike) -> str:
         return (
             human if human == canonical else f"**{human}** (canonical: `{canonical}`)"
         )
-    return f"{figure.status.title()} — {figure.reason}"
+    return f"{figure.status.title()} — {escape_markdown(figure.reason)}"
 
 
 def human_value(figure: FigureLike) -> str:
