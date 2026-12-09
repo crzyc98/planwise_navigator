@@ -276,13 +276,14 @@ def is_request_authenticated(request: Request) -> bool:
 
 
 def request_session_id(request: Request) -> str | None:
-    """Return the valid session a request is signed in with, or None."""
-    expected_token = get_settings().api_token
-    if expected_token is None or not _has_valid_session_cookie(
-        request.cookies, expected_token
-    ):
-        return None
-    return request.cookies.get(SESSION_COOKIE_NAME)
+    """Return the live session named by the request's cookie, or None.
+
+    For requests that have already been authenticated.
+    """
+    session_id = request.cookies.get(SESSION_COOKIE_NAME)
+    if session_id and get_session_store().is_live(session_id):
+        return session_id
+    return None
 
 
 async def require_api_token(request: Request) -> None:
