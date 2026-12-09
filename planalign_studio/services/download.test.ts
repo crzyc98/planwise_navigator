@@ -29,8 +29,8 @@ describe('browser downloads', () => {
     vi.resetAllMocks();
   });
 
-  it.each(['results.xlsx', 'simulation.duckdb'])('streams %s through a signed URL', async (filename) => {
-    const response = new Response(JSON.stringify({ url: '/api/artifact-download/signed-ticket' }));
+  it.each(['results.xlsx', 'simulation.duckdb'])('streams %s through a one-time URL', async (filename) => {
+    const response = new Response(JSON.stringify({ url: '/api/artifact-download/one-time-ticket' }));
     const blobSpy = vi.spyOn(response, 'blob');
     const fetchMock = vi.fn().mockResolvedValue(response);
     vi.stubGlobal('fetch', fetchMock);
@@ -39,7 +39,7 @@ describe('browser downloads', () => {
 
     expect(fetchMock.mock.calls[0][0]).toContain(`/scenarios/scenario-1/artifact-download-url/runs/run-1/${filename}`);
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST' });
-    expect(anchor.href).toContain('/api/artifact-download/signed-ticket');
+    expect(anchor.href).toContain('/api/artifact-download/one-time-ticket');
     expect(anchor.download).toBe(filename);
     expect(anchor.click).toHaveBeenCalledOnce();
     expect(removeChild).toHaveBeenCalledWith(anchor);
@@ -59,9 +59,9 @@ describe('browser downloads', () => {
     expect(anchor.click).not.toHaveBeenCalled();
   });
 
-  it('removes the signed download link if the click fails', async () => {
+  it('removes the download link if the click fails', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
-      JSON.stringify({ url: '/api/artifact-download/signed-ticket' }),
+      JSON.stringify({ url: '/api/artifact-download/one-time-ticket' }),
     )));
     anchor.click.mockImplementationOnce(() => { throw new Error('Download rejected'); });
     await expect(downloadArtifact('scenario-1', 'runs/run-1/results.xlsx', 'results.xlsx'))

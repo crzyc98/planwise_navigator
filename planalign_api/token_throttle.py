@@ -40,10 +40,14 @@ _IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 @dataclass(frozen=True)
 class TokenResult:
-    """Outcome of one token check; retry_after is set when locked out."""
+    """Outcome of one token check; retry_after is set when locked out.
+
+    lockout_started marks the wrong token that began a lockout.
+    """
 
     valid: bool
     retry_after: int | None = None
+    lockout_started: bool = False
 
 
 @dataclass
@@ -99,23 +103,25 @@ class TokenThrottle:
             if verify():
                 self._clients.pop(client, None)
                 return TokenResult(valid=True)
-            if count_failure:
-                self._record_failure_locked(client, record, now)
-            return TokenResult(valid=False)
+            locked = count_failure and self._record_failure_locked(client, record, now)
+            return TokenResult(valid=False, lockout_started=locked)
 
     def _record_failure_locked(
         self, client: str, record: _ClientRecord | None, now: float
-    ) -> None:
+    ) -> bool:
+        """Count one wrong token; return whether it began a lockout."""
         if record is None or now - record.window_start >= self._window_seconds:
             record = _ClientRecord(failures=0, window_start=now)
         record.failures += 1
-        if record.failures >= self._max_failures:
+        locked = record.failures >= self._max_failures
+        if locked:
             record.locked_until = now + self._lockout_seconds
             record.failures = 0
             record.window_start = now
         self._clients[client] = record
         self._clients.move_to_end(client)
         self._evict_locked(now)
+        return locked
 
     def _evict_locked(self, now: float) -> None:
         """Drop the least recently seen clients, unlocked ones first."""

@@ -15,6 +15,7 @@ import planalign_api.auth as api_auth
 from planalign_api.services import artifact_tickets
 from planalign_api.trusted_hosts import TrustedHostMiddleware
 from planalign_api.websocket import manager as ws_manager
+from planalign_api.websocket.handlers import simulation_websocket
 from planalign_api.websocket_limits import (
     MAX_CLIENT_FRAME_BYTES,
     is_valid_channel_id,
@@ -50,15 +51,17 @@ def test_wrong_token_is_logged_without_the_token(client_factory, caplog) -> None
     assert _WRONG not in message
 
 
-def test_locked_out_client_is_logged(client_factory, caplog) -> None:
+def test_lockout_is_logged_once(client_factory, caplog) -> None:
     client = TestClient(client_factory(_TOKEN).app, client=("203.0.113.9", 50000))
-    for _ in range(10):
-        _sign_in(client, _WRONG)
 
     with caplog.at_level(logging.WARNING, logger=api_auth.logger.name):
+        for _ in range(10):
+            _sign_in(client, _WRONG)
+        assert _sign_in(client, _WRONG).status_code == 429
         assert _sign_in(client, _TOKEN).status_code == 429
 
-    assert "reason=locked_out" in caplog.text
+    reasons = [record.getMessage().split()[1] for record in caplog.records]
+    assert reasons == ["reason=wrong_token"] * 9 + ["reason=wrong_token_locked_out"]
 
 
 def test_valid_token_logs_nothing(client_factory, caplog) -> None:
@@ -164,6 +167,27 @@ def test_server_refuses_sockets_past_its_cap(client_factory, monkeypatch) -> Non
                 pass
 
     assert closed.value.code == 1013
+
+
+def test_failed_subscribe_frees_the_slot() -> None:
+    class _Socket:
+        async def accept(self) -> None:
+            return None
+
+    class _Telemetry:
+        def subscribe(self, run_id: str) -> None:
+            raise RuntimeError("snapshot failed")
+
+    manager = ws_manager.ConnectionManager()
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            simulation_websocket(
+                _Socket(), "run-1", manager, _Telemetry()  # type: ignore[arg-type]
+            )
+        )
+
+    assert not manager._admitted and not manager._connections
 
 
 def test_failed_accept_frees_the_slot() -> None:

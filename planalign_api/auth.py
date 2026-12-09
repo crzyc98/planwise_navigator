@@ -155,8 +155,10 @@ def check_supplied_token(
         lambda: _tokens_match(supplied_token, expected_token),
         count_failure=not already_counted,
     )
-    if not result.valid and not already_counted:
-        _log_auth_failure(conn, client, locked_out=result.retry_after is not None)
+    # Refusals during a lockout are not logged, so a locked-out client
+    # cannot fill the log; the wrong token that began the lockout is.
+    if not result.valid and result.retry_after is None and not already_counted:
+        _log_auth_failure(conn, client, locked_out=result.lockout_started)
     if not result.valid and result.retry_after is None:
         conn.scope[_FAILURE_COUNTED_SCOPE_KEY] = True
     return result
@@ -168,7 +170,7 @@ def _log_auth_failure(
     """Warn about a refused token; the supplied token is never logged."""
     logger.warning(
         "auth_failure reason=%s client=%s method=%s path=%r",
-        "locked_out" if locked_out else "wrong_token",
+        "wrong_token_locked_out" if locked_out else "wrong_token",
         client or "unidentified",
         conn.scope.get("method", "WEBSOCKET"),
         conn.url.path,

@@ -47,7 +47,11 @@ async def simulation_websocket(
         return
 
     # Subscribe to telemetry updates (replays a full snapshot first)
-    queue = telemetry.subscribe(run_id)
+    try:
+        queue = telemetry.subscribe(run_id)
+    except BaseException:
+        await manager.disconnect(websocket, run_id)
+        raise
 
     try:
         # Send telemetry updates as they arrive
@@ -150,7 +154,7 @@ async def batch_websocket(
                 # Wait for client messages (or heartbeat timeout)
                 # Client frames are read and dropped; they are never logged.
                 frame = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
-                if len(frame) > MAX_CLIENT_FRAME_BYTES:
+                if len(frame.encode()) > MAX_CLIENT_FRAME_BYTES:
                     await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
                     break
                 continue
