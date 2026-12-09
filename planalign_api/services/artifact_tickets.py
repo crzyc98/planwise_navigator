@@ -16,8 +16,7 @@ import time
 
 from fastapi import HTTPException, status
 
-from ..config import get_settings
-from ..sessions import get_session_store, token_digest
+from ..sessions import get_session_store
 
 TICKET_TTL_SECONDS = 60
 MAX_OUTSTANDING_TICKETS = 1024
@@ -94,18 +93,12 @@ def create_artifact_ticket(
     return _ticket_store.issue(scenario_id, artifact_path, session_id)
 
 
-def _session_is_live(session_id: str) -> bool:
-    expected_token = get_settings().api_token
-    return expected_token is not None and get_session_store().is_valid(
-        session_id, token_digest=token_digest(expected_token)
-    )
-
-
 def verify_artifact_ticket(ticket_id: str) -> tuple[str, str]:
     """Redeem a ticket once, returning its scenario id and artifact path."""
     ticket = _ticket_store.redeem(ticket_id)
     if ticket is None or (
-        ticket.session_id is not None and not _session_is_live(ticket.session_id)
+        ticket.session_id is not None
+        and not get_session_store().is_live(ticket.session_id)
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

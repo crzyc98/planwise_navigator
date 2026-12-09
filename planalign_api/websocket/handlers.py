@@ -43,14 +43,16 @@ async def simulation_websocket(
     if telemetry is None:
         telemetry = get_telemetry_service()
 
-    if not await manager.connect(websocket, run_id):
+    # Prefixed like the batch channel, so a run id can never name a batch's.
+    channel = f"run_{run_id}"
+    if not await manager.connect(websocket, channel):
         return
 
     # Subscribe to telemetry updates (replays a full snapshot first)
     try:
         queue = telemetry.subscribe(run_id)
     except BaseException:
-        await manager.disconnect(websocket, run_id)
+        await manager.disconnect(websocket, channel)
         raise
 
     try:
@@ -86,7 +88,7 @@ async def simulation_websocket(
 
     finally:
         telemetry.unsubscribe(run_id, queue)
-        await manager.disconnect(websocket, run_id)
+        await manager.disconnect(websocket, channel)
 
 
 async def batch_websocket(

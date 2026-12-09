@@ -2,7 +2,7 @@
 PlanAlign API - FastAPI application entry point.
 
 Run with:
-    uvicorn planalign_api.main:app --reload --port 8000
+    uvicorn planalign_api.main:app --reload --port 8000 --ws-max-size 4096
 """
 
 import asyncio

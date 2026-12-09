@@ -64,6 +64,31 @@ def test_lockout_is_logged_once(client_factory, caplog) -> None:
     assert reasons == ["reason=wrong_token"] * 9 + ["reason=wrong_token_locked_out"]
 
 
+def test_unidentified_client_warnings_are_limited(
+    client_factory, caplog, monkeypatch
+) -> None:
+    monkeypatch.setattr(api_auth, "_last_unidentified_log", float("-inf"))
+    client = TestClient(client_factory(_TOKEN).app, client=("127.0.0.1", 50000))
+
+    with caplog.at_level(logging.WARNING, logger=api_auth.logger.name):
+        for _ in range(3):
+            assert _sign_in(client, _WRONG).status_code == 401
+
+    (record,) = caplog.records
+    assert "client=unidentified" in record.getMessage()
+
+
+def test_simulation_socket_cannot_join_a_batch_channel(client_factory) -> None:
+    client = client_factory(None)
+    manager = ws_manager.get_connection_manager()
+
+    with client.websocket_connect(
+        "/ws/simulation/batch_abc", headers={"Origin": _ORIGIN}
+    ):
+        assert "batch_abc" not in manager._admitted
+        assert "run_batch_abc" in manager._admitted
+
+
 def test_valid_token_logs_nothing(client_factory, caplog) -> None:
     client = client_factory(_TOKEN)
 
