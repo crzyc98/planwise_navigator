@@ -506,8 +506,9 @@ def _write_pdf(html: str, output: Path, template_dir: Path | None = None) -> Non
             url_fetcher=_restricted_url_fetcher(weasyprint, template_dir, refused),
         ).render()
         # Layout fetches images, styles and fonts; attachments are fetched
-        # only while the PDF is built. Build it once in memory so every
-        # refusal is known before the file is written.
+        # only while the PDF is built. A first build, discarded, makes every
+        # refusal known before the file is written. Reports are small, so the
+        # second build is cheap.
         document.write_pdf()
         if refused:
             raise ReportTemplateError(

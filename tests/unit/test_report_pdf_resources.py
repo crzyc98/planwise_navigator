@@ -83,23 +83,29 @@ def test_fetcher_for_weasyprint_before_68_is_a_function() -> None:
 class _FakeHTML:
     """Stands in for weasyprint.HTML: fetches every URL it is told about."""
 
+    layout_urls: list[str] = []
     urls: list[str] = []
 
     def __init__(self, *, url_fetcher: _FakeURLFetcher, **_: object) -> None:
         self._fetcher = url_fetcher
 
-    def render(self) -> _FakeHTML:
-        return self
-
-    def write_pdf(self, target: str | None = None) -> None:
-        # Like attachments in WeasyPrint, these are fetched while writing.
-        for url in self.urls:
+    def _fetch(self, urls: list[str]) -> None:
+        for url in urls:
             try:
                 self._fetcher.fetch(url)
             except ValueError:
                 continue  # WeasyPrint logs a failed fetch and carries on.
-        if target is not None:
-            Path(target).write_bytes(b"%PDF")
+
+    def render(self) -> _FakeHTML:
+        self._fetch(self.layout_urls)  # images, styles, fonts
+        return self
+
+    def write_pdf(self, target: str | None = None) -> bytes | None:
+        self._fetch(self.urls)  # attachments are fetched while writing
+        if target is None:
+            return b"%PDF"
+        Path(target).write_bytes(b"%PDF")
+        return None
 
 
 @pytest.fixture
@@ -114,10 +120,14 @@ def fake_weasyprint(monkeypatch: pytest.MonkeyPatch) -> type[_FakeHTML]:
     return _FakeHTML
 
 
+@pytest.mark.parametrize("urls_attr", ["layout_urls", "urls"])
 def test_pdf_with_a_refused_link_fails_and_leaves_no_file(
-    tmp_path: Path, fake_weasyprint: type[_FakeHTML], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    fake_weasyprint: type[_FakeHTML],
+    monkeypatch: pytest.MonkeyPatch,
+    urls_attr: str,
 ) -> None:
-    monkeypatch.setattr(fake_weasyprint, "urls", ["https://example.com/font.css"])
+    monkeypatch.setattr(fake_weasyprint, urls_attr, ["https://example.com/font.css"])
     output = tmp_path / "report.pdf"
 
     with pytest.raises(report_render.ReportTemplateError, match="example.com/font.css"):
