@@ -65,7 +65,7 @@ def test_fetcher_refuses_before_weasyprint_fetches() -> None:
 
     assert fetcher.fetched == ["data:text/plain,ok"]
     assert refused == ["https://example.com/track.png"]
-    assert fetcher.options["allowed_protocols"] == {"data", "file"}
+    assert fetcher.options == {"allow_redirects": False}
 
 
 def test_fetcher_for_weasyprint_before_68_is_a_function() -> None:

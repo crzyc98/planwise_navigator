@@ -484,7 +484,9 @@ def _restricted_url_fetcher(
             check(url)
             return super().fetch(url, headers)
 
-    return ReportURLFetcher(allowed_protocols={"data", "file"}, allow_redirects=False)
+    # check() is the filter. allowed_protocols is not used: WeasyPrint 68.0
+    # misreads the scheme of data: URLs and would refuse the built-in chart.
+    return ReportURLFetcher(allow_redirects=False)
 
 
 def _write_pdf(html: str, output: Path, template_dir: Path | None = None) -> None:
