@@ -89,15 +89,17 @@ class _FakeHTML:
         self._fetcher = url_fetcher
 
     def render(self) -> _FakeHTML:
+        return self
+
+    def write_pdf(self, target: str | None = None) -> None:
+        # Like attachments in WeasyPrint, these are fetched while writing.
         for url in self.urls:
             try:
                 self._fetcher.fetch(url)
             except ValueError:
                 continue  # WeasyPrint logs a failed fetch and carries on.
-        return self
-
-    def write_pdf(self, target: str) -> None:
-        Path(target).write_bytes(b"%PDF")
+        if target is not None:
+            Path(target).write_bytes(b"%PDF")
 
 
 @pytest.fixture

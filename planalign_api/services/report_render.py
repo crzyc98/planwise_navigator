@@ -500,13 +500,15 @@ def _write_pdf(html: str, output: Path, template_dir: Path | None = None) -> Non
     refused: list[str] = []
     try:
         # Relative links in a custom template resolve beside the template.
-        # Layout fetches every linked resource, so refusals are known before
-        # anything is written.
         document = HTML(
             string=html,
             base_url=str(template_dir) if template_dir else None,
             url_fetcher=_restricted_url_fetcher(weasyprint, template_dir, refused),
         ).render()
+        # Layout fetches images, styles and fonts; attachments are fetched
+        # only while the PDF is built. Build it once in memory so every
+        # refusal is known before the file is written.
+        document.write_pdf()
         if refused:
             raise ReportTemplateError(
                 "The report template links files it may not load: "
