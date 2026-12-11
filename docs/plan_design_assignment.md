@@ -134,4 +134,6 @@ employer_match:
   (prior-service credit does not change the hire-date test), and rehires are not
   modelled — the census `employee_hire_date` governs. An explicit `null` or
   blank string in `dc_plan.core_hired_on_or_after` or
-  `dc_plan.match_hired_on_or_after` clears a workspace-inherited cutoff.
+  `dc_plan.match_hired_on_or_after` clears a workspace-inherited cutoff. When
+  both the `dc_plan` key and the engine key are present after the workspace and
+  scenario are merged, the `dc_plan` key wins. Set a cutoff under one key only.

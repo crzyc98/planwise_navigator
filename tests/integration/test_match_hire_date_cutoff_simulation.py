@@ -820,6 +820,7 @@ def test_pre_cutoff_voluntary_enrollees_are_not_pulled_to_match_cap(
         WHERE CAST(employee_hire_date AS DATE) < DATE '2013-01-01'
         """,
     )
+    assert decision_ceilings
     assert all(ceiling == 0.0 for _, ceiling in decision_ceilings)
 
 

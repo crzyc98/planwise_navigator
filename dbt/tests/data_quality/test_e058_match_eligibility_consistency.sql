@@ -9,7 +9,9 @@
   Data Quality Test: E058 Match Eligibility Reason Consistency
 
   Validates that match_eligibility_reason is consistent with eligible_for_match flag:
-  - In backward compatibility mode, reason is always 'backward_compatibility_simple_rule'
+  - With a hire-date cutoff set (#1425), 'hired_before_cutoff' and 'missing_hire_date'
+    mean eligible_for_match=false, in both modes
+  - Otherwise, in backward compatibility mode the reason is 'backward_compatibility_simple_rule'
   - In configured mode, 'eligible' means eligible_for_match=true
   - Other reasons (insufficient_hours, insufficient_tenure, inactive_eoy) mean eligible_for_match=false
 

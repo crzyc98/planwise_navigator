@@ -25,6 +25,7 @@
 
   Key Features:
   - Backward compatibility: When apply_eligibility=false, uses simple active+1000 hours rule
+  - Hire-date cutoff (#1425): eligibility.hired_on_or_after, when set, applies in both modes
   - Sophisticated eligibility: When apply_eligibility=true, applies configurable rules
   - Audit trail: match_eligibility_reason provides detailed reason codes
   - Metadata: All configuration parameters included for transparency
