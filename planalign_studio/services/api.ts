@@ -304,7 +304,7 @@ export async function listWorkspaces(options: WorkspaceListOptions = {}): Promis
 }
 
 export async function getWorkspace(workspaceId: string): Promise<Workspace> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}`);
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}`);
   return handleResponse<Workspace>(response);
 }
 
@@ -321,7 +321,7 @@ export async function updateWorkspace(
   workspaceId: string,
   data: WorkspaceUpdate
 ): Promise<Workspace> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -330,7 +330,7 @@ export async function updateWorkspace(
 }
 
 export async function deleteWorkspace(workspaceId: string): Promise<{ success: boolean }> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}`, {
     method: 'DELETE',
   });
   return handleResponse<{ success: boolean }>(response);
@@ -341,7 +341,7 @@ export async function deleteWorkspace(workspaceId: string): Promise<{ success: b
 // ============================================================================
 
 export async function listScenarios(workspaceId: string): Promise<Scenario[]> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/scenarios`);
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios`);
   return handleResponse<Scenario[]>(response);
 }
 
@@ -407,7 +407,7 @@ export function timelineUrl(
 
 export async function getScenario(workspaceId: string, scenarioId: string): Promise<Scenario> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}`
   );
   return handleResponse<Scenario>(response);
 }
@@ -417,7 +417,7 @@ export async function getScenarioConfig(
   scenarioId: string
 ): Promise<Record<string, any>> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}/config`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/config`
   );
   return handleResponse<Record<string, any>>(response);
 }
@@ -427,7 +427,7 @@ export type ConfigPreview = Schemas['ConfigPreview'];
 export async function previewConfiguration(
   workspaceId: string, config: Schemas['ConfigPreviewRequest']['config'], target: 'scenario' | 'workspace',
 ): Promise<ConfigPreview> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/config-preview`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/config-preview`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ config, target }),
   });
@@ -438,7 +438,7 @@ export async function createScenario(
   workspaceId: string,
   data: ScenarioCreate
 ): Promise<Scenario> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/scenarios`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -452,7 +452,7 @@ export async function updateScenario(
   data: ScenarioUpdate
 ): Promise<Scenario> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}`,
     {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -467,7 +467,7 @@ export async function deleteScenario(
   scenarioId: string
 ): Promise<{ success: boolean }> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}`,
     { method: 'DELETE' }
   );
   return handleResponse<{ success: boolean }>(response);
@@ -478,7 +478,7 @@ export async function deleteScenarioDatabase(
   scenarioId: string
 ): Promise<{ success: boolean; deleted: boolean; message: string }> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}/database`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/database`,
     { method: 'DELETE' }
   );
   return handleResponse<{ success: boolean; deleted: boolean; message: string }>(response);
@@ -505,7 +505,7 @@ export async function startSimulation(
   scenarioId: string,
   options?: { resume_from_checkpoint?: boolean }
 ): Promise<SimulationRun> {
-  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${scenarioId}/run`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/run`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options || {}),
@@ -514,7 +514,7 @@ export async function startSimulation(
 }
 
 export async function getSimulationStatus(scenarioId: string): Promise<SimulationRun> {
-  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${scenarioId}/run/status`);
+  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/run/status`);
   return handleResponse<SimulationRun>(response);
 }
 
@@ -522,12 +522,12 @@ export async function getSimulationStatus(scenarioId: string): Promise<Simulatio
 export async function fetchRunTelemetrySnapshot(
   scenarioId: string
 ): Promise<RunTelemetryResponse> {
-  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${scenarioId}/run/telemetry`);
+  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/run/telemetry`);
   return handleResponse<RunTelemetryResponse>(response);
 }
 
 export async function cancelSimulation(scenarioId: string): Promise<{ success: boolean }> {
-  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${scenarioId}/run/cancel`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/run/cancel`, {
     method: 'POST',
   });
   return handleResponse<{ success: boolean }>(response);
@@ -540,14 +540,14 @@ export async function resetSimulation(scenarioId: string): Promise<{
   new_status: string;
   message: string;
 }> {
-  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${scenarioId}/run/reset`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/run/reset`, {
     method: 'POST',
   });
   return handleResponse(response);
 }
 
 export async function getSimulationResults(scenarioId: string, population: string = 'all'): Promise<SimulationResults> {
-  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${scenarioId}/results?population=${population}`);
+  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/results?population=${encodeURIComponent(population)}`);
   return handleResponse<SimulationResults>(response);
 }
 
@@ -564,7 +564,7 @@ export async function downloadResultsExport(
 ): Promise<void> {
   // E087: Use workspace-scoped endpoint for reliable export
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}/results/export?format=${format}`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/results/export?format=${encodeURIComponent(format)}`,
   );
   if (!response.ok) await handleResponse<never>(response);
   const extension = format === 'excel' ? 'xlsx' : 'csv';
@@ -675,7 +675,7 @@ export async function runAllScenarios(
     name?: string;
   }
 ): Promise<BatchJob> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/run-all`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/run-all`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options || {}),
@@ -684,12 +684,12 @@ export async function runAllScenarios(
 }
 
 export async function getBatchStatus(batchId: string): Promise<BatchJob> {
-  const response = await fetchWithAuth(`${API_BASE}/api/batches/${batchId}/status`);
+  const response = await fetchWithAuth(`${API_BASE}/api/batches/${encodeURIComponent(batchId)}/status`);
   return handleResponse<BatchJob>(response);
 }
 
 export async function listBatchJobs(workspaceId: string): Promise<BatchJob[]> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/batches`);
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/batches`);
   return handleResponse<BatchJob[]>(response);
 }
 
@@ -707,7 +707,7 @@ export async function compareScenarios(
     baseline: baselineId,
   });
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/comparison?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/comparison?${params}`
   );
   return handleResponse<ComparisonResponse>(response);
 }
@@ -719,7 +719,7 @@ export async function getScenarioConfigDiff(
 ): Promise<ConfigDiffResponse> {
   const params = new URLSearchParams({ scenario_a: scenarioA, scenario_b: scenarioB });
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/comparison/config-diff?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/comparison/config-diff?${params}`
   );
   return handleResponse<ConfigDiffResponse>(response);
 }
@@ -733,7 +733,7 @@ export async function getComparisonIntegrity(
 ): Promise<ComparisonIntegrityResponse> {
   const params = new URLSearchParams({ scenarios: scenarioIds.join(','), anchor: anchorId });
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analytics/compare/integrity?${params}`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/compare/integrity?${params}`,
     { signal }
   );
   return handleResponse<ComparisonIntegrityResponse>(response);
@@ -746,7 +746,7 @@ export async function getScenarioRunChanges(
   signal?: AbortSignal
 ): Promise<RunChangesResponse> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}/run-changes`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/run-changes`,
     { signal }
   );
   return handleResponse<RunChangesResponse>(response);
@@ -761,9 +761,15 @@ export type Artifact = Schemas['Artifact'];
 export type RunDetails = Schemas['RunDetails'];
 
 export async function getRunDetails(scenarioId: string): Promise<RunDetails> {
-  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${scenarioId}/details`);
+  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/details`);
   return handleResponse<RunDetails>(response);
 }
+
+const ARTIFACT_DOWNLOAD_PREFIX = '/api/artifact-download/';
+
+/** Encode each segment of a relative path, keeping the slashes between them. */
+const encodePath = (path: string): string =>
+  path.split('/').map(encodeURIComponent).join('/');
 
 export async function downloadArtifact(
   scenarioId: string,
@@ -771,10 +777,13 @@ export async function downloadArtifact(
   filename: string,
 ): Promise<void> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/scenarios/${scenarioId}/artifact-download-url/${artifactPath}`,
+    `${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/artifact-download-url/${encodePath(artifactPath)}`,
     { method: 'POST' },
   );
   const { url } = await handleResponse<{ url: string }>(response);
+  if (!url.startsWith(ARTIFACT_DOWNLOAD_PREFIX)) {
+    throw new Error('The server returned an unexpected download link.');
+  }
   const anchor = document.createElement('a');
   anchor.href = `${API_BASE}${url}`;
   anchor.download = filename;
@@ -793,12 +802,12 @@ export async function downloadArtifact(
 export type RunSummary = Schemas['RunSummary'];
 
 export async function listRuns(scenarioId: string): Promise<RunSummary[]> {
-  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${scenarioId}/runs`);
+  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/runs`);
   return handleResponse<RunSummary[]>(response);
 }
 
 export async function getRunById(scenarioId: string, runId: string): Promise<RunDetails> {
-  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${scenarioId}/runs/${runId}`);
+  const response = await fetchWithAuth(`${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/runs/${encodeURIComponent(runId)}`);
   return handleResponse<RunDetails>(response);
 }
 
@@ -816,8 +825,8 @@ export type RunHealthReport = Schemas['RunHealthReport'];
 
 export async function getRunHealth(scenarioId: string, runId?: string): Promise<RunHealthReport> {
   const path = runId
-    ? `/api/scenarios/${scenarioId}/runs/${runId}/health`
-    : `/api/scenarios/${scenarioId}/run-health`;
+    ? `/api/scenarios/${encodeURIComponent(scenarioId)}/runs/${encodeURIComponent(runId)}/health`
+    : `/api/scenarios/${encodeURIComponent(scenarioId)}/run-health`;
   const response = await fetchWithAuth(`${API_BASE}${path}`);
   return handleResponse<RunHealthReport>(response);
 }
@@ -845,7 +854,7 @@ export type ProvenanceReport = Schemas['ProvenanceReport'];
 export type ProvenanceReportEnvelope = Schemas['ProvenanceReportEnvelope'];
 
 export async function getRunProvenance(runId: string): Promise<ProvenanceReportEnvelope> {
-  const response = await fetchWithAuth(`${API_BASE}/api/runs/${runId}/provenance`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/provenance`, {
     headers: { Accept: 'application/json' },
   });
   return handleResponse<ProvenanceReportEnvelope>(response);
@@ -868,7 +877,7 @@ export function saveBrowserDownload(blob: Blob, filename: string): void {
 }
 
 export async function downloadRunProvenanceBundle(runId: string): Promise<void> {
-  const response = await fetchWithAuth(`${API_BASE}/api/runs/${runId}/provenance`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/runs/${encodeURIComponent(runId)}/provenance`, {
     headers: { Accept: 'application/zip' },
   });
   if (!response.ok) await handleResponse<never>(response);
@@ -914,7 +923,7 @@ export async function getScenarioEvidencePack(
   targetYear: number,
 ): Promise<EvidencePackEnvelope> {
   const params = new URLSearchParams({ metric, base_year: String(baseYear), target_year: String(targetYear) });
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}/evidence-pack?${params}`);
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/evidence-pack?${params}`);
   return handleResponse<EvidencePackEnvelope>(response);
 }
 
@@ -929,7 +938,7 @@ export async function getCrossScenarioEvidencePack(
   year: number,
 ): Promise<CrossScenarioEvidencePackEnvelope> {
   const params = new URLSearchParams({ scenario_a: scenarioA, scenario_b: scenarioB, metric, year: String(year) });
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/evidence-pack/compare?${params}`);
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/evidence-pack/compare?${params}`);
   return handleResponse<CrossScenarioEvidencePackEnvelope>(response);
 }
 
@@ -961,7 +970,7 @@ export async function fetchRunLogs(
   });
   if (severity) params.set('severity', severity);
   const response = await fetchWithAuth(
-    `${API_BASE}/api/scenarios/${scenarioId}/runs/${runId}/logs?${params}`
+    `${API_BASE}/api/scenarios/${encodeURIComponent(scenarioId)}/runs/${encodeURIComponent(runId)}/logs?${params}`
   );
   return handleResponse<LogPage>(response);
 }
@@ -996,7 +1005,7 @@ export async function uploadCensusFile(
   formData.append('date_formats', JSON.stringify(dateFormats));
 
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/upload`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/upload`,
     {
       method: 'POST',
       body: formData,
@@ -1010,7 +1019,7 @@ export async function validateFilePath(
   filePath: string
 ): Promise<FileValidationResponse> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/validate-path`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/validate-path`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1025,7 +1034,7 @@ export async function setCensusPath(
   filePath: string
 ): Promise<{ success: boolean; file_path: string; row_count: number }> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/set-census-path`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/set-census-path`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1040,12 +1049,12 @@ export type CensusStatus = Schemas['CensusStatus'];
 export type CensusRollForwardJob = Schemas['RollForwardJob'];
 
 export async function getCensusStatus(workspaceId: string): Promise<CensusStatus> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/census/status`);
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/census/status`);
   return handleResponse<CensusStatus>(response);
 }
 
 export async function startCensusRollForward(workspaceId: string): Promise<CensusRollForwardJob> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/census/roll-forward`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/census/roll-forward`, {
     method: 'POST',
   });
   return handleResponse<CensusRollForwardJob>(response);
@@ -1056,7 +1065,7 @@ export async function getCensusRollForward(
   jobId: string
 ): Promise<CensusRollForwardJob> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/census/roll-forward/${jobId}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/census/roll-forward/${encodeURIComponent(jobId)}`
   );
   return handleResponse<CensusRollForwardJob>(response);
 }
@@ -1070,7 +1079,7 @@ export async function analyzeAgeDistribution(
   asOfDate?: string
 ): Promise<AgeDistributionAnalysis> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analyze-age-distribution`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-age-distribution`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1088,7 +1097,7 @@ export async function analyzePartTimePct(
   filePath: string
 ): Promise<PartTimePctAnalysis> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analyze-part-time-pct`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-part-time-pct`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1108,7 +1117,7 @@ export async function analyzeMinimumWage(
   steps: MinimumWageStepInput[],
 ): Promise<MinimumWagePreview> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analyze-minimum-wage`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-minimum-wage`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1133,7 +1142,7 @@ export async function analyzeCompensation(
   lookbackYears: number = 4
 ): Promise<CompensationAnalysis> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analyze-compensation-by-level`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-compensation-by-level`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1165,7 +1174,7 @@ export async function solveCompensationGrowth(
   request: CompensationSolverRequest
 ): Promise<CompensationSolverResponse> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/solve-compensation-growth`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/solve-compensation-growth`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1189,7 +1198,7 @@ export async function listTemplates(): Promise<TemplateListResponse> {
 }
 
 export async function getTemplate(templateId: string): Promise<Template> {
-  const response = await fetchWithAuth(`${API_BASE}/api/templates/${templateId}`);
+  const response = await fetchWithAuth(`${API_BASE}/api/templates/${encodeURIComponent(templateId)}`);
   return handleResponse<Template>(response);
 }
 
@@ -1242,7 +1251,7 @@ export async function getDCPlanAnalytics(
   if (excludeZeros) params.set('exclude_zeros', 'true');
   const qs = params.toString() ? `?${params}` : '';
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}/analytics/dc-plan${qs}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/analytics/dc-plan${qs}`
   );
   return handleResponse<DCPlanAnalytics>(response);
 }
@@ -1253,7 +1262,7 @@ export type CensusTieOutRow = Schemas['CensusTieOutRow'];
 
 export async function getCensusTieOut(workspaceId: string, scenarioId: string): Promise<CensusTieOut> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}/analytics/census-tie-out`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/analytics/census-tie-out`
   );
   return handleResponse<CensusTieOut>(response);
 }
@@ -1287,7 +1296,7 @@ export async function compareDCPlanAnalytics(
   if (population) params.set('population', population);
   if (excludeZeros) params.set('exclude_zeros', 'true');
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analytics/dc-plan/compare?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/dc-plan/compare?${params}`
   );
   return handleResponse<DCPlanComparisonResponse>(response);
 }
@@ -1308,7 +1317,7 @@ export async function compareGrandfatheredCost(
     forfeiture_policy: forfeiturePolicy,
   });
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analytics/dc-plan/grandfathered-cost?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/dc-plan/grandfathered-cost?${params}`
   );
   return handleResponse<GrandfatheredCostComparisonResponse>(response);
 }
@@ -1320,7 +1329,7 @@ export async function getWinnersLosersComparison(
 ): Promise<WinnersLosersResponse> {
   const params = new URLSearchParams({ plan_a: planA, plan_b: planB });
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analytics/winners-losers?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/winners-losers?${params}`
   );
   return handleResponse<WinnersLosersResponse>(response);
 }
@@ -1381,7 +1390,7 @@ export type BandAnalysisResult = Schemas['BandAnalysisResult'];
  */
 export async function getBandConfigs(workspaceId: string): Promise<BandConfig> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/config/bands`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/config/bands`
   );
   return handleResponse<BandConfig>(response);
 }
@@ -1396,7 +1405,7 @@ export async function analyzeAgeBands(
   asOfDate?: string
 ): Promise<BandAnalysisResult> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analyze-age-bands`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-age-bands`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1416,7 +1425,7 @@ export async function analyzeTenureBands(
   asOfDate?: string
 ): Promise<BandAnalysisResult> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analyze-tenure-bands`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-tenure-bands`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1444,7 +1453,7 @@ export async function analyzeTurnoverRates(
   asOfDate?: string
 ): Promise<TurnoverAnalysisResult> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analyze-turnover`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-turnover`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1471,7 +1480,7 @@ export async function analyzeOptOutRate(
   request: OptOutRateAnalysisRequest
 ): Promise<OptOutRateAnalysisResult> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analyze-opt-out-rate`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-opt-out-rate`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1503,7 +1512,7 @@ export async function analyzeDeferralSegments(
   request: DeferralSegmentAnalysisRequest
 ): Promise<DeferralSegmentAnalysisResult> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analyze-deferral-segments`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-deferral-segments`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1541,7 +1550,7 @@ export async function analyzeCensus(
   request: CensusAnalysisRequest
 ): Promise<CensusAnalysisResult> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analyze-census`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-census`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1573,7 +1582,7 @@ export type PromotionHazardConfig = Schemas['PromotionHazardConfig'];
  */
 export async function getPromotionHazardConfig(workspaceId: string): Promise<PromotionHazardConfig> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/config/promotion-hazards`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/config/promotion-hazards`
   );
   return handleResponse<PromotionHazardConfig>(response);
 }
@@ -1701,7 +1710,7 @@ export async function analyzeVesting(
   request: VestingAnalysisRequest
 ): Promise<VestingAnalysisResponse> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}/analytics/vesting`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/analytics/vesting`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1737,7 +1746,7 @@ export async function getForfeitureProjection(
     query.set('forfeiture_policy', params.forfeiturePolicy);
   }
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analytics/vesting/forfeitures?${query}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/vesting/forfeitures?${query}`
   );
   return handleResponse<ForfeitureProjectionResponse>(response);
 }
@@ -1750,7 +1759,7 @@ export async function getScenarioYears(
   scenarioId: string
 ): Promise<ScenarioYearsResponse> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${scenarioId}/analytics/vesting/years`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/analytics/vesting/years`
   );
   return handleResponse<ScenarioYearsResponse>(response);
 }
@@ -1781,14 +1790,14 @@ export type BulkImportStatus = Schemas['BulkImportStatus'];
  * Returns the download URL for the exported archive.
  */
 export function getExportWorkspaceUrl(workspaceId: string): string {
-  return `${API_BASE}/api/workspaces/${workspaceId}/export`;
+  return `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/export`;
 }
 
 /**
  * Export a single workspace and trigger browser download.
  */
 export async function exportWorkspace(workspaceId: string): Promise<void> {
-  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/export`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/export`, {
     method: 'POST',
   });
 
@@ -1846,7 +1855,7 @@ export async function getBulkExportStatus(
   operationId: string
 ): Promise<BulkExportStatus> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/bulk-export/${operationId}`
+    `${API_BASE}/api/workspaces/bulk-export/${encodeURIComponent(operationId)}`
   );
   return handleResponse<BulkExportStatus>(response);
 }
@@ -1858,7 +1867,7 @@ export function getBulkExportDownloadUrl(
   operationId: string,
   workspaceId: string
 ): string {
-  return `${API_BASE}/api/workspaces/bulk-export/${operationId}/download/${workspaceId}`;
+  return `${API_BASE}/api/workspaces/bulk-export/${encodeURIComponent(operationId)}/download/${encodeURIComponent(workspaceId)}`;
 }
 
 /**
@@ -1929,7 +1938,7 @@ export async function getBulkImportStatus(
   operationId: string
 ): Promise<BulkImportStatus> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/bulk-import/${operationId}`
+    `${API_BASE}/api/workspaces/bulk-import/${encodeURIComponent(operationId)}`
   );
   return handleResponse<BulkImportStatus>(response);
 }
@@ -1965,7 +1974,7 @@ export async function runACPTest(
   });
   if (planDesignId) params.set('plan_design_id', planDesignId);
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analytics/ndt/acp?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/ndt/acp?${params}`
   );
   return handleResponse<ACPTestResponse>(response);
 }
@@ -1981,7 +1990,7 @@ export async function getNDTAvailableYears(
   const params = new URLSearchParams({ scenario_id: scenarioId });
   if (planDesignId) params.set('plan_design_id', planDesignId);
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analytics/ndt/available-years?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/ndt/available-years?${params}`
   );
   return handleResponse<NDTAvailableYearsResponse>(response);
 }
@@ -2015,7 +2024,7 @@ export async function run401a4Test(
   });
   if (planDesignId) params.set('plan_design_id', planDesignId);
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analytics/ndt/401a4?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/ndt/401a4?${params}`
   );
   return handleResponse<Section401a4TestResponse>(response);
 }
@@ -2040,7 +2049,7 @@ export async function getComplianceSummary(
   workspaceId: string, scenarioIds: string[], year: number, warningThreshold = 0.95,
 ): Promise<ComplianceResponse> {
   const params = new URLSearchParams({ scenarios: scenarioIds.join(','), year: String(year), warning_threshold: String(warningThreshold) });
-  return handleResponse<ComplianceResponse>(await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/analytics/ndt/compliance?${params}`));
+  return handleResponse<ComplianceResponse>(await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/ndt/compliance?${params}`));
 }
 
 export async function getComplianceEmployees(
@@ -2052,7 +2061,7 @@ export async function getComplianceEmployees(
     metric, offset: String(offset), limit: '50', warning_threshold: String(summary.warning_threshold),
   });
   if (status) params.set('limit_status', status);
-  return handleResponse<ComplianceEmployeePage>(await fetchWithAuth(`${API_BASE}/api/workspaces/${workspaceId}/analytics/ndt/compliance/employees?${params}`));
+  return handleResponse<ComplianceEmployeePage>(await fetchWithAuth(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/ndt/compliance/employees?${params}`));
 }
 
 // ============================================================================
@@ -2086,7 +2095,7 @@ export async function runADPTest(
   });
   if (planDesignId) params.set('plan_design_id', planDesignId);
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analytics/ndt/adp?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/ndt/adp?${params}`
   );
   return handleResponse<ADPTestResponse>(response);
 }
@@ -2110,7 +2119,7 @@ export async function run415Test(
   });
   if (planDesignId) params.set('plan_design_id', planDesignId);
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/analytics/ndt/415?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/ndt/415?${params}`
   );
   return handleResponse<Section415TestResponse>(response);
 }
@@ -2134,7 +2143,7 @@ export async function applyWorkforceParams(
   targetScenarioIds: string[]
 ): Promise<WorkforceParamsApplyResult> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/scenarios/${sourceScenarioId}/apply-workforce-params`,
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(sourceScenarioId)}/apply-workforce-params`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2182,7 +2191,7 @@ export type CalibrationStartResponse = Schemas['CalibrationStartResponse'];
 export type CalibrationJob = Schemas['CalibrationJob'];
 
 export async function getCalibrationRun(runId: string): Promise<CalibrationJob> {
-  const response = await fetchWithAuth(`${API_BASE}/api/calibration/runs/${runId}`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/calibration/runs/${encodeURIComponent(runId)}`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(30000),
   });
@@ -2190,7 +2199,7 @@ export async function getCalibrationRun(runId: string): Promise<CalibrationJob> 
 }
 
 export async function cancelCalibrationRun(runId: string): Promise<CalibrationJob> {
-  const response = await fetchWithAuth(`${API_BASE}/api/calibration/runs/${runId}/cancel`, {
+  const response = await fetchWithAuth(`${API_BASE}/api/calibration/runs/${encodeURIComponent(runId)}/cancel`, {
     method: 'POST',
   });
   return handleResponse<CalibrationJob>(response);
@@ -2395,7 +2404,7 @@ export async function validateOptimizerSpec(
 }
 
 export async function getOptimizerRun(runId: string): Promise<OptimizerJob> {
-  const response = await fetchWithAuth(`${API_BASE}/api/optimizer/runs/${runId}`);
+  const response = await fetchWithAuth(`${API_BASE}/api/optimizer/runs/${encodeURIComponent(runId)}`);
   return handleResponse<OptimizerJob>(response);
 }
 
@@ -2435,7 +2444,7 @@ export async function getOptimizerCandidate(
   candidateId: string
 ): Promise<Candidate> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/optimizer/runs/${runId}/candidates/${candidateId}`
+    `${API_BASE}/api/optimizer/runs/${encodeURIComponent(runId)}/candidates/${encodeURIComponent(candidateId)}`
   );
   return handleResponse<Candidate>(response);
 }
@@ -2447,7 +2456,7 @@ export async function promoteOptimizerCandidate(
   params: PromoteCandidateParams
 ): Promise<Scenario> {
   const response = await fetchWithAuth(
-    `${API_BASE}/api/optimizer/runs/${runId}/candidates/${candidateId}/promote`,
+    `${API_BASE}/api/optimizer/runs/${encodeURIComponent(runId)}/candidates/${encodeURIComponent(candidateId)}/promote`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2536,7 +2545,7 @@ export async function getEnsembleCostRanges(
 ): Promise<EnsembleCostRanges> {
   const params = new URLSearchParams({ scenarios: scenarioIds.join(','), anchor: anchorScenarioId });
   const response = await fetchWithAuth(
-    `${API_BASE}/api/workspaces/${workspaceId}/ensembles/cost-ranges?${params}`
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/ensembles/cost-ranges?${params}`
   );
   return handleResponse<EnsembleCostRanges>(response);
 }
@@ -2632,7 +2641,7 @@ export async function listFitHistory(workspaceId: string): Promise<FitHistorySet
 }
 
 export async function deleteFitHistory(workspaceId: string, historyId: string): Promise<void> {
-  const response = await fetchWithAuth(`${paramFitsBase(workspaceId)}/fit-history/${historyId}`, {
+  const response = await fetchWithAuth(`${paramFitsBase(workspaceId)}/fit-history/${encodeURIComponent(historyId)}`, {
     method: 'DELETE',
   });
   if (!response.ok) await handleResponse<never>(response);
@@ -2654,12 +2663,12 @@ export async function listParamFits(workspaceId: string): Promise<ParamFitJobSum
 }
 
 export async function getParamFit(workspaceId: string, jobId: string): Promise<ParamFitJob> {
-  const response = await fetchWithAuth(`${paramFitsBase(workspaceId)}/param-fits/${jobId}`);
+  const response = await fetchWithAuth(`${paramFitsBase(workspaceId)}/param-fits/${encodeURIComponent(jobId)}`);
   return handleResponse<ParamFitJob>(response);
 }
 
 export async function cancelParamFit(workspaceId: string, jobId: string): Promise<ParamFitJob> {
-  const response = await fetchWithAuth(`${paramFitsBase(workspaceId)}/param-fits/${jobId}/cancel`, {
+  const response = await fetchWithAuth(`${paramFitsBase(workspaceId)}/param-fits/${encodeURIComponent(jobId)}/cancel`, {
     method: 'POST',
   });
   return handleResponse<ParamFitJob>(response);
@@ -2671,7 +2680,7 @@ export async function getParamFitReport(
   jobId: string,
   kind: 'fit' | 'scorecard'
 ): Promise<string> {
-  const response = await fetchWithAuth(`${paramFitsBase(workspaceId)}/param-fits/${jobId}/reports/${kind}`);
+  const response = await fetchWithAuth(`${paramFitsBase(workspaceId)}/param-fits/${encodeURIComponent(jobId)}/reports/${encodeURIComponent(kind)}`);
   if (!response.ok) await handleResponse<never>(response);
   return response.text();
 }
@@ -2683,7 +2692,7 @@ export async function getParamPackApplyPreview(
 ): Promise<ParamPackApplyPreview> {
   const params = new URLSearchParams({ source_scenario_id: sourceScenarioId });
   const response = await fetchWithAuth(
-    `${paramFitsBase(workspaceId)}/param-fits/${jobId}/apply-preview?${params}`
+    `${paramFitsBase(workspaceId)}/param-fits/${encodeURIComponent(jobId)}/apply-preview?${params}`
   );
   return handleResponse<ParamPackApplyPreview>(response);
 }
@@ -2707,7 +2716,7 @@ export async function applyParamPack(
   jobId: string,
   request: ParamPackApplyRequest
 ): Promise<Scenario> {
-  const response = await fetchWithAuth(`${paramFitsBase(workspaceId)}/param-fits/${jobId}/apply`, {
+  const response = await fetchWithAuth(`${paramFitsBase(workspaceId)}/param-fits/${encodeURIComponent(jobId)}/apply`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),

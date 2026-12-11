@@ -7,6 +7,7 @@ from pathlib import Path
 
 from planalign_backtest.errors import BacktestError
 from planalign_backtest.models import Scorecard
+from planalign_core.markdown import escape_markdown, markdown_code
 from planalign_fit.pack import ParameterPack, _fingerprint
 
 SCORECARD_DIR = "backtest"
@@ -21,7 +22,7 @@ def to_json(scorecard: Scorecard) -> str:
 
 def render_markdown(scorecard: Scorecard) -> str:
     lines = [
-        f"# Backtest scorecard — {scorecard.provenance.pack_id}",
+        f"# Backtest scorecard — {escape_markdown(scorecard.provenance.pack_id)}",
         "",
         f"Fitted {scorecard.split.fit_years[0]}–{scorecard.split.fit_years[-1]} · "
         f"held out {', '.join(str(year) for year in scorecard.split.holdout_years)} · "
@@ -49,7 +50,7 @@ def render_markdown(scorecard: Scorecard) -> str:
                 else f"{item.percent_error:+.2%}"
             )
             lines.append(
-                f"| `{item.metric}` | {item.predicted:,.4f} | {item.actual:,.4f} | "
+                f"| {markdown_code(item.metric)} | {item.predicted:,.4f} | {item.actual:,.4f} | "
                 f"{item.absolute_error:+,.4f} | {percent} | **{item.status.upper()}** |"
             )
         lines.append("")
@@ -58,7 +59,8 @@ def render_markdown(scorecard: Scorecard) -> str:
         lines.extend(["## Not observable", ""])
         for item in unobservable:
             lines.append(
-                f"- `{item.metric}` ({item.period}): {item.unobservable_reason}"
+                f"- {markdown_code(item.metric)} ({item.period}): "
+                f"{escape_markdown(item.unobservable_reason)}"
             )
         lines.append("")
     lines.extend(["## Seed spread", ""])
@@ -74,7 +76,7 @@ def render_markdown(scorecard: Scorecard) -> str:
                 else f"actual outside by {item.spread.distance_outside:+,.4f}"
             )
             lines.append(
-                f"- `{item.metric}` ({item.period}): {item.spread.minimum:,.4f}–"
+                f"- {markdown_code(item.metric)} ({item.period}): {item.spread.minimum:,.4f}–"
                 f"{item.spread.maximum:,.4f}; {position}"
             )
         lines.append("")

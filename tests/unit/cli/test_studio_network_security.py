@@ -122,7 +122,11 @@ def test_vite_server_refuses_framing() -> None:
 
     assert "'X-Frame-Options': 'DENY'" in source
     assert "'Content-Security-Policy': \"frame-ancestors 'none'\"" in source
-    assert source.count("headers: frameHeaders") == 2
+    assert "'X-Content-Type-Options': 'nosniff'" in source
+    assert "'Referrer-Policy': 'no-referrer'" in source
+    assert "headers: devHeaders" in source
+    assert "headers: previewHeaders" in source
+    assert "default-src 'self'; object-src 'none'" in source
 
 
 def test_studio_launcher_does_not_forward_token_to_vite_env() -> None:

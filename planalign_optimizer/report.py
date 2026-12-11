@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from planalign_core.markdown import markdown_code
+
 from .models import OptimizerRun
 
 
@@ -12,7 +14,7 @@ def write_report(run: OptimizerRun, output_dir: Path) -> Path:
     lines = [
         "# Plan-Design Optimizer Report",
         "",
-        f"- Run ID: `{run.run_id}`",
+        f"- Run ID: {markdown_code(run.run_id)}",
         f"- Search seed: `{run.search_seed}`",
         f"- Evaluated candidates: {sum(candidate.is_duplicate_of is None for candidate in run.candidates)} / {run.max_runs}",
         f"- Candidate rows: {len(run.candidates)}",
@@ -26,7 +28,7 @@ def write_report(run: OptimizerRun, output_dir: Path) -> Path:
                 "Feasible candidates, best first:",
                 "",
                 *[
-                    f"{index}. `{candidate_id}`"
+                    f"{index}. {markdown_code(candidate_id)}"
                     for index, candidate_id in enumerate(run.ranked_feasible, 1)
                 ],
             ]
@@ -36,7 +38,7 @@ def write_report(run: OptimizerRun, output_dir: Path) -> Path:
             [
                 "Pareto-efficient candidates:",
                 "",
-                *[f"- `{item}`" for item in run.pareto_frontier],
+                *[f"- {markdown_code(item)}" for item in run.pareto_frontier],
             ]
         )
     else:
@@ -47,7 +49,10 @@ def write_report(run: OptimizerRun, output_dir: Path) -> Path:
                 "",
                 "Binding constraints never satisfied:",
                 "",
-                *[f"- `{metric}`" for metric in run.binding_infeasible_constraints],
+                *[
+                    f"- {markdown_code(metric)}"
+                    for metric in run.binding_infeasible_constraints
+                ],
             ]
         )
     lines.extend(

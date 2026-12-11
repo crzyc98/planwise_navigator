@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Iterable, Optional, Sequence
 
+from planalign_core.markdown import escape_markdown, markdown_code
 from planalign_fit.models import (
     CellObservation,
     FittedValue,
@@ -46,13 +47,13 @@ def render_fit_report(run: "FitRun") -> str:
 def _header(run: "FitRun") -> str:
     manifest = run.pack.manifest
     sources = "\n".join(
-        f"| {source.year} | `{source.filename}` | {source.row_count:,} | "
+        f"| {source.year} | {markdown_code(source.filename)} | {source.row_count:,} | "
         f"`{source.sha256[:16]}…` |"
         for source in manifest.sources
     )
-    return f"""# Fitted parameter pack — `{manifest.pack_id}`
+    return f"""# Fitted parameter pack — {markdown_code(manifest.pack_id)}
 
-Fitted **{manifest.fit_date}** with PlanAlign {manifest.planalign_version}.
+Fitted **{escape_markdown(manifest.fit_date)}** with PlanAlign {escape_markdown(manifest.planalign_version)}.
 Pack fingerprint `{manifest.fingerprint}`.
 
 Every parameter below was estimated from the client's own census history. Runs
@@ -99,7 +100,9 @@ def _summary(run: "FitRun") -> str:
 def _warnings(run: "FitRun") -> str:
     if not run.result.warnings:
         return ""
-    items = "\n".join(f"- ⚠️ {warning}" for warning in run.result.warnings)
+    items = "\n".join(
+        f"- ⚠️ {escape_markdown(warning)}" for warning in run.result.warnings
+    )
     return f"## Data warnings\n\n{items}\n"
 
 
@@ -117,7 +120,8 @@ def _hazard_section(
         else f"**did not converge** within {fit.iterations} iterations"
     )
     constants = ", ".join(
-        f"`{name}` = {value:g}" for name, value in sorted(fit.level_constants.items())
+        f"{markdown_code(name)} = {value:g}"
+        for name, value in sorted(fit.level_constants.items())
     )
 
     return f"""## {title}
@@ -159,7 +163,7 @@ def _fitted_table(values: Iterable[FittedValue]) -> str:
         moved_text = "n/a" if moved is None else f"{moved:+.1%}"
         flag = " ⚠️" if value.basis in THIN_BASES else ""
         rows.append(
-            f"| `{value.name}` | {value.value:.4f} | {value.prior:.4f} | "
+            f"| {markdown_code(value.name)} | {value.value:.4f} | {value.prior:.4f} | "
             f"{moved_text} | {value.exposure:,.0f} | {value.credibility:.0%} | "
             f"{value.basis}{flag} |"
         )
@@ -177,7 +181,8 @@ def _cell_table(cells: Sequence[CellObservation], limit: int = 40) -> str:
         "|---|---|---:|---:|---:|---:|"
     )
     rows = [
-        f"| {cell.age_band} | {cell.tenure_band} | {cell.level_id} | "
+        f"| {escape_markdown(cell.age_band)} | {escape_markdown(cell.tenure_band)} | "
+        f"{cell.level_id} | "
         f"{cell.exposure:,.0f} | {_event_count(cell.events)} | "
         f"{(cell.observed_rate or 0.0):.4f} |"
         for cell in populated[:limit]
@@ -265,7 +270,8 @@ def _unfittable_section(run: "FitRun") -> str:
     if not run.result.unfittable:
         return ""
     rows = "\n".join(
-        f"| `{item.name}` | {item.reason} | `{item.default_used}` |"
+        f"| {markdown_code(item.name)} | {escape_markdown(item.reason)} | "
+        f"{markdown_code(item.default_used)} |"
         for item in run.result.unfittable
     )
     return f"""## Not fitted — defaults retained
@@ -316,8 +322,8 @@ current seed or config value — with weight `Z = exposure / (exposure + k)`, at
 {run.options.min_exposure:,.0f} exposure are labelled `pooled` and flagged, so a
 handful of observations can never become a parameter on their own.
 
-**Base config.** `{run.pack.manifest.base_config}`
-**Base seeds.** `{run.pack.manifest.base_seeds}`
+**Base config.** {markdown_code(run.pack.manifest.base_config)}
+**Base seeds.** {markdown_code(run.pack.manifest.base_seeds)}
 
 ## Applying this pack
 
@@ -326,7 +332,7 @@ planalign simulate {run.snapshot_set.years[-1] + 1}-{run.snapshot_set.years[-1] 
   --params <this directory> --database iso.duckdb
 ```
 
-The run stamps `{run.pack.manifest.pack_id}` and fingerprint
+The run stamps {markdown_code(run.pack.manifest.pack_id)} and fingerprint
 `{run.pack.manifest.fingerprint[:16]}…` into `run_metadata`.
 """
 
@@ -378,7 +384,7 @@ def _promotion_section(run: "FitRun") -> str:
     if classification is not None and classification.basis is PromotionBasis.NOT_FITTED:
         return f"""## Promotion hazard — not fitted
 
-{classification.reason.capitalize()}.
+{escape_markdown(classification.reason.capitalize())}.
 
 The configured promotion hazard is retained unchanged; see "Not fitted" below.
 Supplying a `level_id` column in the census would let promotions be measured
@@ -451,7 +457,7 @@ def _separation_table(classification: PromotionClassification) -> str:
         )
 
     notes = "\n".join(
-        f"- Level {level.level_id}: {level.reason}."
+        f"- Level {level.level_id}: {escape_markdown(level.reason)}."
         for level in classification.levels
         if not level.separated
     )
