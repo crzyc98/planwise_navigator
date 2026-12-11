@@ -28,7 +28,9 @@ def _emit_warning(
     if sink is not None:
         sink.log_warning(message, check=check)
     else:
-        logger.warning(message)
+        # No run log to write to: name the check only, so census-derived
+        # detail stays out of the process log.
+        logger.warning("Core eligibility warning: %s", check)
 
 
 def warn_core_hire_date_after_horizon(
