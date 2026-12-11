@@ -44,8 +44,10 @@ EMPLOYER_COLUMNS = (
     "employer_match_amount",
     "employer_core_amount",
     "total_employer_contributions",
-    # The credit is what makes the group core-eligible in its join year (#1424).
+    # The credit is what makes the group core- and match-eligible in its join
+    # year (#1424, #1425).
     "eligible_for_core",
+    "eligible_for_match",
 )
 # Run-time stamps and ids that differ between any two runs.
 VOLATILE_COLUMNS = frozenset(
