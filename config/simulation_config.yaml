@@ -232,6 +232,7 @@ employer_match:
     allow_new_hires: true          # Allow active new hires to qualify (tenure exception)
     allow_terminated_new_hires: false  # Exclude new-hire terminations from match eligibility
     allow_experienced_terminations: false  # Exclude experienced terminations from match eligibility
+    # hired_on_or_after: "2013-01-01"  # Optional ISO date (YYYY-MM-DD); omitted or null = everyone, as today
 
   # E046: Match calculation mode (overrides deferral-based dc_plan match tiers)
   # Set employer_match_status to switch modes:

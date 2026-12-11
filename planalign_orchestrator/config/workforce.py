@@ -471,6 +471,22 @@ class EmployerMatchEligibilitySettings(BaseModel):
     allow_experienced_terminations: bool = Field(
         default=False, description="Allow experienced terminations to qualify"
     )
+    hired_on_or_after: Optional[str] = Field(
+        default=None,
+        description=(
+            "Optional inclusive ISO hire-date cutoff (YYYY-MM-DD); "
+            "omitted or null = everyone"
+        ),
+    )
+
+    @field_validator("hired_on_or_after", mode="before")
+    @classmethod
+    def validate_hired_on_or_after(cls, value: Any) -> Optional[str]:
+        return parse_optional_iso_date(
+            value,
+            field="employer_match.eligibility.hired_on_or_after",
+            allow_blank=False,
+        )
 
     @model_validator(mode="before")
     @classmethod
@@ -485,10 +501,6 @@ class EmployerMatchEligibilitySettings(BaseModel):
         emits a warning about contradictory configuration.
         """
         if isinstance(data, dict):
-            if "hired_on_or_after" in data:
-                raise ValueError(
-                    "employer_match.eligibility.hired_on_or_after is not supported"
-                )
             min_tenure = data.get("minimum_tenure_years", 0)
             if "allow_new_hires" not in data:
                 data["allow_new_hires"] = min_tenure == 0
@@ -541,39 +553,67 @@ def parse_optional_iso_date(
     return value
 
 
-def validate_core_hired_on_or_after(core: Any, dc_plan: Any) -> Optional[str]:
-    """Validate and resolve the effective core eligibility hire-date cutoff.
+def _as_mapping(obj: Any, *, exclude_unset: bool = False) -> Mapping[str, Any] | None:
+    if isinstance(obj, Mapping):
+        return obj
+    if hasattr(obj, "model_dump"):
+        dumped = obj.model_dump(exclude_unset=exclude_unset)
+        if isinstance(dumped, Mapping):
+            return dumped
+    return None
 
-    Validates both YAML (``employer_core_contribution.eligibility.hired_on_or_after``)
-    and Studio (``dc_plan.core_hired_on_or_after``) representations when present.
-    An explicit ``None`` or blank string in ``dc_plan.core_hired_on_or_after``
-    clears an inherited YAML cutoff.
+
+def _resolve_hired_on_or_after(
+    section: Any,
+    dc_plan: Any,
+    *,
+    section_name: str,
+    dc_plan_key: str,
+) -> Optional[str]:
+    """Validate and resolve an eligibility hire-date cutoff from YAML + Studio.
+
+    An explicit ``None`` or blank string in ``dc_plan.<dc_plan_key>`` clears an
+    inherited YAML cutoff.
     """
     resolved: Optional[str] = None
-    if isinstance(core, Mapping):
-        eligibility = core.get("eligibility")
+    section_map = _as_mapping(section)
+    if section_map is not None:
+        eligibility = section_map.get("eligibility")
         if isinstance(eligibility, Mapping) and "hired_on_or_after" in eligibility:
             resolved = parse_optional_iso_date(
                 eligibility["hired_on_or_after"],
-                field="employer_core_contribution.eligibility.hired_on_or_after",
+                field=f"{section_name}.eligibility.hired_on_or_after",
                 allow_blank=False,
             )
 
-    dc_plan_map: Mapping[str, Any] | None = None
-    if isinstance(dc_plan, Mapping):
-        dc_plan_map = dc_plan
-    elif hasattr(dc_plan, "model_dump"):
-        dumped = dc_plan.model_dump()
-        if isinstance(dumped, Mapping):
-            dc_plan_map = dumped
-
-    if dc_plan_map is not None and "core_hired_on_or_after" in dc_plan_map:
+    dc_plan_map = _as_mapping(dc_plan, exclude_unset=True)
+    if dc_plan_map is not None and dc_plan_key in dc_plan_map:
         resolved = parse_optional_iso_date(
-            dc_plan_map["core_hired_on_or_after"],
-            field="dc_plan.core_hired_on_or_after",
+            dc_plan_map[dc_plan_key],
+            field=f"dc_plan.{dc_plan_key}",
             allow_blank=True,
         )
     return resolved
+
+
+def validate_core_hired_on_or_after(core: Any, dc_plan: Any) -> Optional[str]:
+    """Validate and resolve the effective core eligibility hire-date cutoff."""
+    return _resolve_hired_on_or_after(
+        core,
+        dc_plan,
+        section_name="employer_core_contribution",
+        dc_plan_key="core_hired_on_or_after",
+    )
+
+
+def validate_match_hired_on_or_after(match: Any, dc_plan: Any) -> Optional[str]:
+    """Validate and resolve the effective match eligibility hire-date cutoff."""
+    return _resolve_hired_on_or_after(
+        match,
+        dc_plan,
+        section_name="employer_match",
+        dc_plan_key="match_hired_on_or_after",
+    )
 
 
 def validate_tier_contiguity(

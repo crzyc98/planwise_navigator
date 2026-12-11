@@ -11419,6 +11419,11 @@ export interface components {
              */
             escalation_participant_elected_signup_probability?: number | null;
             /**
+             * Match Hired On Or After
+             * @description Optional ISO date (YYYY-MM-DD); when set, only employees hired on or after this date are eligible for the employer match contribution. Null or empty clears an inherited cutoff.
+             */
+            match_hired_on_or_after?: string | null;
+            /**
              * Match Magnet Downward Enabled
              * @description Enable reducing above-ceiling enrollment rates to the match ceiling; uses the upward match magnet probability (snap_probability), 0–1.
              */

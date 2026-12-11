@@ -265,12 +265,27 @@ class StudioDCPlanConfig(PartialConfig):
             "Null or empty clears an inherited cutoff."
         ),
     )
+    match_hired_on_or_after: str | None = Field(
+        default=None,
+        description=(
+            "Optional ISO date (YYYY-MM-DD); when set, only employees hired on or "
+            "after this date are eligible for the employer match contribution. "
+            "Null or empty clears an inherited cutoff."
+        ),
+    )
 
     @field_validator("core_hired_on_or_after", mode="before")
     @classmethod
     def _validate_core_hired_on_or_after(cls, value: Any) -> str | None:
         return parse_optional_iso_date(
             value, field="dc_plan.core_hired_on_or_after", allow_blank=True
+        )
+
+    @field_validator("match_hired_on_or_after", mode="before")
+    @classmethod
+    def _validate_match_hired_on_or_after(cls, value: Any) -> str | None:
+        return parse_optional_iso_date(
+            value, field="dc_plan.match_hired_on_or_after", allow_blank=True
         )
 
 
@@ -402,21 +417,13 @@ def _validate_enrollment(value: Any) -> None:
         )
 
 
-def _validate_employer_core_contribution(value: Any) -> None:
+def _validate_eligibility_hired_on_or_after(value: Any, *, section: str) -> None:
     elig = value.get("eligibility") if isinstance(value, Mapping) else None
     if isinstance(elig, Mapping) and "hired_on_or_after" in elig:
         parse_optional_iso_date(
             elig["hired_on_or_after"],
-            field="employer_core_contribution.eligibility.hired_on_or_after",
+            field=f"{section}.eligibility.hired_on_or_after",
             allow_blank=False,
-        )
-
-
-def _validate_employer_match(value: Any) -> None:
-    elig = value.get("eligibility") if isinstance(value, Mapping) else None
-    if isinstance(elig, Mapping) and "hired_on_or_after" in elig:
-        raise ValueError(
-            "employer_match.eligibility.hired_on_or_after is not supported"
         )
 
 
@@ -436,10 +443,8 @@ def validate_studio_config_values(config: Mapping[str, Any]) -> None:
             _validate_dc_plan(value)
         elif lower == "enrollment":
             _validate_enrollment(value)
-        elif lower == "employer_core_contribution":
-            _validate_employer_core_contribution(value)
-        elif lower == "employer_match":
-            _validate_employer_match(value)
+        elif lower in {"employer_core_contribution", "employer_match"}:
+            _validate_eligibility_hired_on_or_after(value, section=lower)
 
 
 class StudioConfig(PartialConfig):

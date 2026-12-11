@@ -58,7 +58,7 @@ event = WorkforceEventFactory.create_hire_event(
 | Table | Grain | Role |
 |-------|-------|------|
 | `fct_yearly_events` | one row per event | **System of record.** Incremental with `incremental_strategy='replace_simulation_year'` and no `unique_key`: each run replaces the rows for the simulated year |
-| `fct_workforce_snapshot` | employee × year | Point-in-time workforce state projected from events (includes `eligible_for_core` to distinguish core-ineligible employees from eligible employees with $0 core) |
+| `fct_workforce_snapshot` | employee × year | Point-in-time workforce state projected from events (includes `eligible_for_core` and `eligible_for_match` to distinguish ineligible employees from eligible employees with $0 core or match) |
 | `fct_employer_match_events` | match contribution events | Employer match results (incl. tenure-graded formulas) |
 | `fct_compensation_growth` | year | Compensation growth mart used by calibration (S051) |
 | `dim_hazard_table` | age × tenure × level bands | Termination/promotion hazard rates |

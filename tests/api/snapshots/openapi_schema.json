@@ -18985,6 +18985,18 @@
             "description": "Probability per participant per year of signing up for escalation, 0\u20131.",
             "title": "Escalation Participant Elected Signup Probability"
           },
+          "match_hired_on_or_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional ISO date (YYYY-MM-DD); when set, only employees hired on or after this date are eligible for the employer match contribution. Null or empty clears an inherited cutoff.",
+            "title": "Match Hired On Or After"
+          },
           "match_magnet_downward_enabled": {
             "anyOf": [
               {
