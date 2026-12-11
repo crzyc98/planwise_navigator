@@ -108,8 +108,9 @@ employer_core_contribution:
   (`eligible`, `hired_before_cutoff`, `missing_hire_date`, `insufficient_hours`,
   `insufficient_tenure`, `inactive_eoy`), and `fct_workforce_snapshot` exposes
   `eligible_for_core`.
-- **Edge cases and warnings:** a missing hire date fails closed
-  (`eligible_for_core = FALSE`, reason `missing_hire_date`) and logs a run
+- **Edge cases and warnings:** a census with missing hire dates stops at staging
+  by default. With `setup.enforce_contracts: false`, a missing hire date fails
+  closed (`eligible_for_core = FALSE`, reason `missing_hire_date`) and logs a run
   warning. A cutoff after the last simulated year is allowed and logs a run
   warning that nobody will receive core. Acquired groups keep their acquisition
   date as `employee_hire_date` (prior-service credit does not change the

@@ -44,6 +44,7 @@ CORE_COPIES: dict[str, tuple[str, float | None]] = {
         "eligibility.allow_experienced_terminations",
         None,
     ),
+    "core_hired_on_or_after": ("eligibility.hired_on_or_after", None),
     "core_integration_enabled": ("integration.enabled", None),
     "core_integration_level_mode": ("integration.level_mode", None),
     "core_integration_level_value": ("integration.level_value", None),

@@ -273,8 +273,7 @@ employer_core AS (
 eligibility AS (
   SELECT employee_id, annual_hours_worked, eligible_for_core
   FROM {{ ref('int_employer_eligibility') }}
-  WHERE scenario_id = '{{ scenario_id }}'
-    AND simulation_year = {{ simulation_year }}
+  WHERE simulation_year = {{ simulation_year }}
 ),
 
 composed AS (

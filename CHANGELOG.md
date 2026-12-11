@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Employer core (non-elective) contributions can now be limited to employees hired on or after a chosen date via `employer_core_contribution.eligibility.hired_on_or_after` (or `dc_plan.core_hired_on_or_after`), without creating extra plan designs (#1424). Earlier hires and employees with missing hire dates receive $0 core (with `core_eligibility_reason` recorded on `int_employer_eligibility` and `eligible_for_core` exposed on `fct_workforce_snapshot`) while keeping their employer match; runs warn when active employees lack a hire date or when the cutoff is after the simulated horizon, and omitting the key leaves existing runs unchanged.
+- The employer core contribution can be limited to employees hired on or after a date (`employer_core_contribution.eligibility.hired_on_or_after`, entered as 2013-01-01 for "hired after 2012") (#1424). Earlier hires get no core and keep their match. Results show who is core-eligible (`eligible_for_core`) and why not (`core_eligibility_reason`). A run warns when the date is after the last simulated year. Runs that don't set the date are unchanged. Studio has no control for this yet.
 
 ### Fixed
 

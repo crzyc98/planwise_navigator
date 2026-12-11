@@ -118,8 +118,8 @@ WITH hours_calculation AS (
         AS has_experienced_termination,
     workforce.scheduled_hours_per_week,
 
-    -- Identify new hires within the simulation year (COALESCE keeps NULL hire dates FALSE)
-    COALESCE(EXTRACT(YEAR FROM workforce.employee_hire_date) = {{ simulation_year }}, FALSE)
+    -- Identify new hires within the simulation year
+    EXTRACT(YEAR FROM workforce.employee_hire_date) = {{ simulation_year }}
         AS is_new_hire_this_year,
 
     workforce.employment_status AS employment_status_eoy,
@@ -314,6 +314,9 @@ SELECT
         {% if not core_allow_experienced_terminations %}
         WHEN NOT is_new_hire_this_year AND COALESCE(has_experienced_termination, FALSE) THEN 'inactive_eoy'
         {% endif %}
+        -- A NULL hire date (contracts off) makes the tests above NULL; keep the
+        -- reason in step with eligible_for_core, defined earlier in this SELECT.
+        WHEN NOT eligible_for_core THEN 'inactive_eoy'
         ELSE 'eligible'
     END AS core_eligibility_reason,
 
