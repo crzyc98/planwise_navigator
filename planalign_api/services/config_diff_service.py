@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 import duckdb
@@ -222,7 +222,14 @@ def _same(value_a: Any, value_b: Any) -> bool:
         isinstance(value_a, numbers) and isinstance(value_b, numbers)
     ):
         return math.isclose(value_a, value_b, rel_tol=1e-12, abs_tol=1e-12)
-    return bool(value_a == value_b)
+    return bool(_iso(value_a) == _iso(value_b))
+
+
+def _iso(value: Any) -> Any:
+    """An unquoted YAML date as the ISO string the export writes for it."""
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value.isoformat()
+    return value
 
 
 def _no_value(path: str, value: Any) -> bool:

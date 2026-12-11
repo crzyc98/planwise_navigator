@@ -316,6 +316,7 @@ SELECT
         {% endif %}
         -- A NULL hire date (contracts off) makes the tests above NULL; keep the
         -- reason in step with eligible_for_core, defined earlier in this SELECT.
+        WHEN NOT eligible_for_core AND employee_hire_date IS NULL THEN 'missing_hire_date'
         WHEN NOT eligible_for_core THEN 'inactive_eoy'
         ELSE 'eligible'
     END AS core_eligibility_reason,

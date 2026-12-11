@@ -420,3 +420,16 @@ def test_report_missing_hire_dates_warns_with_count_only_and_skips_cleanly() -> 
             report_missing_hire_dates_for_core_cutoff(conn, "2013-01-01", sink) is None
         )
         assert len(sink.calls) == 1
+
+
+@pytest.mark.fast
+def test_config_diff_treats_yaml_date_and_iso_string_as_same() -> None:
+    from datetime import date as _date
+
+    from planalign_api.services.config_diff_service import _same
+
+    assert _same(_date(2013, 1, 1), "2013-01-01")
+    assert _same(
+        {"hired_on_or_after": _date(2013, 1, 1)}, {"hired_on_or_after": "2013-01-01"}
+    )
+    assert not _same(_date(2013, 1, 1), "2013-01-02")
