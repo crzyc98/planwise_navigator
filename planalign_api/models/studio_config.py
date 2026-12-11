@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal, get_args
 
 from planalign_orchestrator.config.plan_design import MatchTemplate, check_identifier
 from planalign_orchestrator.config.simulation import MinimumWageStep
+from planalign_orchestrator.config.workforce import parse_optional_iso_date
 from planalign_orchestrator.config.participant_behavior import (
     AIPMode,
     BelowDefaultTier,
@@ -27,6 +28,7 @@ from pydantic import (
     ValidateAs,
     ValidationError,
     WrapSerializer,
+    field_validator,
     model_validator,
 )
 from pydantic.json_schema import JsonSchemaValue
@@ -255,6 +257,21 @@ class StudioDCPlanConfig(PartialConfig):
         default=None,
         description="Probability per participant per year of restarting contributions, 0–1.",
     )
+    core_hired_on_or_after: str | None = Field(
+        default=None,
+        description=(
+            "Optional ISO date (YYYY-MM-DD); when set, only employees hired on or "
+            "after this date are eligible for the employer core contribution. "
+            "Null or empty clears an inherited cutoff."
+        ),
+    )
+
+    @field_validator("core_hired_on_or_after", mode="before")
+    @classmethod
+    def _validate_core_hired_on_or_after(cls, value: Any) -> str | None:
+        return parse_optional_iso_date(
+            value, field="dc_plan.core_hired_on_or_after", allow_blank=True
+        )
 
 
 class StudioAgeMultiplier(PromotionHazardAgeMultiplier):
@@ -385,6 +402,24 @@ def _validate_enrollment(value: Any) -> None:
         )
 
 
+def _validate_employer_core_contribution(value: Any) -> None:
+    elig = value.get("eligibility") if isinstance(value, Mapping) else None
+    if isinstance(elig, Mapping) and "hired_on_or_after" in elig:
+        parse_optional_iso_date(
+            elig["hired_on_or_after"],
+            field="employer_core_contribution.eligibility.hired_on_or_after",
+            allow_blank=False,
+        )
+
+
+def _validate_employer_match(value: Any) -> None:
+    elig = value.get("eligibility") if isinstance(value, Mapping) else None
+    if isinstance(elig, Mapping) and "hired_on_or_after" in elig:
+        raise ValueError(
+            "employer_match.eligibility.hired_on_or_after is not supported"
+        )
+
+
 def validate_studio_config_values(config: Mapping[str, Any]) -> None:
     """Validate identifiers and bounded options carried in partial API configs."""
     for key, value in config.items():
@@ -401,6 +436,10 @@ def validate_studio_config_values(config: Mapping[str, Any]) -> None:
             _validate_dc_plan(value)
         elif lower == "enrollment":
             _validate_enrollment(value)
+        elif lower == "employer_core_contribution":
+            _validate_employer_core_contribution(value)
+        elif lower == "employer_match":
+            _validate_employer_match(value)
 
 
 class StudioConfig(PartialConfig):

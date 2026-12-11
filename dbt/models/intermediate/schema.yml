@@ -175,6 +175,15 @@ models:
           - accepted_values:
               arguments:
                 values: [true, false]
+      - name: core_eligibility_reason
+        description: "Reason code for employer core contribution eligibility determination (#1424)"
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['eligible', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy']
+      - name: core_hired_on_or_after
+        description: "Configured inclusive hire-date cutoff for employer core eligibility; NULL when unset (#1424)"
       - name: join_year_hours_credited
         description: >
           True for a member of an acquisition with join_year_hours_credit
@@ -300,6 +309,15 @@ models:
             expression: >
               (match_eligibility_reason = 'inactive_eoy' AND match_requires_active_eoy = true AND employment_status != 'active') OR
               (match_eligibility_reason != 'inactive_eoy')
+          config:
+            severity: error
+            error_if: ">= 1"
+      - dbt_utils.expression_is_true:
+          name: "core_eligibility_reason_alignment"
+          arguments:
+            expression: >
+              (eligible_for_core = true AND core_eligibility_reason = 'eligible') OR
+              (eligible_for_core = false AND core_eligibility_reason != 'eligible')
           config:
             severity: error
             error_if: ">= 1"

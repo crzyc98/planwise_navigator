@@ -1073,12 +1073,21 @@ def _validator_for(field: Any) -> _FieldCheck | None:
 
 
 def _validate_eligibility_block(
-    prefix: str, eligibility: Any, problems: list[DbtVarProblem]
+    prefix: str,
+    eligibility: Any,
+    problems: list[DbtVarProblem],
+    *,
+    allow_hired_on_or_after: bool = False,
 ) -> None:
     if not isinstance(eligibility, Mapping):
         problems.append(_problem(prefix, "must be an object"))
         return
-    key_err = _check_keys(eligibility, frozenset(), _ELIGIBILITY_KEYS)
+    allowed = (
+        _ELIGIBILITY_KEYS | frozenset({"hired_on_or_after"})
+        if allow_hired_on_or_after
+        else _ELIGIBILITY_KEYS
+    )
+    key_err = _check_keys(eligibility, frozenset(), allowed)
     if key_err:
         problems.append(_problem(prefix, key_err))
     for field in _ELIGIBILITY_BOOL_FIELDS:
@@ -1091,6 +1100,10 @@ def _validate_eligibility_block(
             problems.append(
                 _problem(f"{prefix}.{field}", "must be a non-negative integer")
             )
+    if allow_hired_on_or_after and "hired_on_or_after" in eligibility:
+        date_err = _date_problem(eligibility["hired_on_or_after"])
+        if date_err:
+            problems.append(_problem(f"{prefix}.hired_on_or_after", date_err))
 
 
 def _validate_employer_match_dict(value: Any, problems: list[DbtVarProblem]) -> None:
@@ -1242,7 +1255,10 @@ def _validate_employer_core_dict(value: Any, problems: list[DbtVarProblem]) -> N
     _validate_employer_core_scalars(value, problems)
     if "eligibility" in value:
         _validate_eligibility_block(
-            f"{prefix}.eligibility", value["eligibility"], problems
+            f"{prefix}.eligibility",
+            value["eligibility"],
+            problems,
+            allow_hired_on_or_after=True,
         )
     if "integration" in value:
         _validate_core_integration_dict(value["integration"], problems)

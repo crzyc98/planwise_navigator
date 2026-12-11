@@ -11289,6 +11289,11 @@ export interface components {
              */
             below_default_steps?: components["schemas"]["DeferralChangeStep"][] | null;
             /**
+             * Core Hired On Or After
+             * @description Optional ISO date (YYYY-MM-DD); when set, only employees hired on or after this date are eligible for the employer core contribution. Null or empty clears an inherited cutoff.
+             */
+            core_hired_on_or_after?: string | null;
+            /**
              * Deferral Rate Changes Decrease Shares
              * @description Shares of the current rate cut, strictly between 0 and 1; list weights must sum to 1 (±1e-6).
              */

@@ -171,6 +171,7 @@ def _maximal_config():
         "core_allow_terminated_new_hires": False,
         "core_allow_experienced_terminations": False,
         "core_allow_new_hires": True,
+        "core_hired_on_or_after": "2013-01-01",
         "core_enabled": True,
         "core_contribution_rate_percent": 3.0,
         "core_status": "graded_by_service",

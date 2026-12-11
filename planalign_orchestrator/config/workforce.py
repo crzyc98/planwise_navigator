@@ -7,8 +7,10 @@ E058: Match-responsive deferral adjustments.
 
 from __future__ import annotations
 
+import re
 import warnings
-from datetime import date
+from collections.abc import Mapping
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional
 
@@ -483,6 +485,10 @@ class EmployerMatchEligibilitySettings(BaseModel):
         emits a warning about contradictory configuration.
         """
         if isinstance(data, dict):
+            if "hired_on_or_after" in data:
+                raise ValueError(
+                    "employer_match.eligibility.hired_on_or_after is not supported"
+                )
             min_tenure = data.get("minimum_tenure_years", 0)
             if "allow_new_hires" not in data:
                 data["allow_new_hires"] = min_tenure == 0
@@ -496,6 +502,78 @@ class EmployerMatchEligibilitySettings(BaseModel):
                     stacklevel=2,
                 )
         return data
+
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def parse_optional_iso_date(
+    value: Any,
+    *,
+    field: str,
+    allow_blank: bool = False,
+) -> Optional[str]:
+    """Validate an optional ISO calendar date (YYYY-MM-DD) and return its string form.
+
+    Accepts ``None``, a ``datetime.date`` (not ``datetime``), or a strict
+    ``YYYY-MM-DD`` string. When ``allow_blank`` is True (Studio payloads),
+    an empty or whitespace-only string clears an inherited value and returns
+    ``None``. Error messages omit the rejected input value.
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        raise ValueError(f"{field} must be a valid ISO date (YYYY-MM-DD)")
+    if isinstance(value, date):
+        return value.isoformat()
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a valid ISO date (YYYY-MM-DD)")
+    if allow_blank and not value.strip():
+        return None
+    if not _ISO_DATE_RE.fullmatch(value):
+        raise ValueError(f"{field} must be a valid ISO date (YYYY-MM-DD)")
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{field} must be a valid ISO date (YYYY-MM-DD)") from exc
+    if parsed.isoformat() != value:
+        raise ValueError(f"{field} must be a valid ISO date (YYYY-MM-DD)")
+    return value
+
+
+def validate_core_hired_on_or_after(core: Any, dc_plan: Any) -> Optional[str]:
+    """Validate and resolve the effective core eligibility hire-date cutoff.
+
+    Validates both YAML (``employer_core_contribution.eligibility.hired_on_or_after``)
+    and Studio (``dc_plan.core_hired_on_or_after``) representations when present.
+    An explicit ``None`` or blank string in ``dc_plan.core_hired_on_or_after``
+    clears an inherited YAML cutoff.
+    """
+    resolved: Optional[str] = None
+    if isinstance(core, Mapping):
+        eligibility = core.get("eligibility")
+        if isinstance(eligibility, Mapping) and "hired_on_or_after" in eligibility:
+            resolved = parse_optional_iso_date(
+                eligibility["hired_on_or_after"],
+                field="employer_core_contribution.eligibility.hired_on_or_after",
+                allow_blank=False,
+            )
+
+    dc_plan_map: Mapping[str, Any] | None = None
+    if isinstance(dc_plan, Mapping):
+        dc_plan_map = dc_plan
+    elif hasattr(dc_plan, "model_dump"):
+        dumped = dc_plan.model_dump()
+        if isinstance(dumped, Mapping):
+            dc_plan_map = dumped
+
+    if dc_plan_map is not None and "core_hired_on_or_after" in dc_plan_map:
+        resolved = parse_optional_iso_date(
+            dc_plan_map["core_hired_on_or_after"],
+            field="dc_plan.core_hired_on_or_after",
+            allow_blank=True,
+        )
+    return resolved
 
 
 def validate_tier_contiguity(

@@ -78,3 +78,41 @@ assigned design ID. Review contributions and participation by this ID when
 comparing grandfathered cohorts: scenario totals combine their outcomes.
 These configurations estimate benefits under supplied terms; they do not
 validate the terms against a plan document or determine legal compliance.
+
+## Employer core hire-date eligibility
+
+To limit the employer non-elective core contribution to employees hired on or
+after a date without creating extra designs, set
+`employer_core_contribution.eligibility.hired_on_or_after` (ISO date
+`YYYY-MM-DD`; Studio payload key `dc_plan.core_hired_on_or_after`):
+
+```yaml
+employer_core_contribution:
+  eligibility:
+    hired_on_or_after: 2013-01-01  # optional; omit or set null for all employees
+```
+
+- **Inclusive comparison:** employees satisfy the cutoff when
+  `employee_hire_date >= hired_on_or_after`. "Hired after 2012" is entered as
+  `2013-01-01`.
+- **Plan-wide and additive:** the cutoff applies across every assigned plan
+  design on top of the tenure, hours, and year-end rules. New-hire and
+  termination exceptions (`allow_new_hires`, `allow_terminated_new_hires`,
+  `allow_experienced_terminations`) do not bypass it. Year-of-hire proration and
+  the IRS 401(a)(17) compensation cap are unchanged.
+- **Composes with grandfathering:** combining one core hire-date cutoff with a
+  two-design `plan_design_assignment` produces three cohorts (hired before the
+  cutoff: no core; hired from the cutoff to the design rule: default design's
+  core; hired on or after the design rule: new-hire design's core).
+- **Audit columns:** `int_employer_eligibility` records `core_eligibility_reason`
+  (`eligible`, `hired_before_cutoff`, `missing_hire_date`, `insufficient_hours`,
+  `insufficient_tenure`, `inactive_eoy`), and `fct_workforce_snapshot` exposes
+  `eligible_for_core`.
+- **Edge cases and warnings:** a missing hire date fails closed
+  (`eligible_for_core = FALSE`, reason `missing_hire_date`) and logs a run
+  warning. A cutoff after the last simulated year is allowed and logs a run
+  warning that nobody will receive core. Acquired groups keep their acquisition
+  date as `employee_hire_date` (prior-service credit does not change the
+  hire-date test), and rehires are not modelled — the census `employee_hire_date`
+  governs. An explicit `null` or blank string in `dc_plan.core_hired_on_or_after`
+  clears a workspace-inherited cutoff.
