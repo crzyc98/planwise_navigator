@@ -45,9 +45,11 @@
 
 {% set simulation_year = var('simulation_year', 2025) | int %}
 {% set scenario_id = var('scenario_id', 'default') %}
-{% set employer_core_enabled = var('employer_core_enabled', true) %}
+{% set employer_core_config = var('employer_core_contribution', {}) or {} %}
+{% set employer_core_enabled = var('employer_core_enabled', employer_core_config.get('enabled', true)) %}
 {% set employer_core_contribution_rate = require_number(var('employer_core_contribution_rate', 0.02), 'employer_core_contribution_rate') %}
-{% set employer_core_status = var('employer_core_status', 'flat') %}
+{% set employer_core_status = var('employer_core_status', employer_core_config.get('status', 'flat')) %}
+{% set core_run_disabled = (not employer_core_enabled) or (employer_core_status == 'none') %}
 {% set employer_core_graded_schedule = var('employer_core_graded_schedule', []) %}
 {% set employer_core_points_schedule = var('employer_core_points_schedule', []) %}
 {% set employer_core_age_schedule = var('employer_core_age_schedule', []) %}
@@ -60,7 +62,7 @@
 {% set employer_core_integration_disparity_rate = require_number(var('employer_core_integration_disparity_rate', 0.0), 'employer_core_integration_disparity_rate') %}
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
 {% set referenced_core_families = [] %}
-{% if plan_design_parameters_config %}
+{% if plan_design_parameters_config and not core_run_disabled %}
   {% for design_id, parameters in plan_design_parameters_config | dictsort %}
     {% set family = parameters['employer_core']['family'] %}
     {% if family not in referenced_core_families %}
@@ -69,7 +71,9 @@
   {% endfor %}
 {% endif %}
 {% set core_rate_expr %}
-    {% if plan_design_parameters_config %}
+    {% if core_run_disabled %}
+    0.00
+    {% elif plan_design_parameters_config %}
     CASE
       {% for family in referenced_core_families %}
       WHEN pdp.core_formula_family = '{{ family }}' THEN {{ core_family_rate(family) }}
@@ -98,7 +102,6 @@
 {% endset %}
 
 -- Read nested core config for termination exceptions, with flat var fallbacks
-{% set employer_core_config = var('employer_core_contribution', {}) %}
 {% set core_eligibility = employer_core_config.get('eligibility', {}) %}
 {% set core_allow_terminated_new_hires = core_eligibility.get('allow_terminated_new_hires', var('core_allow_terminated_new_hires', false)) %}
 {% set core_allow_experienced_terminations = core_eligibility.get('allow_experienced_terminations', var('core_allow_experienced_terminations', false)) %}
@@ -219,7 +222,7 @@ SELECT
     -- Configurable rate for eligible employees
     -- E026: Apply 401(a)(17) cap to compensation used in calculation
     CASE
-        WHEN {{ employer_core_enabled }}
+        WHEN {{ not core_run_disabled }}
             AND COALESCE(elig.eligible_for_core, FALSE) = TRUE
             AND pop.prorated_annual_compensation > 0
             -- Enforce EOY active unless exceptions are allowed
@@ -263,7 +266,7 @@ SELECT
 
     -- Contribution rate for reference
     CASE
-        WHEN {{ employer_core_enabled }}
+        WHEN {{ not core_run_disabled }}
              AND COALESCE(elig.eligible_for_core, FALSE) = TRUE
              AND (
                 {% if core_require_active_eoy %}
@@ -292,7 +295,7 @@ SELECT
 
     -- Metadata
     CASE
-        WHEN {{ employer_core_enabled }} THEN 'configurable_rate'
+        WHEN {{ not core_run_disabled }}{% if plan_design_parameters_config %} AND pdp.core_formula_family <> 'none'{% endif %} THEN 'configurable_rate'
         ELSE 'disabled'
     END AS contribution_method,
     {% if plan_design_parameters_config %}
@@ -314,6 +317,7 @@ SELECT
     pdp.core_integration_disparity_rate,
     CASE
       WHEN NOT COALESCE(elig.eligible_for_core, FALSE) THEN 'ineligible'
+      WHEN pdp.core_formula_family = 'none' THEN 'none'
       WHEN pdp.core_formula_family = 'flat' THEN 'flat'
       {% if 'points_based' in referenced_core_families %}
       -- No points band matched: leave 'default' so the guard still rejects a gap.
@@ -325,7 +329,7 @@ SELECT
       WHEN {{ core_rate_expr }} IS NOT NULL THEN 'band'
       ELSE 'default'
     END::VARCHAR AS core_rate_source,
-    CASE WHEN pdp.core_formula_family = 'flat' THEN 1 ELSE
+    CASE WHEN pdp.core_formula_family IN ('flat', 'none') THEN 1 ELSE
       COUNT(*) OVER (
         PARTITION BY pop.employee_id, pop.plan_design_id, pop.simulation_year
       )
@@ -438,13 +442,13 @@ multi_design_formula_guard AS (
       AS INTEGER) END AS guard_ok
     FROM validated_integration_basis
     WHERE eligible_for_core
-      AND core_formula_family <> 'flat'
+      AND core_formula_family NOT IN ('flat', 'none')
       AND (core_rate_source = 'default' OR band_match_count <> 1)
 ),
 integration_level_resolution AS (
     SELECT
       basis.*,
-      CASE WHEN basis.core_integration_enabled THEN
+      CASE WHEN {{ not core_run_disabled }} AND basis.core_integration_enabled AND basis.core_formula_family <> 'none' THEN
         CASE
           WHEN basis.core_integration_level_mode IN ('explicit', 'fixed_dollar')
             THEN basis.core_integration_level_value

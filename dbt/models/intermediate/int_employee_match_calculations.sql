@@ -77,6 +77,7 @@
 
 -- E069: Master match enable/disable flag (mirrors employer_core_enabled pattern)
 {% set employer_match_enabled = var('employer_match_enabled', true) %}
+{% set match_run_disabled = (not employer_match_enabled) or (employer_match_status == 'none') %}
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
 
 -- Debug: Current match configuration
@@ -144,7 +145,26 @@ employee_contributions AS (
         AND ec.employee_id IS NOT NULL
 ),
 
-{% if plan_design_parameters_config %}
+{% if match_run_disabled %}
+all_matches AS (
+    SELECT
+        ec.employee_id,
+        ec.plan_design_id,
+        ec.simulation_year,
+        ec.eligible_compensation,
+        ec.deferral_rate,
+        ec.annual_deferrals,
+        0.0::DECIMAL(18,2) AS match_amount,
+        'none'::VARCHAR AS formula_type,
+        'none'::VARCHAR AS formula_family,
+        ec.years_of_service,
+        lim.irs_401a17_limit,
+        NULL::INT AS applied_points,
+        1::INTEGER AS resolution_count
+    FROM employee_contributions ec
+    CROSS JOIN irs_compensation_limits lim
+),
+{% elif plan_design_parameters_config %}
 {% set referenced_match_families = [] %}
 {% for design_id, parameters in plan_design_parameters_config | dictsort %}
   {% set family = parameters['match']['family'] %}
@@ -525,12 +545,12 @@ final_match AS (
         ec.is_eligible_for_match,
         ec.match_eligibility_reason,
         ec.eligibility_config_applied,
-        {% if not employer_match_enabled %}
-        -- E069: Match disabled — all amounts zeroed, status = 'disabled'
+        {% if match_run_disabled %}
+        -- E069 / #1430: Match disabled run-wide — all amounts zeroed, ineligible
         0 AS capped_match_amount,
         0 AS employer_match_amount,
         FALSE AS match_cap_applied,
-        'disabled' AS match_status,
+        'ineligible' AS match_status,
         0 AS uncapped_match_amount
         {% else %}
         CASE WHEN am.formula_family = 'deferral_based' THEN LEAST(
@@ -592,7 +612,7 @@ SELECT
     eligibility_config_applied,
     formula_type AS formula_id,
     formula_type AS formula_name,
-    CASE WHEN formula_family = 'deferral_based' THEN NULL
+    CASE WHEN formula_family IN ('deferral_based', 'none') THEN NULL
          ELSE years_of_service END::INT AS applied_years_of_service,
     CASE WHEN formula_family = 'points_based' THEN applied_points
          ELSE NULL END::INT AS applied_points,

@@ -122,7 +122,7 @@ backward_compatibility_validation AS (
     WHERE simulation_year = {{ simulation_year }}
         AND match_apply_eligibility = FALSE
         AND (
-            match_eligibility_reason NOT IN ('backward_compatibility_simple_rule', 'hired_before_cutoff', 'missing_hire_date') OR
+            match_eligibility_reason NOT IN ('backward_compatibility_simple_rule', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date') OR
             -- The current implementation uses 'prorated_hours_with_tenure' as the method
             eligibility_method NOT IN ('backward_compatibility', 'prorated_hours_with_tenure')
         )

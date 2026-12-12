@@ -7,6 +7,8 @@
     {{ match_family_arm_tenure_graded() }}
   {% elif family == 'points_based' %}
     {{ match_family_arm_points_based() }}
+  {% elif family == 'none' %}
+    {{ match_family_arm_none() }}
   {% else %}
     {{ exceptions.raise_compiler_error('unsupported match family: ' ~ family) }}
   {% endif %}

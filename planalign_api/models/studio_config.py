@@ -5,9 +5,14 @@ preserved at every level; omitted fields must never become null overrides.
 """
 
 from collections.abc import Mapping
+from datetime import date
 from typing import Annotated, Any, Literal, get_args
 
-from planalign_orchestrator.config.plan_design import MatchTemplate, check_identifier
+from planalign_orchestrator.config.plan_design import (
+    MatchTemplate,
+    check_identifier,
+    validate_cutoff_rule_order,
+)
 from planalign_orchestrator.config.simulation import MinimumWageStep
 from planalign_orchestrator.config.workforce import parse_optional_iso_date
 from planalign_orchestrator.config.participant_behavior import (
@@ -340,6 +345,17 @@ def _validate_optional_identifier(field: str, value: Any) -> None:
     _check_named_identifier(field, value)
 
 
+def _parse_rule_cutoff(raw_cutoff: Any) -> date | None:
+    if type(raw_cutoff) is date:
+        return raw_cutoff
+    if isinstance(raw_cutoff, str):
+        try:
+            return date.fromisoformat(raw_cutoff)
+        except ValueError:
+            return None
+    return None
+
+
 def _validate_plan_design_assignment(value: Any) -> None:
     if value is None:
         return
@@ -357,8 +373,11 @@ def _validate_plan_design_assignment(value: Any) -> None:
         return
     if not isinstance(rules, list):
         raise ValueError("plan_design_assignment.rules must be a list")
+    cutoffs: list[date] = []
     for rule in rules:
-        rule_id = rule.get("plan_design_id") if isinstance(rule, Mapping) else None
+        if not isinstance(rule, Mapping):
+            continue
+        rule_id = rule.get("plan_design_id")
         if rule_id is not None:
             if not isinstance(rule_id, str):
                 raise ValueError(
@@ -367,6 +386,10 @@ def _validate_plan_design_assignment(value: Any) -> None:
             _check_named_identifier(
                 "plan_design_assignment.rules.plan_design_id", rule_id
             )
+        parsed = _parse_rule_cutoff(rule.get("cutoff"))
+        if parsed is not None:
+            cutoffs.append(parsed)
+    validate_cutoff_rule_order(cutoffs)
 
 
 def _validate_plan_design_parameters(value: Any) -> None:

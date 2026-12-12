@@ -2,6 +2,7 @@
 {% macro get_plan_design_core_graded_schedule(plan_design_parameters) %}
 {%- set rows = [] -%}
 {%- for design_id, parameters in plan_design_parameters | dictsort -%}
+  {%- if parameters['employer_core'].get('family') != 'none' -%}
   {%- for band in parameters['employer_core'].get('graded_schedule', []) -%}
     {%- set _ = rows.append({
       'plan_design_id': design_id, 'band_ordinal': loop.index,
@@ -9,6 +10,7 @@
       'rate': band['rate']
     }) -%}
   {%- endfor -%}
+  {%- endif -%}
 {%- endfor -%}
 {%- if rows | length == 0 -%}
 SELECT

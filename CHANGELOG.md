@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Studio's DC Plan page can limit the employer core contribution and the employer match, each on its own, to employees hired on or after a date (#1426). The dates show in the section summaries and in the Grandfathered plan design preview, and the page warns when a date is after the last simulated year. Scenarios that leave the dates blank are unchanged.
 - Reports, the Cost Comparison plan card, the Plan Design window and Scenario Diff now state a core or match hire-date limit (#1427). The employee timeline says why an employee was not eligible for match or core in a year, and DC Plan Analytics names the pay each savings rate is divided by.
 - Studio's DC Plan page now previews, beside each core and match hire-date limit, how the workforce a run starts with splits on that date (headcount, pay and share of pay), and warns when any census employee has no hire date (#1428).
+- Plan designs in `plan_design_parameters` can now drop the employer core contribution (`employer_core.family: none`), the employer match (`match.family: none`), or both — marking affected employees ineligible (`design_excluded`) with $0 contribution and no match magnet or match-response events, while run-wide off switches take precedence (#1430). Run-wide `core_status: none` now pays no core, and out-of-order `plan_design_assignment.rules` (accepted before) now fail at config load.
 
 ### Fixed
 

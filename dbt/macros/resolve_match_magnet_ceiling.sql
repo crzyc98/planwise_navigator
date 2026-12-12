@@ -31,6 +31,10 @@
 #}
 
 {% macro resolve_match_magnet_ceiling(status, years_of_service_col, points_col, deferral_scalar, plan_design_id_col=none, hire_date_col=none) %}
+{%- set employer_match_enabled = var('employer_match_enabled', true) -%}
+{%- if (not employer_match_enabled) or status == 'none' -%}
+CAST(0 AS DECIMAL(5,4))
+{%- else -%}
 {%- set employer_match_config = var('employer_match', {}) or {} -%}
 {%- set match_eligibility = employer_match_config.get('eligibility') or {} -%}
 {%- set match_hired_on_or_after = require_optional_iso_date(
@@ -101,6 +105,7 @@ CAST(0 AS DECIMAL(5,4))
 {%- if match_hired_on_or_after is not none and hire_date_col is not none -%}
 ) END
 {%- endif -%}
+{%- endif -%}
 {% endmacro %}
 
 {% macro plan_design_match_magnet_ceiling(match_parameters, years_of_service_col, points_col, deferral_scalar) %}
@@ -146,6 +151,8 @@ CASE
   {%- endfor %}
   ELSE CAST(0 AS DECIMAL(5,4))
 END
+{%- elif family == 'none' -%}
+CAST(0 AS DECIMAL(5,4))
 {%- else -%}
 CAST(0 AS DECIMAL(5,4))
 {%- endif -%}

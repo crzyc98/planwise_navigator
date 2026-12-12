@@ -813,6 +813,7 @@ _VALID_MATCH_STATUSES = (
     "tenure_based",  # Feature 099: kept recognized for reading legacy saved configs only
     "tenure_graded",  # Feature 099: supersedes "tenure_based" for new configs
     "points_based",
+    "none",
 )
 
 

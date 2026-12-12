@@ -62,6 +62,7 @@ function makeYear(overrides: Partial<NonNullable<TimelineYearData['state']>> = {
 
 describe('TimelineYear eligibility labels', () => {
   it('turns every known reason code into a short plain label', () => {
+    expect(formatEligibilityReason('design_excluded')).toBe('Plan design has no contribution');
     expect(formatEligibilityReason('hired_before_cutoff')).toBe('Hired before cutoff');
     expect(formatEligibilityReason('missing_hire_date')).toBe('Missing hire date');
     expect(formatEligibilityReason('insufficient_hours')).toBe('Under hours requirement');
@@ -78,6 +79,9 @@ describe('TimelineYear eligibility labels', () => {
   it('describes only an excluded employee', () => {
     expect(formatEmployerEligibility(null, 'hired_before_cutoff')).toBeNull();
     expect(formatEmployerEligibility(true, 'backward_compatibility_simple_rule')).toBeNull();
+    expect(formatEmployerEligibility(false, 'design_excluded')).toBe(
+      'Not eligible (Plan design has no contribution)',
+    );
     expect(formatEmployerEligibility(false, 'hired_before_cutoff')).toBe(
       'Not eligible (Hired before cutoff)',
     );
