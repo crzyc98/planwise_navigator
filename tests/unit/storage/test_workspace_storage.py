@@ -1322,7 +1322,8 @@ class TestHireDateCutoffCrossLayerPrecedence:
         assert "hired_on_or_after" not in archived.get(section_key, {}).get(
             "eligibility", {}
         )
-        assert archived["dc_plan"][dc_plan_key] is None
+        # A cleared limit is archived the same as one that was never set (#1427).
+        assert dc_plan_key not in archived["dc_plan"]
 
     @pytest.mark.parametrize(
         ("section_key", "dc_plan_key"),
