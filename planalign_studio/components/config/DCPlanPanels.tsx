@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode, SyntheticEvent } from 'react';
 import { useConfigContext } from './ConfigContext';
+import { HireDateSplitPreview } from './HireDateSplitPreview';
 import { InputField } from './InputField';
 import { calculateMatchCap, ELIGIBILITY_DEFAULTS } from './constants';
 import type { FormData, MatchTier } from './types';
@@ -156,6 +157,7 @@ export function EmployerEligibilityEditor({ kind, config }: { kind: Contribution
         </p>
       )}
     </div>
+    <HireDateSplitPreview kind={kind} cutoffDate={hiredOnOrAfter} config={config} />
     <div className="sm:col-span-6 space-y-2">
       {flags.map(([suffix, label]) => {
         const name = `${prefix}${suffix}` as const;
