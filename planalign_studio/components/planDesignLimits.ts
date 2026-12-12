@@ -38,7 +38,8 @@ export function effectiveHiredOnOrAfter(
   return nonEmptyDate(eligibility?.hired_on_or_after);
 }
 
-function contributionOff(root: Record<string, unknown>, kind: 'core' | 'match'): boolean {
+/** Whether the run pays no core / no match at all, by any of the off switches. */
+export function contributionOff(root: Record<string, unknown>, kind: 'core' | 'match'): boolean {
   const dc = asRecord(root.dc_plan) ?? {};
   const section = asRecord(root[kind === 'core' ? 'employer_core_contribution' : 'employer_match']);
   // dc_plan wins over the engine section, as in the export.

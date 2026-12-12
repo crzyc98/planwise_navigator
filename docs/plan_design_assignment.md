@@ -90,12 +90,17 @@ core contribution (`employer_core.family: none`), or both. When `family: none`
 is set, `cap_percent` / `contribution_rate` and schedules may be omitted and
 default to `0.0` (and core integration is off for that design).
 
-- **Precedence:** a run-wide `none` wins. With `dc_plan.core_status: none` (or
-  `employer_core_contribution.status: none`) every design gets no core
-  contribution, and with `dc_plan.match_status: none` (or
-  `employer_match.employer_match_status: none`) every design gets no match.
-  Otherwise any design with `family: none` gets no contribution and all other
-  designs are unaffected.
+- **Precedence:** a run-wide `none` wins. With a run-wide core status of `none`
+  every design gets no core contribution, and with a run-wide match status of
+  `none` every design gets no match. The run-wide status is `dc_plan.core_status`
+  / `dc_plan.match_status` when set; only when `dc_plan` leaves it unset does
+  `employer_core_contribution.status` / `employer_match.employer_match_status`
+  apply. Otherwise any design with `family: none` gets no contribution and all
+  other designs are unaffected.
+- **A design never inherits `none`.** A design that leaves out its family takes
+  the run-wide formula, except that a run-wide `none` falls back to
+  deferral-based match / flat core. Such a design must still carry its own tiers
+  or rate, or say `family: none` itself.
 - **Eligibility and audit trail:** employees excluded by a run-wide `none` or by
   their assigned design are recorded as not eligible
   (`eligible_for_core = FALSE` / `eligible_for_match = FALSE` in

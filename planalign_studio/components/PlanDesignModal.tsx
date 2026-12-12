@@ -8,7 +8,7 @@
 
 import React, { useEffect, useCallback } from 'react';
 import { X, ShieldCheck, Zap, Settings, TrendingUp, Clock, CheckCircle, XCircle } from 'lucide-react';
-import { displayedHiredOnOrAfter } from './planDesignLimits';
+import { contributionOff, displayedHiredOnOrAfter } from './planDesignLimits';
 
 interface PlanDesignModalProps {
   readonly config: Record<string, any> | null;
@@ -114,8 +114,9 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
   const corePointsSchedule: any[] = dc.core_points_schedule || [];
   const coreAgeSchedule: any[] = dc.core_age_schedule || [];
 
-  const matchOn = Boolean(dc.match_enabled) && dc.match_status !== 'none';
-  const coreOn = Boolean(dc.core_enabled) && dc.core_status !== 'none';
+  const matchOff = contributionOff(config ?? {}, 'match');
+  const matchOn = Boolean(dc.match_enabled) && !matchOff;
+  const coreOn = Boolean(dc.core_enabled) && !contributionOff(config ?? {}, 'core');
   const matchHiredOnOrAfter = displayedHiredOnOrAfter(config, 'match');
   const coreHiredOnOrAfter = displayedHiredOnOrAfter(config, 'core');
 
@@ -171,7 +172,7 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
             <SectionHeader icon={Zap} title="Employer Match Formula">
               <StatusBadge enabled={matchOn} />
             </SectionHeader>
-            {dc.match_enabled !== false && dc.match_status !== 'none' && (
+            {!matchOff && (
               <div className="space-y-3">
                 <dl className="grid grid-cols-6 gap-x-4 gap-y-3">
                   <Field label="Match Calculation Mode" value={formatMatchMode(matchMode)} />
