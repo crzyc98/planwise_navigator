@@ -6,6 +6,7 @@ from pathlib import Path
 
 from planalign_core.markdown import markdown_code
 
+from .metrics import IRS_COMPLIANCE_PASS_NOTE
 from .models import OptimizerRun
 
 
@@ -55,6 +56,10 @@ def write_report(run: OptimizerRun, output_dir: Path) -> Path:
                 ],
             ]
         )
+    spec = getattr(run, "objective_constraint_spec", None)
+    constraints = spec.constraints if spec is not None else ()
+    if any(constraint.metric == "irs_compliance_pass" for constraint in constraints):
+        lines.extend(["", f"Note: {IRS_COMPLIANCE_PASS_NOTE}"])
     lines.extend(
         [
             "",

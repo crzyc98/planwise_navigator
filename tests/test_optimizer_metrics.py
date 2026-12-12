@@ -6,10 +6,18 @@ import duckdb
 import pytest
 
 from planalign_optimizer.metrics import (
+    IRS_COMPLIANCE_PASS_NOTE,
     evaluate_constraint_metric,
     extract_point_metrics,
 )
-from planalign_optimizer.models import ConstraintSpec
+from planalign_optimizer.models import (
+    ConstraintSpec,
+    DesignSpaceSpec,
+    ObjectiveConstraintSpec,
+    ObjectiveTerm,
+    OptimizerRun,
+)
+from planalign_optimizer.report import write_report
 
 pytestmark = pytest.mark.fast
 
@@ -97,3 +105,41 @@ def test_fixed_percentile_and_compliance_mart_are_supported(tmp_path: Path) -> N
         )
         connection.execute("INSERT INTO dq_compliance_monitoring VALUES ('COMPLIANT')")
     assert extract_point_metrics(candidate)["irs_compliance_pass"] == 1.0
+
+
+def test_compliance_metric_note_discloses_hire_date_class_limit(
+    tmp_path: Path,
+) -> None:
+    assert "hire-date class" in IRS_COMPLIANCE_PASS_NOTE
+
+    def _run(constraints: tuple[ConstraintSpec, ...]) -> OptimizerRun:
+        return OptimizerRun(
+            run_id="opt-1",
+            design_space=DesignSpaceSpec(levers=()),
+            objective_constraint_spec=ObjectiveConstraintSpec(
+                objectives=(
+                    ObjectiveTerm(
+                        metric="total_employer_plan_cost", direction="minimize"
+                    ),
+                ),
+                constraints=constraints,
+            ),
+            max_runs=1,
+            search_seed=1,
+            baseline_config_fingerprint="a" * 64,
+        )
+
+    without = write_report(_run(()), tmp_path)
+    assert IRS_COMPLIANCE_PASS_NOTE not in without.read_text(encoding="utf-8")
+
+    with_compliance = write_report(
+        _run(
+            (
+                ConstraintSpec(
+                    metric="irs_compliance_pass", operator="==", threshold=1.0
+                ),
+            )
+        ),
+        tmp_path,
+    )
+    assert IRS_COMPLIANCE_PASS_NOTE in with_compliance.read_text(encoding="utf-8")

@@ -28,6 +28,7 @@ import {
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 import { useChartTheme } from '../hooks/useChartTheme';
 import { PlanDesignModal, formatMatchMode } from './PlanDesignModal';
+import { effectiveHiredOnOrAfter } from './planDesignLimits';
 import { LayoutContextType } from './Layout';
 import SelectedComparisonRuns from './SelectedComparisonRuns';
 import ComparisonIntegrityBanner from './ComparisonIntegrityBanner';
@@ -234,9 +235,21 @@ function loadComparisonPrefs(
  * config has not loaded — the caller says so rather than showing a default,
  * because a wrong plan design here reads as fact.
  */
-const derivePlanSummary = (config: Record<string, any> | null) => {
+export const derivePlanSummary = (config: Record<string, any> | null) => {
+  const coreCutoff = effectiveHiredOnOrAfter(config, 'core');
+  const matchCutoff = effectiveHiredOnOrAfter(config, 'match');
   const dc = config?.dc_plan;
-  if (!dc) return null;
+  if (!dc) {
+    if (!coreCutoff && !matchCutoff) return null;
+    return {
+      core: coreCutoff
+        ? `Applies only to employees hired on or after ${coreCutoff} (formula not recorded).`
+        : 'Formula not recorded.',
+      match: matchCutoff
+        ? `Applies only to employees hired on or after ${matchCutoff} (formula not recorded).`
+        : 'Formula not recorded.',
+    };
+  }
 
   // Rates are stored as fractions; the naive ×100 renders 0.035 as 3.5000000000000004.
   const pct = (fraction: number | null | undefined) => +((fraction ?? 0) * 100).toFixed(2);
@@ -289,6 +302,9 @@ const derivePlanSummary = (config: Record<string, any> | null) => {
     }
     core = `${core.slice(0, -1)}, plus ${disparityRate}% above ${integrationLevel}.`;
   }
+  if (dc.core_enabled !== false && dc.core_status !== 'none' && coreCutoff) {
+    core = `${core} Applies only to employees hired on or after ${coreCutoff}.`;
+  }
 
   let match: string;
   const tiers: any[] = dc.match_tiers ?? [];
@@ -301,6 +317,9 @@ const derivePlanSummary = (config: Record<string, any> | null) => {
     match = `${tiers.length} deferral tiers, capped at ${pct(dc.match_cap_percent)}% of pay.`;
   } else {
     match = `${formatMatchMode(dc.match_status)}, capped at ${pct(dc.match_cap_percent)}% of pay.`;
+  }
+  if (dc.match_enabled !== false && matchCutoff) {
+    match = `${match} Applies only to employees hired on or after ${matchCutoff}.`;
   }
 
   return { core, match };

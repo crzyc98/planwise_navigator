@@ -31,6 +31,7 @@ from .database_path_resolver import (
 from .config_paths import EMPTY_MEANS_UNSET, ignored_delta
 from .duckdb_access import open_result_database
 from .run_trust import evaluate_run_trust
+from .simulation.run_archiver import apply_effective_hire_date_cutoffs
 
 logger = logging.getLogger(__name__)
 
@@ -118,7 +119,7 @@ class ConfigDiffService:
                     f"Unable to read selected-run config for {scenario_id}"
                 ) from exc
             if isinstance(archived, dict):
-                return archived
+                return _normalize_hire_date_cutoffs(archived, scenario_id)
         config = (
             self.storage.get_merged_config_for(workspace, scenario_id)
             if workspace is not None
@@ -126,7 +127,7 @@ class ConfigDiffService:
         )
         if config is None:
             raise ValueError(f"Unable to resolve effective config for {scenario_id}")
-        return config
+        return _normalize_hire_date_cutoffs(config, scenario_id)
 
     def _read_provenance(
         self,
@@ -246,6 +247,19 @@ def _make_delta(path: str, value_a: Any, value_b: Any) -> ConfigDelta:
     if value_b is _MISSING:
         return ConfigDelta(path=path, a=value_a, b=None, status="only_a")
     return ConfigDelta(path=path, a=value_a, b=value_b, status="changed")
+
+
+def _normalize_hire_date_cutoffs(
+    config: dict[str, Any], scenario_id: str
+) -> dict[str, Any]:
+    """Resolve Studio core/match hire-date overrides so diffs compare effective dates."""
+    try:
+        return apply_effective_hire_date_cutoffs(config)
+    except ValueError as exc:
+        logger.warning(
+            "Unable to normalize hire-date cutoffs for %s: %s", scenario_id, exc
+        )
+        return config
 
 
 def _is_cosmetic(path: str) -> bool:

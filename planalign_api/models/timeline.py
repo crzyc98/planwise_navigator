@@ -68,6 +68,10 @@ class YearState(ContributionSourceAudit):
     employer_core_amount: float | None = None
     total_employer_contributions: float | None = None
     irs_limit_reached: bool | None = None
+    eligible_for_core: bool | None = None
+    core_eligibility_reason: str | None = None
+    eligible_for_match: bool | None = None
+    match_eligibility_reason: str | None = None
 
 
 class TimelineYear(APIModel):

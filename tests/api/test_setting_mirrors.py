@@ -39,6 +39,12 @@ def test_folds_copies_that_agree_after_scaling() -> None:
             ),
             _changed("dc_plan.core_points_pre_service_rate", 1, 2),
             _changed("employer_core_contribution.points_pre_service_rate", 1.0, 2.0),
+            _changed("dc_plan.core_hired_on_or_after", None, "2013-01-01"),
+            _changed(
+                "employer_core_contribution.eligibility.hired_on_or_after",
+                None,
+                "2013-01-01",
+            ),
             _changed("dc_plan.match_hired_on_or_after", None, "2013-01-01"),
             _changed(
                 "employer_match.eligibility.hired_on_or_after", None, "2013-01-01"
@@ -51,6 +57,7 @@ def test_folds_copies_that_agree_after_scaling() -> None:
         "dc_plan.core_contribution_rate_percent",
         "dc_plan.core_min_tenure_years",
         "dc_plan.core_points_pre_service_rate",
+        "dc_plan.core_hired_on_or_after",
         "dc_plan.match_hired_on_or_after",
         "dc_plan.match_cap_percent",
     ]

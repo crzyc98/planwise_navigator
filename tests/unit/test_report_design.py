@@ -242,3 +242,119 @@ def test_integration_without_level_or_rate_says_so():
         "that is not recorded (rate not recorded), whether or not the employee "
         "defers."
     )
+
+
+# --------------------------------------------------------------------------
+# Core and match hire-date limits (#1427)
+# --------------------------------------------------------------------------
+def test_core_and_match_hire_date_limits_in_dc_plan():
+    tiers = [{"employee_min": 0.0, "employee_max": 0.06, "match_rate": 1.0}]
+    base_dc = {
+        "core_contribution_rate_percent": 3.0,
+        "match_tiers": tiers,
+        "match_cap_percent": 0.04,
+    }
+    unset = _design(base_dc)
+    assert unset.core == "3% of pay, whether or not the employee defers."
+    assert unset.match == "100% of the first 6% deferred (up to 4% of pay)."
+
+    limited = _design(
+        {
+            **base_dc,
+            "core_hired_on_or_after": "2013-01-01",
+            "match_hired_on_or_after": "2015-06-01",
+        }
+    )
+    assert limited.core == (
+        "3% of pay, whether or not the employee defers. "
+        "Applies only to employees hired on or after 2013-01-01."
+    )
+    assert limited.match == (
+        "100% of the first 6% deferred (up to 4% of pay). "
+        "Applies only to employees hired on or after 2015-06-01."
+    )
+
+
+def test_hire_date_limits_work_for_engine_key_only_config_without_dc_plan():
+    design = describe_plan_design(
+        {
+            "enrollment": {"auto_enrollment": {"enabled": True}},
+            "employer_core_contribution": {
+                "eligibility": {"hired_on_or_after": "2013-01-01"}
+            },
+            "employer_match": {"eligibility": {"hired_on_or_after": "2018-01-01"}},
+        }
+    )
+    assert design.eligibility == NOT_RECORDED
+    assert design.auto_enrollment == NOT_RECORDED
+    assert design.escalation == NOT_RECORDED
+    assert design.core == (
+        "Applies only to employees hired on or after 2013-01-01 (formula not recorded)."
+    )
+    assert design.match == (
+        "Applies only to employees hired on or after 2018-01-01 (formula not recorded)."
+    )
+
+    core_only = describe_plan_design(
+        {
+            "employer_core_contribution": {
+                "eligibility": {"hired_on_or_after": "2013-01-01"}
+            },
+        }
+    )
+    assert core_only.match == NOT_RECORDED
+    assert "2013-01-01" in core_only.core
+
+
+def test_hire_date_limits_precedence_and_clearing_with_both_keys():
+    tiers = [{"employee_min": 0.0, "employee_max": 0.06, "match_rate": 1.0}]
+    base_dc = {
+        "core_contribution_rate_percent": 3.0,
+        "match_tiers": tiers,
+        "match_cap_percent": 0.04,
+    }
+    engine_sections = {
+        "employer_core_contribution": {
+            "eligibility": {"hired_on_or_after": "2013-01-01"}
+        },
+        "employer_match": {"eligibility": {"hired_on_or_after": "2014-01-01"}},
+    }
+    inherited = _design(base_dc, **engine_sections)
+    assert "hired on or after 2013-01-01" in inherited.core
+    assert "hired on or after 2014-01-01" in inherited.match
+
+    replaced = _design(
+        {
+            **base_dc,
+            "core_hired_on_or_after": "2020-01-01",
+            "match_hired_on_or_after": "2021-01-01",
+        },
+        **engine_sections,
+    )
+    assert "2020-01-01" in replaced.core and "2013-01-01" not in replaced.core
+    assert "2021-01-01" in replaced.match and "2014-01-01" not in replaced.match
+
+    for clear_value in (None, "", "   "):
+        cleared = _design(
+            {
+                **base_dc,
+                "core_hired_on_or_after": clear_value,
+                "match_hired_on_or_after": clear_value,
+            },
+            **engine_sections,
+        )
+        assert cleared.core == "3% of pay, whether or not the employee defers."
+        assert cleared.match == "100% of the first 6% deferred (up to 4% of pay)."
+
+
+def test_disabled_core_or_match_does_not_add_hire_date_limit():
+    design = _design(
+        {
+            "core_enabled": False,
+            "core_hired_on_or_after": "2013-01-01",
+            "match_enabled": False,
+            "match_hired_on_or_after": "2015-01-01",
+        }
+    )
+    assert design.core == "No core contribution."
+    assert design.match == "No employer match."

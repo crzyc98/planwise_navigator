@@ -11,7 +11,10 @@ import yaml  # type: ignore[import]  # types-PyYAML not in CI deps
 
 from planalign_core.constants import DATABASE_FILENAME, STATUS_COMPLETED
 from planalign_orchestrator.config.export import resolve_effective_core_contribution
-from planalign_orchestrator.config.workforce import validate_match_hired_on_or_after
+from planalign_orchestrator.config.workforce import (
+    validate_core_hired_on_or_after,
+    validate_match_hired_on_or_after,
+)
 
 from ...constants import DEFAULT_MAX_RUNS_PER_SCENARIO
 from ...storage.workspace_storage import WorkspaceStorage
@@ -211,39 +214,93 @@ def _effective_config(config: Dict[str, Any]) -> Dict[str, Any]:
     what actually ran. Resolution is confined to the archive: the merged config
     the engine sees is untouched, so `config_fingerprint` is unaffected.
     """
-    effective = _with_effective_match_cutoff(config)
-    resolved = resolve_effective_core_contribution(config)
-    if not resolved:
-        return effective
+    dc_plan = config.get("dc_plan")
+    has_other_core_keys = isinstance(dc_plan, dict) and any(
+        key.startswith("core_") and key != "core_hired_on_or_after" for key in dc_plan
+    )
+    effective = config
+    if has_other_core_keys:
+        resolved = resolve_effective_core_contribution(config)
+        if resolved:
+            effective = dict(effective)
+            core = dict(effective.get("employer_core_contribution") or {})
+            core.update(resolved)
+            effective["employer_core_contribution"] = core
+    return apply_effective_hire_date_cutoffs(effective)
 
-    effective = dict(effective)
-    core = dict(effective.get("employer_core_contribution") or {})
-    core.update(resolved)
-    effective["employer_core_contribution"] = core
-    return effective
+
+def _remove_engine_cutoff(effective: Dict[str, Any], section_key: str) -> None:
+    raw_section = effective.get(section_key)
+    if not isinstance(raw_section, dict):
+        return
+    raw_eligibility = raw_section.get("eligibility")
+    if (
+        not isinstance(raw_eligibility, dict)
+        or "hired_on_or_after" not in raw_eligibility
+    ):
+        return
+    section = dict(raw_section)
+    eligibility = dict(raw_eligibility)
+    eligibility.pop("hired_on_or_after", None)
+    section["eligibility"] = eligibility
+    effective[section_key] = section
 
 
-def _with_effective_match_cutoff(config: Dict[str, Any]) -> Dict[str, Any]:
-    """Record the match hire-date cutoff the run used (#1425).
+def _set_engine_cutoff(
+    effective: Dict[str, Any], section_key: str, cutoff: str
+) -> None:
+    section = dict(effective.get(section_key) or {})
+    eligibility = dict(section.get("eligibility") or {})
+    eligibility["hired_on_or_after"] = cutoff
+    section["eligibility"] = eligibility
+    effective[section_key] = section
 
-    `dc_plan.match_hired_on_or_after` sets or, when null or blank, clears the
-    cutoff under `employer_match.eligibility`. Without that key the config is
-    returned as it is.
+
+def _with_effective_cutoff(
+    config: Dict[str, Any],
+    *,
+    section_key: str,
+    dc_plan_key: str,
+    resolver: Callable[[Any, Any], Optional[str]],
+) -> Dict[str, Any]:
+    """Record the effective hire-date cutoff and drop cleared Studio keys (#1427).
+
+    When ``dc_plan.<dc_plan_key>`` is present, resolves the cutoff through the
+    shared engine validator: a set date is recorded under both
+    ``<section_key>.eligibility.hired_on_or_after`` and ``dc_plan.<dc_plan_key>``;
+    a null or blank value removes both keys so a cleared override archives
+    identically to an omitted cutoff. Without that key the config is untouched.
     """
     dc_plan = config.get("dc_plan")
-    if not isinstance(dc_plan, dict) or "match_hired_on_or_after" not in dc_plan:
+    if not isinstance(dc_plan, dict) or dc_plan_key not in dc_plan:
         return config
-    cutoff = validate_match_hired_on_or_after(config.get("employer_match"), dc_plan)
+    cutoff = resolver(config.get(section_key), dc_plan)
     effective = dict(config)
-    match = dict(effective.get("employer_match") or {})
-    eligibility = dict(match.get("eligibility") or {})
+    updated_dc = dict(dc_plan)
     if cutoff is None:
-        eligibility.pop("hired_on_or_after", None)
+        updated_dc.pop(dc_plan_key, None)
+        _remove_engine_cutoff(effective, section_key)
     else:
-        eligibility["hired_on_or_after"] = cutoff
-    match["eligibility"] = eligibility
-    effective["employer_match"] = match
+        updated_dc[dc_plan_key] = cutoff
+        _set_engine_cutoff(effective, section_key, cutoff)
+    effective["dc_plan"] = updated_dc
     return effective
+
+
+def apply_effective_hire_date_cutoffs(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Apply Studio core and match hire-date cutoff precedence without mutating input."""
+    effective = _with_effective_cutoff(
+        config,
+        section_key="employer_match",
+        dc_plan_key="match_hired_on_or_after",
+        resolver=validate_match_hired_on_or_after,
+    )
+    return _with_effective_cutoff(
+        effective,
+        section_key="employer_core_contribution",
+        dc_plan_key="core_hired_on_or_after",
+        resolver=validate_core_hired_on_or_after,
+    )
 
 
 def _save_config(run_dir: Path, config: Dict[str, Any]) -> None:

@@ -347,3 +347,79 @@ def test_binary_noise_is_not_a_difference_but_real_changes_are() -> None:
         "simulation.random_seed",
         "tiers",
     ]
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("section_key", "dc_key"),
+    [
+        ("employer_core_contribution", "core_hired_on_or_after"),
+        ("employer_match", "match_hired_on_or_after"),
+    ],
+)
+@pytest.mark.parametrize("clear_value", [None, "", "   "])
+def test_hire_date_cutoff_agrees_across_archive_diff_and_evidence_pack(
+    section_key: str, dc_key: str, clear_value
+) -> None:
+    """Effective hire-date limits fold to one line across archive, diff, and evidence pack (#1427)."""
+    from planalign_api.services.config_diff_service import shown_differences
+    from planalign_api.services.setting_mirrors import fold_mirrored
+    from planalign_api.services.simulation.run_archiver import _effective_config
+
+    studio_inherited = {"dc_plan": {dc_key: "2013-01-01"}}
+    studio_cleared = {
+        section_key: {"eligibility": {"hired_on_or_after": "2013-01-01"}},
+        "dc_plan": {dc_key: clear_value},
+    }
+    studio_changed = {
+        section_key: {"eligibility": {"hired_on_or_after": "2013-01-01"}},
+        "dc_plan": {dc_key: "2018-01-01"},
+    }
+    engine_inherited = {
+        section_key: {"eligibility": {"hired_on_or_after": "2013-01-01"}},
+        "dc_plan": {},
+    }
+    omitted = {"dc_plan": {}}
+
+    # 1. Studio inherit vs clear: one folded difference ("2013-01-01" vs None)
+    archived_inherit = _effective_config(studio_inherited)
+    archived_clear = _effective_config(studio_cleared)
+    deltas_clear = config_diff_module.diff_configs(archived_inherit, archived_clear)[0]
+    folded_clear = fold_mirrored(shown_differences(deltas_clear))
+    assert [(d.path, d.a, d.b, d.status) for d in folded_clear] == [
+        (f"dc_plan.{dc_key}", "2013-01-01", None, "only_a")
+    ]
+
+    # 2. Studio inherit vs change: one folded difference ("2013-01-01" vs "2018-01-01")
+    archived_change = _effective_config(studio_changed)
+    deltas_change = config_diff_module.diff_configs(archived_inherit, archived_change)[
+        0
+    ]
+    folded_change = fold_mirrored(shown_differences(deltas_change))
+    assert [(d.path, d.a, d.b, d.status) for d in folded_change] == [
+        (f"dc_plan.{dc_key}", "2013-01-01", "2018-01-01", "changed")
+    ]
+
+    # 3. Engine-key inherit vs Studio clear: one difference on engine path
+    archived_engine = _effective_config(engine_inherited)
+    deltas_engine_clear = config_diff_module.diff_configs(
+        archived_engine, archived_clear
+    )[0]
+    folded_engine_clear = fold_mirrored(shown_differences(deltas_engine_clear))
+    assert [(d.path, d.a, d.b, d.status) for d in folded_engine_clear] == [
+        (f"{section_key}.eligibility.hired_on_or_after", "2013-01-01", None, "only_a")
+    ]
+
+    # 4. Omitted vs Studio clear: zero differences (exact parity)
+    assert (
+        config_diff_module.diff_configs(_effective_config(omitted), archived_clear)[0]
+        == []
+    )
+
+    # 5. Unrun ConfigDiffService.compare matches archived diff for inherit vs clear
+    unrun = _service({"a": engine_inherited, "b": studio_cleared}).compare(
+        "ws", "a", "b", {"a": "A", "b": "B"}
+    )
+    assert [(d.path, d.a, d.b, d.status) for d in fold_mirrored(unrun.differences)] == [
+        (f"{section_key}.eligibility.hired_on_or_after", "2013-01-01", None, "only_a")
+    ]

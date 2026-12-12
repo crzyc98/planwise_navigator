@@ -17,6 +17,10 @@ from planalign_api.models.report import ReportPlanDesign
 from planalign_orchestrator.config.permitted_disparity import (
     normalize_dc_plan_integration,
 )
+from planalign_orchestrator.config.workforce import (
+    validate_core_hired_on_or_after,
+    validate_match_hired_on_or_after,
+)
 
 NOT_RECORDED = "Not recorded in this scenario's plan design."
 
@@ -38,21 +42,30 @@ Band = Mapping[str, Any]
 
 def describe_plan_design(config: Config | None) -> ReportPlanDesign:
     """Plain-language eligibility, enrollment, escalation, match and core."""
-    dc = (config or {}).get("dc_plan")
+    cfg = config or {}
+    dc = cfg.get("dc_plan")
     if not isinstance(dc, Mapping) or not dc:
         return ReportPlanDesign(
             eligibility=NOT_RECORDED,
             auto_enrollment=NOT_RECORDED,
             escalation=NOT_RECORDED,
-            match=NOT_RECORDED,
-            core=NOT_RECORDED,
+            match=_engine_only_hire_date_description(
+                cfg.get("employer_match"),
+                validate_match_hired_on_or_after(cfg.get("employer_match"), dc),
+            ),
+            core=_engine_only_hire_date_description(
+                cfg.get("employer_core_contribution"),
+                validate_core_hired_on_or_after(
+                    cfg.get("employer_core_contribution"), dc
+                ),
+            ),
         )
     return ReportPlanDesign(
         eligibility=_eligibility(dc),
-        auto_enrollment=_auto_enrollment(dc, config or {}),
+        auto_enrollment=_auto_enrollment(dc, cfg),
         escalation=_escalation(dc),
-        match=_match(dc),
-        core=_core(dc, config or {}),
+        match=_match(dc, cfg),
+        core=_core(dc, cfg),
     )
 
 
@@ -294,15 +307,20 @@ _MATCH_MODES: dict[str, Callable[[Config], str]] = {
 }
 
 
-def _match(dc: Config) -> str:
+def _match(dc: Config, config: Config) -> str:
     if dc.get("match_enabled") is False:
         return "No employer match."
+    cutoff = validate_match_hired_on_or_after(config.get("employer_match"), dc)
     mode = str(dc.get("match_status") or "deferral_based")
     describe = _MATCH_MODES.get(mode)
     if describe is None:
-        return f"{mode.replace('_', ' ').capitalize()} match."
+        return f"{mode.replace('_', ' ').capitalize()} match." + _hire_date_sentence(
+            cutoff
+        )
     text = describe(dc)
-    return text if text == NOT_RECORDED else text + _conditions(dc, "match")
+    if text == NOT_RECORDED:
+        return _formula_not_recorded_with_cutoff(cutoff)
+    return text + _hire_date_sentence(cutoff) + _conditions(dc, "match")
 
 
 # --------------------------------------------------------------------------
@@ -362,6 +380,9 @@ _CORE_MODES: dict[str, Callable[[Config], str]] = {
 def _core(dc: Config, config: Config) -> str:
     if dc.get("core_enabled") is False or dc.get("core_status") == "none":
         return "No core contribution."
+    cutoff = validate_core_hired_on_or_after(
+        config.get("employer_core_contribution"), dc
+    )
     status = str(dc.get("core_status") or "flat")
     describe = _CORE_MODES.get(status)
     if describe is not None:
@@ -370,9 +391,13 @@ def _core(dc: Config, config: Config) -> str:
         rate = _num(dc.get("core_contribution_rate_percent"))
         base = NOT_RECORDED if rate is None else f"{_pct_points(rate)} of pay"
     if base == NOT_RECORDED:
-        return NOT_RECORDED
+        return _formula_not_recorded_with_cutoff(cutoff)
     text = base.rstrip(".") + _integration(dc, config)
-    return f"{text}, whether or not the employee defers." + _conditions(dc, "core")
+    return (
+        f"{text}, whether or not the employee defers."
+        + _hire_date_sentence(cutoff)
+        + _conditions(dc, "core")
+    )
 
 
 def _integration_settings(dc: Config, config: Config) -> dict[str, Any]:
@@ -413,6 +438,33 @@ def _integration(dc: Config, config: Config) -> str:
     if rate is None:
         return f", plus an extra contribution on pay above {level} (rate not recorded)"
     return f", plus {_pct(rate)} of pay above {level}"
+
+
+def _hire_date_sentence(cutoff: str | None) -> str:
+    """' Applies only to employees hired on or after 2013-01-01.' or ''."""
+    if not cutoff:
+        return ""
+    return f" Applies only to employees hired on or after {cutoff}."
+
+
+def _formula_not_recorded_with_cutoff(cutoff: str | None) -> str:
+    if not cutoff:
+        return NOT_RECORDED
+    return (
+        f"Applies only to employees hired on or after {cutoff} "
+        "(formula not recorded)."
+    )
+
+
+def _engine_only_hire_date_description(section: Any, cutoff: str | None) -> str:
+    """State an engine-key hire-date limit when a config has no dc_plan block."""
+    if not cutoff:
+        return NOT_RECORDED
+    if isinstance(section, Mapping) and (
+        section.get("enabled") is False or section.get("status") == "none"
+    ):
+        return NOT_RECORDED
+    return _formula_not_recorded_with_cutoff(cutoff)
 
 
 def _conditions(dc: Config, prefix: str) -> str:

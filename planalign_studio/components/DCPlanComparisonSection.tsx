@@ -616,7 +616,7 @@ export default function DCPlanComparisonSection({
       {/* E066: Contribution Rate Trends */}
       <ChartCard
         title="Contribution Rate Trends"
-        subtitle="Employee, match, core, and total contributions as % of compensation"
+        subtitle="Employee, match, core, and total contributions as % of all-employee pay (includes employees excluded from match or core)"
         emptyMessage="No contribution rate data available"
         hasData={contributionRateTrendData.length > 0}
       >

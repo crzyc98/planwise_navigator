@@ -63,7 +63,9 @@ is structurally pinned to the baseline.
 One objective produces a ranked feasible list. Two objectives produce a
 Pareto frontier. The point-estimate metric vocabulary matches seed ensembles:
 headcount, compensation, match cost, total employer plan cost, participation,
-and average deferral rate. `irs_compliance_pass` is available as a constraint.
+and average deferral rate. `irs_compliance_pass` is available as a constraint;
+it checks IRS limit monitoring (`dq_compliance_monitoring`) only and does not
+establish coverage of a hire-date class.
 
 ## Refinement anchor selection
 

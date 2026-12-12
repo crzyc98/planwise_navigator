@@ -237,8 +237,9 @@ _METRICS: tuple[_MetricSpec, ...] = (
         "employer_match_contribution",
         "growth_and_raises",
         DOLLAR_TOLERANCE,
-        "Check the match formula, match eligibility, and that the census lists "
-        "everyone paid during the year, including people who left.",
+        "Check the match formula, match eligibility (including any hire-date "
+        "limit), and that the census lists everyone paid during the year, "
+        "including people who left.",
         "The census has no employer match column, so match can't be compared.",
     ),
     _MetricSpec(
@@ -249,8 +250,9 @@ _METRICS: tuple[_MetricSpec, ...] = (
         "employer_core_contribution",
         "growth_and_raises",
         DOLLAR_TOLERANCE,
-        "Check the core contribution rate, core eligibility, and that the "
-        "census lists everyone paid during the year, including people who left.",
+        "Check the core contribution rate, core eligibility (including any "
+        "hire-date limit), and that the census lists everyone paid during the "
+        "year, including people who left.",
         "The census has no employer core column, so core can't be compared.",
     ),
 )

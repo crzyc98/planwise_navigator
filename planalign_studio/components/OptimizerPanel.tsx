@@ -655,6 +655,11 @@ export default function OptimizerPanel() {
           >
             <Plus size={16} /> Add constraint
           </button>
+          {constraintRows.some((row) => row.metric === 'irs_compliance_pass') && (
+            <p className="text-xs text-ink-muted">
+              <code>irs_compliance_pass</code> checks IRS limit monitoring only; it does not establish coverage of a hire-date class.
+            </p>
+          )}
         </div>
       </div>
 
