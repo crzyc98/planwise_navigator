@@ -8,8 +8,8 @@ Each run still uses its own design from the first simulation year, so the
 combined series is an approximation. Match and core formula changes are close
 to exact: the workforce is the same under the same census and seed, and
 employer cost is computed each year from that year's state. Settings that
-build up history (auto-enrollment, deferral escalation, eligibility, vesting)
-are not: the scenario's run has history a mid-run switch would not have yet.
+build up history (auto-enrollment, deferral escalation, eligibility, a match
+hire-date limit, vesting) are not: the scenario's run has history a mid-run switch would not have yet.
 ``history_warnings`` names the scenarios that differ in those settings.
 """
 
