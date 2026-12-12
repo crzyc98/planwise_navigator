@@ -51,6 +51,7 @@ function formatGroup(group: HireDateSplitGroup, hasPay: boolean): string {
 
 interface PreviewState {
   key: string;
+  workspaceId: string;
   censusPath: string;
   data: HireDateSplitData | null;
   error: string;
@@ -66,6 +67,7 @@ export function useHireDateSplitPreview(
   const key = JSON.stringify([workspaceId ?? '', censusPath, validCutoff]);
   const [state, setState] = useState<PreviewState>({
     key: '',
+    workspaceId: '',
     censusPath: '',
     data: null,
     error: '',
@@ -78,12 +80,13 @@ export function useHireDateSplitPreview(
     const timer = setTimeout(() => {
       analyzeHireDateSplit(id, path, date)
         .then(data => {
-          if (!cancelled) setState({ key, censusPath: path, data, error: '' });
+          if (!cancelled) setState({ key, workspaceId: id, censusPath: path, data, error: '' });
         })
         .catch((error: unknown) => {
           if (!cancelled) {
             setState({
               key,
+              workspaceId: id,
               censusPath: path,
               data: null,
               error: error instanceof Error ? error.message : String(error),
@@ -97,7 +100,7 @@ export function useHireDateSplitPreview(
     };
   }, [key]);
 
-  const sameCensus = state.censusPath === censusPath;
+  const sameCensus = state.workspaceId === (workspaceId ?? '') && state.censusPath === censusPath;
   return {
     data: sameCensus ? state.data : null,
     error: sameCensus ? state.error : '',
@@ -116,14 +119,14 @@ function MissingHireDateWarning({
 }) {
   const verb = count === 1 ? 'has' : 'have';
   const outcome = enforceContracts
-    ? `By default, a census with missing hire dates stops the run at staging. Only with setup.enforce_contracts: false do those employees instead proceed and receive no ${benefitLabel}.`
+    ? `A census with missing hire dates stops the run at staging. With setup.enforce_contracts: false the run goes on and those employees receive no ${benefitLabel}.`
     : `With setup.enforce_contracts: false, the run will not stop at staging and those employees will receive no ${benefitLabel}.`;
   return (
     <p
       role="alert"
       className="mt-2 rounded border border-warning-border bg-warning-surface p-2 text-xs text-warning-ink"
     >
-      {formatPeople(count)} on today&apos;s census {verb} no hire date. {outcome}
+      {formatPeople(count)} on today&apos;s census {verb} no hire date, counting people the run does not start with. {outcome}
     </p>
   );
 }
@@ -140,7 +143,7 @@ export function HireDateSplitCard({
   pending: boolean;
 }) {
   const hasPay = preview.pay_column !== null;
-  const missingCount = preview.missing_hire_date.headcount;
+  const missingCount = preview.census_rows_missing_hire_date;
   return (
     <div
       className="rounded-lg border border-border bg-surface-subtle p-3 text-xs text-ink-muted space-y-1.5"
@@ -159,7 +162,7 @@ export function HireDateSplitCard({
         Population: {preview.population} ({preview.total_headcount.toLocaleString('en-US')}).{' '}
         {preview.pay_column
           ? `Pay column: ${preview.pay_column} (${formatDollars(preview.total_pay)} total, including employees with no hire date).`
-          : 'No pay column found on the census.'}
+          : 'The census has no employee_gross_compensation column, so pay is not shown.'}
       </p>
       <p className="text-ink-subtle">
         Split of today&apos;s census, not projected eligibility. Service, hours, turnover, and future hires are not included.

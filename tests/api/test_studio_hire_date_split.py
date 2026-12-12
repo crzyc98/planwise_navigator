@@ -15,6 +15,9 @@ from planalign_api.services.file_service import FileService
 
 pytestmark = [pytest.mark.fast]
 
+STARTING = "Employees the run starts with (active, no termination date)"
+EVERYONE = "All census employees (no active or termination date column)"
+
 _EXPECTED_RESPONSE_KEYS = {
     "cutoff_date",
     "population",
@@ -24,6 +27,7 @@ _EXPECTED_RESPONSE_KEYS = {
     "hired_before",
     "hired_on_or_after",
     "missing_hire_date",
+    "census_rows_missing_hire_date",
 }
 
 
@@ -83,7 +87,7 @@ def test_split_partitions_headcount_pay_and_shares_inclusively(tmp_path: Path) -
 
     assert set(result) == _EXPECTED_RESPONSE_KEYS
     assert result["cutoff_date"] == "2013-01-01"
-    assert result["population"] == "Active census employees"
+    assert result["population"] == STARTING
     assert result["pay_column"] == "employee_gross_compensation"
     assert result["total_headcount"] == 5
     assert result["total_pay"] == pytest.approx(200_000.0)
@@ -142,7 +146,8 @@ def test_deduplication_matches_stg_census_data(tmp_path: Path) -> None:
     assert result["missing_hire_date"]["headcount"] == 0
 
 
-def test_handles_csv_aliases_and_active_variants(tmp_path: Path) -> None:
+def test_reads_only_the_columns_the_engine_reads(tmp_path: Path) -> None:
+    """Alias columns are invisible to staging, so the preview must not use them."""
     cols = ("employee_id", "active", "hire_date", "salary")
     rows = [
         ("A", "yes", "2011-05-01", 50_000),
@@ -155,10 +160,40 @@ def test_handles_csv_aliases_and_active_variants(tmp_path: Path) -> None:
         "ws", "data/census.csv", "2013-01-01"
     )
 
-    assert result["pay_column"] == "salary"
+    assert result["pay_column"] is None
     assert result["total_headcount"] == 2
+    assert result["missing_hire_date"]["headcount"] == 2
+    assert result["census_rows_missing_hire_date"] == 3
+
+
+def test_population_is_the_workforce_the_run_starts_with(tmp_path: Path) -> None:
+    cols = (
+        "employee_id",
+        "status",
+        "employee_hire_date",
+        "employee_termination_date",
+        "employee_gross_compensation",
+    )
+    rows = [
+        ("E1", "Active", "2010-01-01", None, 40_000.0),
+        ("E2", "Terminated", "2015-01-01", None, 60_000.0),  # status is not read
+        ("E3", "Active", "2010-01-01", "2024-06-30", 99_000.0),  # left: excluded
+        ("E4", "Active", None, "2024-06-30", 99_000.0),  # left, no hire date
+    ]
+    _write_parquet(tmp_path / "ws" / "data" / "terms.parquet", cols, rows)
+
+    result = FileService(tmp_path).analyze_hire_date_split(
+        "ws", "data/terms.parquet", "2013-01-01"
+    )
+
+    assert result["population"] == STARTING
+    assert result["total_headcount"] == 2
+    assert result["total_pay"] == pytest.approx(100_000.0)
     assert result["hired_before"]["headcount"] == 1
     assert result["hired_on_or_after"]["headcount"] == 1
+    assert result["missing_hire_date"]["headcount"] == 0
+    # The staging contract covers every row, so the departed row still counts.
+    assert result["census_rows_missing_hire_date"] == 1
 
 
 def test_handles_missing_hire_date_pay_and_status_columns(tmp_path: Path) -> None:
@@ -170,7 +205,7 @@ def test_handles_missing_hire_date_pay_and_status_columns(tmp_path: Path) -> Non
         "ws", "data/minimal.parquet", "2013-01-01"
     )
 
-    assert result["population"] == "All census employees (no active status column)"
+    assert result["population"] == EVERYONE
     assert result["pay_column"] is None
     assert result["total_headcount"] == 2
     assert result["total_pay"] == 0.0
@@ -181,25 +216,16 @@ def test_handles_missing_hire_date_pay_and_status_columns(tmp_path: Path) -> Non
     }
 
 
-def test_handles_status_column_and_zero_total_pay(tmp_path: Path) -> None:
-    cols = (
-        "employee_id",
-        "status",
-        "employee_hire_date",
-        "employee_gross_compensation",
-    )
-    rows = [
-        ("E1", "Active", "2010-01-01", 0.0),
-        ("E2", None, "2015-01-01", None),
-        ("E3", "Terminated", "2010-01-01", 50_000.0),
-    ]
-    _write_parquet(tmp_path / "ws" / "data" / "status.parquet", cols, rows)
+def test_handles_zero_total_pay(tmp_path: Path) -> None:
+    cols = ("employee_id", "employee_hire_date", "employee_gross_compensation")
+    rows = [("E1", "2010-01-01", 0.0), ("E2", "2015-01-01", None)]
+    _write_parquet(tmp_path / "ws" / "data" / "zero.parquet", cols, rows)
 
     result = FileService(tmp_path).analyze_hire_date_split(
-        "ws", "data/status.parquet", "2013-01-01"
+        "ws", "data/zero.parquet", "2013-01-01"
     )
 
-    assert result["population"] == "Active census employees"
+    assert result["population"] == EVERYONE
     assert result["total_headcount"] == 2
     assert result["total_pay"] == 0.0
     assert result["hired_before"] == {"headcount": 1, "pay": 0.0, "pay_share": 0.0}

@@ -243,7 +243,7 @@ class HireDateSplitResponse(APIModel):
     )
     population: str = Field(
         ...,
-        description="Census population counted (active employees, deduplicated by employee_id as in staging)",
+        description="Census population counted (the employees a run starts with, deduplicated by employee_id as in staging)",
     )
     pay_column: Optional[str] = Field(
         None,
@@ -266,6 +266,11 @@ class HireDateSplitResponse(APIModel):
     missing_hire_date: HireDateSplitGroup = Field(
         ...,
         description="Counted employees with a missing or unparseable hire date",
+    )
+    census_rows_missing_hire_date: int = Field(
+        ...,
+        ge=0,
+        description="Census employees with a missing or unparseable hire date, including those the run does not start with; any such row stops a run at staging by default",
     )
 
 

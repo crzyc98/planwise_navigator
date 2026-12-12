@@ -22,6 +22,7 @@ const SAMPLE_PREVIEW: HireDateSplitData = {
   hired_before: { headcount: 60, pay: 3_200_000, pay_share: 0.64 },
   hired_on_or_after: { headcount: 37, pay: 1_600_000, pay_share: 0.32 },
   missing_hire_date: { headcount: 3, pay: 200_000, pay_share: 0.04 },
+  census_rows_missing_hire_date: 3,
 };
 
 function mockContext(overrides: {
@@ -98,6 +99,7 @@ describe('HireDateSplitCard', () => {
         preview={{
           ...SAMPLE_PREVIEW,
           missing_hire_date: { headcount: 0, pay: 0, pay_share: 0 },
+          census_rows_missing_hire_date: 0,
         }}
         benefitLabel="core contribution"
         enforceContracts
@@ -124,7 +126,7 @@ describe('HireDateSplitCard', () => {
       />,
     );
     expect(html).toContain('role="alert"');
-    expect(html).toContain('3 people on today&#x27;s census have no hire date.');
+    expect(html).toContain('3 people on today&#x27;s census have no hire date, counting people the run does not start with.');
     expect(html).toContain('stops the run at staging');
     expect(html).toContain('setup.enforce_contracts: false');
     expect(html).toContain('receive no core contribution');
@@ -136,6 +138,7 @@ describe('HireDateSplitCard', () => {
         preview={{
           ...SAMPLE_PREVIEW,
           missing_hire_date: { headcount: 1, pay: 50_000, pay_share: 0.01 },
+          census_rows_missing_hire_date: 1,
         }}
         benefitLabel="employer match"
         enforceContracts={false}
@@ -144,8 +147,26 @@ describe('HireDateSplitCard', () => {
     );
     expect(html).toContain('Updating…');
     expect(html).toContain('role="alert"');
-    expect(html).toContain('1 person on today&#x27;s census has no hire date.');
+    expect(html).toContain('1 person on today&#x27;s census has no hire date, counting people the run does not start with.');
     expect(html).toContain('With setup.enforce_contracts: false, the run will not stop at staging and those employees will receive no employer match.');
+  });
+
+  it('warns when only people the run does not start with are missing a hire date', () => {
+    const html = renderToStaticMarkup(
+      <HireDateSplitCard
+        preview={{
+          ...SAMPLE_PREVIEW,
+          missing_hire_date: { headcount: 0, pay: 0, pay_share: 0 },
+          census_rows_missing_hire_date: 30,
+        }}
+        benefitLabel="core contribution"
+        enforceContracts
+        pending={false}
+      />,
+    );
+    expect(html).toContain('No hire date: 0 people');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('30 people on today&#x27;s census have no hire date');
   });
 
   it('handles a census without a pay column', () => {
@@ -158,13 +179,14 @@ describe('HireDateSplitCard', () => {
           hired_before: { headcount: 60, pay: 0, pay_share: 0 },
           hired_on_or_after: { headcount: 40, pay: 0, pay_share: 0 },
           missing_hire_date: { headcount: 0, pay: 0, pay_share: 0 },
+          census_rows_missing_hire_date: 0,
         }}
         benefitLabel="core contribution"
         enforceContracts
         pending={false}
       />,
     );
-    expect(html).toContain('No pay column found on the census.');
+    expect(html).toContain('The census has no employee_gross_compensation column, so pay is not shown.');
     expect(html).toContain('Hired before 2013-01-01: 60 people');
     expect(html).not.toContain('of total pay');
   });

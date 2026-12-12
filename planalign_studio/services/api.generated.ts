@@ -7962,6 +7962,11 @@ export interface components {
          */
         HireDateSplitResponse: {
             /**
+             * Census Rows Missing Hire Date
+             * @description Census employees with a missing or unparseable hire date, including those the run does not start with; any such row stops a run at staging by default
+             */
+            census_rows_missing_hire_date: number;
+            /**
              * Cutoff Date
              * @description Inclusive ISO hire-date cutoff applied (YYYY-MM-DD)
              */
@@ -7979,7 +7984,7 @@ export interface components {
             pay_column: string | null;
             /**
              * Population
-             * @description Census population counted (active employees, deduplicated by employee_id as in staging)
+             * @description Census population counted (the employees a run starts with, deduplicated by employee_id as in staging)
              */
             population: string;
             /**

@@ -182,28 +182,25 @@ def _fetchone_scalar(cursor: duckdb.DuckDBPyConnection) -> Any:
     return row[0]
 
 
-def _resolve_preferred_column(
-    columns: Sequence[str],
-    preferred: str,
-    allowed: frozenset[str],
-    context: str,
-) -> Optional[str]:
-    """Return the validated canonical column if present, else the first allowlisted alias."""
-    present = set(columns)
-    candidates = [preferred, *(col for col in sorted(allowed) if col != preferred)]
-    for col in candidates:
-        if col in present:
-            return validate_column_name_from_set(col, set(allowed), context)
-    return None
+HIRE_DATE_SPLIT_PAY_COLUMN = "employee_gross_compensation"
 
 
-def _active_population_predicate(columns: Sequence[str]) -> Tuple[str, str]:
-    """Match ``_load_active_census``'s active filter and return its SQL predicate and label."""
-    if "active" in columns:
-        return active_filter_sql(columns), "Active census employees"
-    if "status" in columns:
-        return "(status IS NULL OR LOWER(status) = 'active')", "Active census employees"
-    return "TRUE", "All census employees (no active status column)"
+def _starting_workforce_predicate(columns: Sequence[str]) -> Tuple[str, str]:
+    """SQL for the rows a run starts with, and a label for that population.
+
+    Mirrors the engine: `stg_census_data` gives a row marked inactive a
+    termination date, and `int_baseline_workforce` keeps rows without one.
+    """
+    predicate = active_filter_sql(columns)
+    if "employee_termination_date" in columns:
+        predicate += " AND TRY_CAST(employee_termination_date AS DATE) IS NULL"
+    known = "active" in columns or "employee_termination_date" in columns
+    label = (
+        "Employees the run starts with (active, no termination date)"
+        if known
+        else "All census employees (no active or termination date column)"
+    )
+    return predicate, label
 
 
 def _hire_date_split_group(
@@ -217,49 +214,52 @@ def _hire_date_split_group(
     }
 
 
-def _hire_date_split_sql(
-    columns: Sequence[str],
-    hire_col: Optional[str],
-    pay_col: Optional[str],
-) -> Tuple[str, str]:
-    """Build the staging-parity hire-date split SQL and return ``(sql, population)``."""
-    hire_expr = f'TRY_CAST("{hire_col}" AS DATE)' if hire_col else "CAST(NULL AS DATE)"
+def _hire_date_split_sql(columns: Sequence[str]) -> Tuple[str, str]:
+    """Build the hire-date split SQL and return ``(sql, population)``.
+
+    Reads only the columns `stg_census_data` reads, and de-duplicates on
+    `employee_id` the way it does, so the counts agree with a run.
+    """
+    hire_expr = (
+        "TRY_CAST(employee_hire_date AS DATE)"
+        if "employee_hire_date" in columns
+        else "CAST(NULL AS DATE)"
+    )
     pay_expr = (
-        f'CASE WHEN isfinite(TRY_CAST("{pay_col}" AS DOUBLE)) '
-        f'THEN TRY_CAST("{pay_col}" AS DOUBLE) ELSE NULL END'
-        if pay_col
+        "CASE WHEN isfinite(TRY_CAST(employee_gross_compensation AS DOUBLE)) "
+        "THEN TRY_CAST(employee_gross_compensation AS DOUBLE) ELSE NULL END"
+        if HIRE_DATE_SPLIT_PAY_COLUMN in columns
         else "CAST(NULL AS DOUBLE)"
     )
-    active_pred, population = _active_population_predicate(columns)
+    starts_pred, population = _starting_workforce_predicate(columns)
     has_id = "employee_id" in columns
-    emp_id_expr = "employee_id" if has_id else "NULL"
     rn_expr = (
-        "ROW_NUMBER() OVER (PARTITION BY _emp_id ORDER BY _hire_date DESC, _pay DESC)"
+        "ROW_NUMBER() OVER (PARTITION BY _emp_id "
+        "ORDER BY _hire_date DESC, _pay DESC, _starts DESC)"
         if has_id
         else "1"
     )
     sql = f"""
         WITH typed AS (
-          SELECT {emp_id_expr} AS _emp_id, {hire_expr} AS _hire_date,
-            {pay_expr} AS _pay, ({active_pred}) AS _is_active
+          SELECT {"employee_id" if has_id else "NULL"} AS _emp_id,
+            {hire_expr} AS _hire_date, {pay_expr} AS _pay, ({starts_pred}) AS _starts
           FROM census
         ),
         deduped AS (
-          SELECT _hire_date, _pay, _is_active, {rn_expr} AS _rn FROM typed
-        ),
-        active_census AS (
-          SELECT _hire_date, COALESCE(_pay, 0.0) AS _pay
-          FROM deduped WHERE _rn = 1 AND _is_active
+          SELECT _hire_date, COALESCE(_pay, 0.0) AS _pay, _starts
+          FROM (SELECT *, {rn_expr} AS _rn FROM typed) WHERE _rn = 1
         )
         SELECT
-          COUNT(*), COALESCE(SUM(_pay), 0.0),
-          COUNT(*) FILTER (WHERE _hire_date IS NOT NULL AND _hire_date < CAST(? AS DATE)),
-          COALESCE(SUM(_pay) FILTER (WHERE _hire_date IS NOT NULL AND _hire_date < CAST(? AS DATE)), 0.0),
-          COUNT(*) FILTER (WHERE _hire_date IS NOT NULL AND _hire_date >= CAST(? AS DATE)),
-          COALESCE(SUM(_pay) FILTER (WHERE _hire_date IS NOT NULL AND _hire_date >= CAST(? AS DATE)), 0.0),
-          COUNT(*) FILTER (WHERE _hire_date IS NULL),
-          COALESCE(SUM(_pay) FILTER (WHERE _hire_date IS NULL), 0.0)
-        FROM active_census
+          COUNT(*) FILTER (WHERE _starts),
+          COALESCE(SUM(_pay) FILTER (WHERE _starts), 0.0),
+          COUNT(*) FILTER (WHERE _starts AND _hire_date < CAST(? AS DATE)),
+          COALESCE(SUM(_pay) FILTER (WHERE _starts AND _hire_date < CAST(? AS DATE)), 0.0),
+          COUNT(*) FILTER (WHERE _starts AND _hire_date >= CAST(? AS DATE)),
+          COALESCE(SUM(_pay) FILTER (WHERE _starts AND _hire_date >= CAST(? AS DATE)), 0.0),
+          COUNT(*) FILTER (WHERE _starts AND _hire_date IS NULL),
+          COALESCE(SUM(_pay) FILTER (WHERE _starts AND _hire_date IS NULL), 0.0),
+          COUNT(*) FILTER (WHERE _hire_date IS NULL)
+        FROM deduped
     """
     return sql, population
 
@@ -269,24 +269,19 @@ def _query_hire_date_split(
     columns: Sequence[str],
     cutoff_date: str,
 ) -> Dict[str, Any]:
-    """Aggregate active deduplicated census rows around an inclusive hire-date cutoff."""
-    hire_col = _resolve_preferred_column(
-        columns, "employee_hire_date", CENSUS_HIRE_DATE_COLUMNS, "hire date column"
-    )
-    pay_col = _resolve_preferred_column(
-        columns,
-        "employee_gross_compensation",
-        CENSUS_COMPENSATION_COLUMNS,
-        "compensation column",
-    )
-    sql, population = _hire_date_split_sql(columns, hire_col, pay_col)
+    """Aggregate the starting workforce around an inclusive hire-date cutoff."""
+    sql, population = _hire_date_split_sql(columns)
     row = conn.execute(sql, [cutoff_date] * 4).fetchone()
     assert row is not None, "Expected a row from aggregate query"
     total_hc, total_pay = int(row[0]), float(row[1])
     return {
         "cutoff_date": cutoff_date,
         "population": population,
-        "pay_column": pay_col,
+        "pay_column": (
+            HIRE_DATE_SPLIT_PAY_COLUMN
+            if HIRE_DATE_SPLIT_PAY_COLUMN in columns
+            else None
+        ),
         "total_headcount": total_hc,
         "total_pay": total_pay,
         "hired_before": _hire_date_split_group(int(row[2]), float(row[3]), total_pay),
@@ -296,6 +291,7 @@ def _query_hire_date_split(
         "missing_hire_date": _hire_date_split_group(
             int(row[6]), float(row[7]), total_pay
         ),
+        "census_rows_missing_hire_date": int(row[8]),
     }
 
 
@@ -1345,7 +1341,9 @@ class FileService:
                     f"DELETE FROM census WHERE NOT {active_filter_sql(columns)}"
                 )
             elif "status" in columns:
-                conn.execute("DELETE FROM census WHERE LOWER(status) != 'active'")
+                conn.execute(
+                    "DELETE FROM census WHERE LOWER(CAST(status AS VARCHAR)) != 'active'"
+                )
 
             # Check if we should filter to recent hires
             recent_hires_only = False
@@ -1514,7 +1512,9 @@ class FileService:
         if "active" in columns:
             conn.execute(f"DELETE FROM census WHERE NOT {active_filter_sql(columns)}")
         elif "status" in columns:
-            conn.execute("DELETE FROM census WHERE LOWER(status) != 'active'")
+            conn.execute(
+                "DELETE FROM census WHERE LOWER(CAST(status AS VARCHAR)) != 'active'"
+            )
         return columns
 
     def analyze_hire_date_split(
@@ -1738,7 +1738,9 @@ class FileService:
                     f"DELETE FROM census WHERE NOT {active_filter_sql(columns)}"
                 )
             elif "status" in columns:
-                conn.execute("DELETE FROM census WHERE LOWER(status) != 'active'")
+                conn.execute(
+                    "DELETE FROM census WHERE LOWER(CAST(status AS VARCHAR)) != 'active'"
+                )
 
             # Try to parse hire dates and annualize compensation
             recent_hires_only = False
