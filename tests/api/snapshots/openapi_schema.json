@@ -21401,6 +21401,17 @@
             ],
             "title": "Contribution Source Version"
           },
+          "core_eligibility_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Core Eligibility Reason"
+          },
           "current_age": {
             "anyOf": [
               {
@@ -21466,6 +21477,28 @@
               }
             ],
             "title": "Eligibility Status"
+          },
+          "eligible_for_core": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eligible For Core"
+          },
+          "eligible_for_match": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eligible For Match"
           },
           "employer_core_amount": {
             "anyOf": [
@@ -21615,6 +21648,17 @@
               }
             ],
             "title": "Mandatory Roth Threshold Provenance"
+          },
+          "match_eligibility_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Eligibility Reason"
           },
           "participation_status": {
             "anyOf": [
@@ -21802,7 +21846,11 @@
           "employer_match_amount",
           "employer_core_amount",
           "total_employer_contributions",
-          "irs_limit_reached"
+          "irs_limit_reached",
+          "eligible_for_core",
+          "core_eligibility_reason",
+          "eligible_for_match",
+          "match_eligibility_reason"
         ],
         "title": "YearState",
         "type": "object"

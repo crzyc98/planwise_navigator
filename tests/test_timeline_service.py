@@ -131,3 +131,104 @@ def test_null_audit_columns_in_older_rows_remain_unverified(
     state = service.get_timeline("ws", "scenario", "EMP_A").years[0].state
     assert state.contribution_source_policy == "legacy_unverified"
     assert state.mandatory_roth_status == "not_evaluated"
+
+
+@pytest.mark.fast
+def test_legacy_database_without_eligibility_columns_loads_and_omits_fields(
+    service: TimelineService,
+) -> None:
+    """Databases created before #1424/#1425 lack eligible_for_core/match and int_employer_eligibility."""
+    state = service.get_timeline("ws", "scenario", "EMP_A").years[0].state
+    assert state is not None
+    assert state.eligible_for_core is None
+    assert state.core_eligibility_reason is None
+    assert state.eligible_for_match is None
+    assert state.match_eligibility_reason is None
+
+
+@pytest.mark.fast
+def test_timeline_shows_core_and_match_eligibility_and_exclusion_reasons(
+    service: TimelineService, timeline_db: Path
+) -> None:
+    import duckdb
+
+    with duckdb.connect(str(timeline_db)) as connection:
+        connection.execute(
+            "ALTER TABLE fct_workforce_snapshot ADD COLUMN eligible_for_core BOOLEAN"
+        )
+        connection.execute(
+            "ALTER TABLE fct_workforce_snapshot ADD COLUMN eligible_for_match BOOLEAN"
+        )
+        connection.execute(
+            "UPDATE fct_workforce_snapshot SET eligible_for_core = FALSE, eligible_for_match = TRUE "
+            "WHERE employee_id = 'EMP_A' AND simulation_year = 2025"
+        )
+        connection.execute(
+            "UPDATE fct_workforce_snapshot SET eligible_for_core = TRUE, eligible_for_match = FALSE "
+            "WHERE employee_id = 'EMP_A' AND simulation_year = 2026"
+        )
+        connection.execute("""
+            CREATE TABLE int_employer_eligibility (
+                employee_id VARCHAR,
+                simulation_year INTEGER,
+                core_eligibility_reason VARCHAR,
+                match_eligibility_reason VARCHAR
+            )
+            """)
+        connection.executemany(
+            "INSERT INTO int_employer_eligibility VALUES (?, ?, ?, ?)",
+            [
+                (
+                    "EMP_A",
+                    2025,
+                    "hired_before_cutoff",
+                    "backward_compatibility_simple_rule",
+                ),
+                ("EMP_A", 2026, "eligible", "hired_before_cutoff"),
+            ],
+        )
+
+    timeline = service.get_timeline("ws", "scenario", "EMP_A", years=2)
+    y2025 = timeline.years[0].state
+    y2026 = timeline.years[1].state
+    assert y2025 is not None and y2026 is not None
+
+    assert y2025.eligible_for_core is False
+    assert y2025.core_eligibility_reason == "hired_before_cutoff"
+    # Eligible for match: simple-rule tag must not surface as an exclusion reason.
+    assert y2025.eligible_for_match is True
+    assert y2025.match_eligibility_reason is None
+
+    assert y2026.eligible_for_core is True
+    assert y2026.core_eligibility_reason is None
+    assert y2026.eligible_for_match is False
+    assert y2026.match_eligibility_reason == "hired_before_cutoff"
+
+
+@pytest.mark.fast
+def test_timeline_handles_partial_eligibility_schema_without_core_reason(
+    service: TimelineService, timeline_db: Path
+) -> None:
+    import duckdb
+
+    with duckdb.connect(str(timeline_db)) as connection:
+        connection.execute(
+            "ALTER TABLE fct_workforce_snapshot ADD COLUMN eligible_for_match BOOLEAN DEFAULT FALSE"
+        )
+        connection.execute("""
+            CREATE TABLE int_employer_eligibility (
+                employee_id VARCHAR,
+                simulation_year INTEGER,
+                match_eligibility_reason VARCHAR
+            )
+            """)
+        connection.execute(
+            "INSERT INTO int_employer_eligibility VALUES ('EMP_A', 2025, 'insufficient_hours')"
+        )
+
+    state = service.get_timeline("ws", "scenario", "EMP_A").years[0].state
+    assert state is not None
+    assert state.eligible_for_core is None
+    assert state.core_eligibility_reason is None
+    assert state.eligible_for_match is False
+    assert state.match_eligibility_reason == "insufficient_hours"

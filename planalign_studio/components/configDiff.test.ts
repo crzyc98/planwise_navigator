@@ -188,4 +188,32 @@ describe('config diff rows (#1236)', () => {
     const [row] = configDiffRows([changed('dc_plan.escalation_hire_date_cutoff', '', '2020-01-01')]);
     expect([row.a, row.b]).toEqual(['Not set', '2020-01-01']);
   });
+
+  it('collapses core and match hire-date limits into one labelled row each (#1427)', () => {
+    const rows = configDiffRows([
+      { path: 'dc_plan.core_hired_on_or_after', a: '2013-01-01', b: null, status: 'only_a' },
+      {
+        path: 'employer_core_contribution.eligibility.hired_on_or_after',
+        a: '2013-01-01',
+        b: null,
+        status: 'only_a',
+      },
+      changed('dc_plan.match_hired_on_or_after', '2014-01-01', '2018-01-01'),
+      changed('employer_match.eligibility.hired_on_or_after', '2014-01-01', '2018-01-01'),
+    ]);
+    expect(rows.map(row => [row.label, row.a, row.b, row.paths])).toEqual([
+      [
+        'Core limited to hires on or after',
+        '2013-01-01',
+        'Not set',
+        ['dc_plan.core_hired_on_or_after', 'employer_core_contribution.eligibility.hired_on_or_after'],
+      ],
+      [
+        'Match limited to hires on or after',
+        '2014-01-01',
+        '2018-01-01',
+        ['dc_plan.match_hired_on_or_after', 'employer_match.eligibility.hired_on_or_after'],
+      ],
+    ]);
+  });
 });

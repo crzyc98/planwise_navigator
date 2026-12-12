@@ -22,6 +22,30 @@ from .database_path_resolver import (
 )
 from .duckdb_access import open_result_database
 
+_BASE_STATE_FIELDS = (
+    "simulation_year",
+    "employment_status",
+    "detailed_status_code",
+    "current_compensation",
+    "prorated_annual_compensation",
+    "level_id",
+    "current_age",
+    "current_tenure",
+    "eligibility_status",
+    "is_enrolled",
+    "enrollment_date",
+    "current_deferral_rate",
+    "participation_status",
+    "total_deferral_escalations",
+    "ytd_contributions",
+    "pre_tax_contributions",
+    "roth_contributions",
+    "employer_match_amount",
+    "employer_core_amount",
+    "total_employer_contributions",
+    "irs_limit_reached",
+)
+
 
 class TimelineDatabaseNotFoundError(LookupError):
     """Raised when a scenario has no resolvable results database."""
@@ -269,6 +293,65 @@ class TimelineService:
         return [TimelineEvent(**dict(zip(fields, row))) for row in rows]
 
     @staticmethod
+    def _query_employer_eligibility_reasons(
+        connection: duckdb.DuckDBPyConnection, employee_id: str, years: list[int]
+    ) -> dict[int, dict[str, str | None]]:
+        """Read core/match exclusion reasons when int_employer_eligibility exists."""
+        has_table = connection.execute(
+            "SELECT 1 FROM information_schema.tables "
+            "WHERE table_name = 'int_employer_eligibility' LIMIT 1"
+        ).fetchone()
+        if has_table is None:
+            return {}
+        columns = {
+            row[0]
+            for row in connection.execute(
+                "DESCRIBE int_employer_eligibility"
+            ).fetchall()
+        }
+        reason_fields = tuple(
+            name
+            for name in ("core_eligibility_reason", "match_eligibility_reason")
+            if name in columns
+        )
+        if not reason_fields:
+            return {}
+        reason_select = "".join(f", {name}" for name in reason_fields)
+        rows = connection.execute(
+            f"""
+            SELECT simulation_year {reason_select}
+            FROM int_employer_eligibility
+            WHERE UPPER(employee_id) = UPPER(?) AND simulation_year >= ? AND simulation_year < ?
+            """,
+            [employee_id, min(years), max(years) + 1],
+        ).fetchall()
+        return {
+            int(row[0]): {
+                name: (str(value) if value is not None else None)
+                for name, value in zip(reason_fields, row[1:])
+            }
+            for row in rows
+        }
+
+    @staticmethod
+    def _state_eligibility_fields(
+        row_values: dict[str, object],
+        reasons: dict[str, str | None] | None,
+    ) -> dict[str, object]:
+        """Attach exclusion reasons only when the employee is not eligible."""
+        extra: dict[str, object] = {}
+        if not reasons:
+            return extra
+        for flag_field, reason_field in (
+            ("eligible_for_core", "core_eligibility_reason"),
+            ("eligible_for_match", "match_eligibility_reason"),
+        ):
+            reason = reasons.get(reason_field)
+            if row_values.get(flag_field) is False and reason and reason != "eligible":
+                extra[reason_field] = reason
+        return extra
+
+    @staticmethod
     def _query_states(
         connection: duckdb.DuckDBPyConnection, employee_id: str, years: list[int]
     ) -> dict[int, YearState]:
@@ -281,7 +364,13 @@ class TimelineService:
         source_fields = tuple(
             name for name in ContributionSourceAudit.model_fields if name in columns
         )
-        source_select = "".join(f", {name}" for name in source_fields)
+        eligibility_fields = tuple(
+            name
+            for name in ("eligible_for_core", "eligible_for_match")
+            if name in columns
+        )
+        extra_fields = source_fields + eligibility_fields
+        extra_select = "".join(f", {name}" for name in extra_fields)
         rows = connection.execute(
             f"""
             SELECT simulation_year, employment_status, detailed_status_code,
@@ -291,46 +380,32 @@ class TimelineService:
               participation_status, total_deferral_escalations, ytd_contributions,
               pre_tax_contributions, roth_contributions, employer_match_amount,
               employer_core_amount, total_employer_contributions, irs_limit_reached
-              {source_select}
+              {extra_select}
             FROM fct_workforce_snapshot
             WHERE UPPER(employee_id) = UPPER(?) AND simulation_year >= ? AND simulation_year < ?
             ORDER BY simulation_year
             """,
             [employee_id, min(years), max(years) + 1],
         ).fetchall()
-        fields = (
-            "simulation_year",
-            "employment_status",
-            "detailed_status_code",
-            "current_compensation",
-            "prorated_annual_compensation",
-            "level_id",
-            "current_age",
-            "current_tenure",
-            "eligibility_status",
-            "is_enrolled",
-            "enrollment_date",
-            "current_deferral_rate",
-            "participation_status",
-            "total_deferral_escalations",
-            "ytd_contributions",
-            "pre_tax_contributions",
-            "roth_contributions",
-            "employer_match_amount",
-            "employer_core_amount",
-            "total_employer_contributions",
-            "irs_limit_reached",
-        )
-        states = [
-            YearState(
-                **{
-                    name: value
-                    for name, value in zip(fields + source_fields, row)
-                    if name not in source_fields or value is not None
-                }
+        reasons_by_year = (
+            TimelineService._query_employer_eligibility_reasons(
+                connection, employee_id, years
             )
-            for row in rows
-        ]
+            if eligibility_fields
+            else {}
+        )
+        states: list[YearState] = []
+        for row in rows:
+            row_values: dict[str, object] = {
+                name: value
+                for name, value in zip(_BASE_STATE_FIELDS + extra_fields, row)
+                if name not in extra_fields or value is not None
+            }
+            year_reasons = reasons_by_year.get(int(row[0]))
+            row_values.update(
+                TimelineService._state_eligibility_fields(row_values, year_reasons)
+            )
+            states.append(YearState(**row_values))  # type: ignore[arg-type]
         return {state.simulation_year: state for state in states}
 
     @staticmethod

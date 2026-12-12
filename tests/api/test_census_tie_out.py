@@ -204,6 +204,18 @@ def test_wrong_match_formula_is_a_match_gap(tmp_path: Path) -> None:
     assert message.startswith("Employer match is ")
     assert "above the census" in message
     assert "Check the match formula, match eligibility" in message
+    assert "hire-date limit" in message
+
+
+def test_wrong_core_formula_mentions_hire_date_limit(tmp_path: Path) -> None:
+    _build_run(tmp_path, sim=replace(SIMULATED, core_rate=0.05))
+
+    result = _tie_out(tmp_path)
+
+    assert _statuses(result)["employer_core"] == "gap"
+    message = _row(result, "employer_core").message
+    assert "Check the core contribution rate, core eligibility" in message
+    assert "hire-date limit" in message
 
 
 def test_wrong_eligibility_rule_is_an_eligible_count_gap(tmp_path: Path) -> None:

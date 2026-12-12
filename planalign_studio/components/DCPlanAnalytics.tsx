@@ -162,6 +162,27 @@ const ParticipationTrendTooltip = ({
   );
 };
 
+export function savingsRateDenominatorLabel(excludeZeros: boolean): string {
+  return excludeZeros
+    ? 'Pay of employees who received each contribution (leaves out employees excluded from match or core)'
+    : 'Plan-eligible employees\' pay (includes employees excluded from match or core)';
+}
+
+export function savingsRateTooltipDenominator(
+  excludeZeros: boolean,
+  totalCompensation: number,
+): string {
+  return excludeZeros
+    ? 'Denominator: prorated pay of employees who received each contribution (leaves out employees excluded from match or core)'
+    : `Denominator: ${formatCurrency(totalCompensation)} prorated plan-eligible pay (includes employees excluded from match or core)`;
+}
+
+export function savingsRateSubtitle(excludeZeros: boolean): string {
+  return excludeZeros
+    ? 'Each contribution divided by the prorated pay of employees who received it, so non-contributors and employees excluded from match or core are left out and rates are not additive.'
+    : 'Component contributions divided by prorated plan-eligible pay, including non-contributors and employees excluded from match or core. Rates are compensation-weighted and additive.';
+}
+
 const SavingsTrendTooltip = ({
   active,
   payload,
@@ -181,9 +202,7 @@ const SavingsTrendTooltip = ({
     <div className="bg-surface-raised border border-border rounded-lg shadow-lg px-4 py-3 min-w-[260px]">
       <p className="font-semibold text-ink text-sm">{label} · {populationLabel}</p>
       <p className="text-xs text-ink-muted mt-1 mb-2">
-        {excludeZeros
-          ? 'Denominator: prorated compensation of employees receiving each contribution'
-          : `Denominator: ${formatCurrency(row.totalCompensation)} prorated eligible compensation`}
+        {savingsRateTooltipDenominator(excludeZeros, row.totalCompensation)}
       </p>
       <div className="space-y-1">
         {payload.map((entry: any) => {
@@ -450,6 +469,8 @@ export default function DCPlanAnalytics() {
     ? 'Contributors only (zeros excluded)'
     : 'All employees (zeros included)';
 
+  const rateDenominatorLabel = savingsRateDenominatorLabel(excludeZeros);
+
   const copyMetadataRows = useCallback(() => [
     ['Scenario', analytics?.scenario_name ?? ''],
     ['Population', populationLabel],
@@ -495,6 +516,7 @@ export default function DCPlanAnalytics() {
       rate === null ? 'No eligible compensation' : `${rate.toFixed(2)}%`;
     const lines = [
       ...copyMetadataRows().map(row => row.map(tsvCell).join('\t')),
+      ['Rate denominator', rateDenominatorLabel].map(tsvCell).join('\t'),
       [
         'Year',
         'Employee deferral rate',
@@ -518,7 +540,7 @@ export default function DCPlanAnalytics() {
       ].join('\t'),
     ];
     copySavingsTrend(lines.join('\n'));
-  }, [analytics, trendData, copyMetadataRows, copySavingsTrend]);
+  }, [analytics, trendData, copyMetadataRows, rateDenominatorLabel, copySavingsTrend]);
 
   const deferralDistributionData = activeDeferralDistribution.map((bucket) => ({
     bucket: bucket.bucket,
@@ -1027,9 +1049,7 @@ export default function DCPlanAnalytics() {
                 </button>
               </div>
               <p className="text-xs text-ink-muted mt-1 mb-4">
-                {excludeZeros
-                  ? 'Each contribution divided by the prorated compensation of employees receiving it, so non-contributors are excluded and rates are not additive.'
-                  : 'Component contributions divided by prorated eligible compensation, including non-contributors. Rates are compensation-weighted and additive.'}
+                {savingsRateSubtitle(excludeZeros)}
                 {' '}Gaps indicate no eligible compensation.
               </p>
               {savingsTrendCopyError && (

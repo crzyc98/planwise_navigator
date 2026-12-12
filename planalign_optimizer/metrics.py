@@ -17,6 +17,10 @@ from .models import ConstraintSpec
 
 SUPPORTED_METRICS: Final[tuple[str, ...]] = (*CANONICAL_METRICS, "irs_compliance_pass")
 OBJECTIVE_METRICS: Final[tuple[str, ...]] = CANONICAL_METRICS
+IRS_COMPLIANCE_PASS_NOTE: Final[str] = (
+    "irs_compliance_pass checks IRS limit monitoring (dq_compliance_monitoring) "
+    "only; it does not establish coverage of a hire-date class."
+)
 
 
 def extract_point_metrics(
@@ -146,6 +150,11 @@ def _fixed_distribution_percentile(
 
 
 def _extract_compliance_pass(db_path: Path) -> float | None:
+    """Return 1.0 when dq_compliance_monitoring has no violations, else 0.0.
+
+    Reflects IRS limit monitoring only; does not establish nondiscrimination or
+    coverage of a hire-date class.
+    """
     with open_result_database(db_path) as connection:
         exists = connection.execute(
             "SELECT 1 FROM information_schema.tables "

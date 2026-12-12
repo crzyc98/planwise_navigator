@@ -4,8 +4,40 @@ import { TimelineYearData } from '../../services/api';
 const money = (value: number | null) => value == null ? '—' : value.toLocaleString(undefined, { style: 'currency', currency: 'USD' });
 const percent = (value: number | null) => value == null ? '—' : `${(value * 100).toFixed(1)}%`;
 
+const ELIGIBILITY_REASON_LABELS: Record<string, string> = {
+  hired_before_cutoff: 'Hired before cutoff',
+  missing_hire_date: 'Missing hire date',
+  insufficient_hours: 'Under hours requirement',
+  insufficient_tenure: 'Under service requirement',
+  inactive_eoy: 'Not active at year end',
+  backward_compatibility_simple_rule: 'Not active at year end or under 1,000 hours',
+};
+
+export function formatEligibilityReason(reason: string | null | undefined): string | null {
+  if (!reason || reason === 'eligible') return null;
+  if (ELIGIBILITY_REASON_LABELS[reason]) return ELIGIBILITY_REASON_LABELS[reason];
+  const plain = reason.replaceAll('_', ' ');
+  return plain.replace(/^./, letter => letter.toUpperCase());
+}
+
+export function formatEmployerEligibility(
+  eligible: boolean | null | undefined,
+  reason: string | null | undefined,
+): string | null {
+  // Shown only for an excluded employee, so years where nothing is withheld read as before.
+  if (eligible !== false) return null;
+  const label = formatEligibilityReason(reason);
+  return label ? `Not eligible (${label})` : 'Not eligible';
+}
+
 export default function TimelineYear({ year }: Readonly<{ year: TimelineYearData }>) {
   const state = year.state;
+  const matchEligibility = state
+    ? formatEmployerEligibility(state.eligible_for_match, state.match_eligibility_reason)
+    : null;
+  const coreEligibility = state
+    ? formatEmployerEligibility(state.eligible_for_core, state.core_eligibility_reason)
+    : null;
   return (
     <section className="grid gap-4 rounded-xl border border-border bg-surface-raised p-4 lg:grid-cols-[minmax(0,2fr)_minmax(240px,1fr)]">
       <div>
@@ -65,7 +97,13 @@ export default function TimelineYear({ year }: Readonly<{ year: TimelineYearData
               <dt>Wage threshold</dt><dd>{money(state.mandatory_roth_threshold)} ({state.mandatory_roth_threshold_basis})</dd>
               <dt>Rule version</dt><dd className="break-words">{state.mandatory_roth_rule_version}</dd>
             </>}
+            {matchEligibility && <>
+              <dt>Match eligibility</dt><dd>{matchEligibility}</dd>
+            </>}
             <dt>Match</dt><dd>{money(state.employer_match_amount)}</dd>
+            {coreEligibility && <>
+              <dt>Core eligibility</dt><dd>{coreEligibility}</dd>
+            </>}
             <dt>Core</dt><dd>{money(state.employer_core_amount)}</dd>
             <dt>IRS limit</dt><dd>{state.irs_limit_reached == null ? '—' : state.irs_limit_reached ? 'Reached' : 'Not reached'}</dd>
           </dl>

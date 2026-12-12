@@ -12550,6 +12550,8 @@ export interface components {
             contribution_source_policy: string;
             /** Contribution Source Version */
             contribution_source_version: string | null;
+            /** Core Eligibility Reason */
+            core_eligibility_reason: string | null;
             /** Current Age */
             current_age: number | null;
             /** Current Compensation */
@@ -12562,6 +12564,10 @@ export interface components {
             detailed_status_code: string | null;
             /** Eligibility Status */
             eligibility_status: string | null;
+            /** Eligible For Core */
+            eligible_for_core: boolean | null;
+            /** Eligible For Match */
+            eligible_for_match: boolean | null;
             /** Employer Core Amount */
             employer_core_amount: number | null;
             /** Employer Match Amount */
@@ -12593,6 +12599,8 @@ export interface components {
             mandatory_roth_threshold_basis: string | null;
             /** Mandatory Roth Threshold Provenance */
             mandatory_roth_threshold_provenance: string | null;
+            /** Match Eligibility Reason */
+            match_eligibility_reason: string | null;
             /** Participation Status */
             participation_status: string | null;
             /** Pre Tax Contributions */

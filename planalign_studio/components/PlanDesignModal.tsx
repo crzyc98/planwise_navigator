@@ -8,6 +8,7 @@
 
 import React, { useEffect, useCallback } from 'react';
 import { X, ShieldCheck, Zap, Settings, TrendingUp, Clock, CheckCircle, XCircle } from 'lucide-react';
+import { displayedHiredOnOrAfter } from './planDesignLimits';
 
 interface PlanDesignModalProps {
   readonly config: Record<string, any> | null;
@@ -112,6 +113,9 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
   const coreGradedSchedule: any[] = dc.core_graded_schedule || [];
   const corePointsSchedule: any[] = dc.core_points_schedule || [];
   const coreAgeSchedule: any[] = dc.core_age_schedule || [];
+
+  const matchHiredOnOrAfter = displayedHiredOnOrAfter(config, 'match');
+  const coreHiredOnOrAfter = displayedHiredOnOrAfter(config, 'core');
 
   return (
     <div
@@ -232,6 +236,14 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
             <dl className="grid grid-cols-6 gap-x-4 gap-y-3">
               <Field label="Min. Tenure" value={dc.match_min_tenure_years ?? 0} suffix="years" />
               <Field label="Min. Annual Hours" value={dc.match_min_hours_annual ?? 0} suffix="hours" />
+              {matchHiredOnOrAfter && (
+                <div className="sm:col-span-6">
+                  <dt className="text-xs font-medium text-ink-muted">Hire Date Limit</dt>
+                  <dd className="mt-0.5 text-sm text-ink">
+                    Applies only to employees hired on or after {matchHiredOnOrAfter}
+                  </dd>
+                </div>
+              )}
               <div className="sm:col-span-6">
                 <dt className="text-xs font-medium text-ink-muted">Last Day Working Rule</dt>
                 <dd className="mt-0.5 text-sm text-ink">
@@ -341,6 +353,14 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
                 <dl className="grid grid-cols-6 gap-x-4 gap-y-3">
                   <Field label="Min. Tenure" value={dc.core_min_tenure_years ?? 0} suffix="years" />
                   <Field label="Min. Annual Hours" value={dc.core_min_hours_annual ?? 0} suffix="hours" />
+                  {coreHiredOnOrAfter && (
+                    <div className="sm:col-span-6">
+                      <dt className="text-xs font-medium text-ink-muted">Hire Date Limit</dt>
+                      <dd className="mt-0.5 text-sm text-ink">
+                        Applies only to employees hired on or after {coreHiredOnOrAfter}
+                      </dd>
+                    </div>
+                  )}
                   <div className="sm:col-span-6">
                     <dt className="text-xs font-medium text-ink-muted">Last Day Working Rule</dt>
                     <dd className="mt-0.5 text-sm text-ink">
@@ -351,6 +371,16 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
                   </div>
                 </dl>
               </div>
+            )}
+            {!dc.core_enabled && coreHiredOnOrAfter && (
+              <dl className="grid grid-cols-6 gap-x-4 gap-y-3">
+                <div className="sm:col-span-6">
+                  <dt className="text-xs font-medium text-ink-muted">Hire Date Limit</dt>
+                  <dd className="mt-0.5 text-sm text-ink">
+                    Applies only to employees hired on or after {coreHiredOnOrAfter}
+                  </dd>
+                </div>
+              </dl>
             )}
           </section>
 

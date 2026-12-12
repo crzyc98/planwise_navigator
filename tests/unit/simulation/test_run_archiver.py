@@ -139,6 +139,97 @@ class TestArchivedConfigStatesEffectiveDesign:
         )
         assert archived_vars.items() >= engine_vars.items()
 
+    @pytest.mark.parametrize(
+        ("section_key", "dc_key"),
+        [
+            ("employer_core_contribution", "core_hired_on_or_after"),
+            ("employer_match", "match_hired_on_or_after"),
+        ],
+    )
+    def test_hire_date_cutoff_engine_key_only_is_preserved(
+        self, tmp_path, section_key: str, dc_key: str
+    ):
+        config = {section_key: {"eligibility": {"hired_on_or_after": "2013-01-01"}}}
+        archived = self._archived(tmp_path, config)
+        assert archived[section_key]["eligibility"]["hired_on_or_after"] == "2013-01-01"
+        assert "dc_plan" not in archived
+
+    @pytest.mark.parametrize(
+        ("section_key", "dc_key"),
+        [
+            ("employer_core_contribution", "core_hired_on_or_after"),
+            ("employer_match", "match_hired_on_or_after"),
+        ],
+    )
+    def test_hire_date_cutoff_dc_plan_only_and_replaced(
+        self, tmp_path, section_key: str, dc_key: str
+    ):
+        from datetime import date
+
+        dc_dir = tmp_path / "dc_only"
+        dc_dir.mkdir()
+        dc_only = {"dc_plan": {dc_key: date(2013, 1, 1)}}
+        archived_dc = self._archived(dc_dir, dc_only)
+        assert (
+            archived_dc[section_key]["eligibility"]["hired_on_or_after"] == "2013-01-01"
+        )
+        assert archived_dc["dc_plan"][dc_key] == "2013-01-01"
+
+        both_dir = tmp_path / "both"
+        both_dir.mkdir()
+        both = {
+            section_key: {"eligibility": {"hired_on_or_after": "2013-01-01"}},
+            "dc_plan": {dc_key: "2018-07-01"},
+        }
+        archived_both = self._archived(both_dir, both)
+        assert (
+            archived_both[section_key]["eligibility"]["hired_on_or_after"]
+            == "2018-07-01"
+        )
+        assert archived_both["dc_plan"][dc_key] == "2018-07-01"
+        # Input dict is never mutated.
+        assert both[section_key]["eligibility"]["hired_on_or_after"] == "2013-01-01"
+
+    @pytest.mark.parametrize(
+        ("section_key", "dc_key"),
+        [
+            ("employer_core_contribution", "core_hired_on_or_after"),
+            ("employer_match", "match_hired_on_or_after"),
+        ],
+    )
+    @pytest.mark.parametrize("clear_value", [None, "", "   "])
+    def test_hire_date_cutoff_cleared_removes_both_keys(
+        self, tmp_path, section_key: str, dc_key: str, clear_value
+    ):
+        config = {
+            section_key: {"eligibility": {"hired_on_or_after": "2013-01-01"}},
+            "dc_plan": {dc_key: clear_value},
+        }
+        archived = self._archived(tmp_path, config)
+        assert "hired_on_or_after" not in archived[section_key]["eligibility"]
+        assert dc_key not in archived["dc_plan"]
+        assert config[section_key]["eligibility"]["hired_on_or_after"] == "2013-01-01"
+
+    def test_cleared_core_cutoff_alongside_other_core_keys(self, tmp_path):
+        config = {
+            "employer_core_contribution": {
+                "status": "flat",
+                "contribution_rate": 0.03,
+                "eligibility": {"hired_on_or_after": "2013-01-01"},
+            },
+            "dc_plan": {
+                "core_contribution_rate_percent": 4,
+                "core_hired_on_or_after": None,
+            },
+        }
+        archived = self._archived(tmp_path, config)
+        assert archived["employer_core_contribution"]["contribution_rate"] == 0.04
+        assert (
+            "hired_on_or_after"
+            not in archived["employer_core_contribution"]["eligibility"]
+        )
+        assert "core_hired_on_or_after" not in archived["dc_plan"]
+
 
 @pytest.mark.fast
 class TestSaveMetadata:

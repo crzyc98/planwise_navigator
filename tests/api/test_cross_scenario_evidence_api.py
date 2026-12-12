@@ -119,6 +119,51 @@ def test_api_cites_a_mirrored_setting_once(client_factory, tmp_path) -> None:
     assert "cola_rate_percent" not in payload["text_export"]
 
 
+def test_api_cites_core_and_match_hire_date_limits_once_including_clears(
+    client_factory, tmp_path
+) -> None:
+    import yaml
+
+    from planalign_api.services.simulation.run_archiver import _save_config
+
+    a, b = _scenarios(tmp_path)
+    base_a = yaml.safe_load((a.run_dir / "config.yaml").read_text(encoding="utf-8"))
+    base_b = yaml.safe_load((b.run_dir / "config.yaml").read_text(encoding="utf-8"))
+
+    # Scenario A sets both dates via dc_plan; Scenario B clears core and changes match.
+    base_a["dc_plan"] = {
+        "core_hired_on_or_after": "2013-01-01",
+        "match_hired_on_or_after": "2014-01-01",
+    }
+    base_b["employer_core_contribution"] = {
+        "eligibility": {"hired_on_or_after": "2013-01-01"}
+    }
+    base_b["employer_match"] = {"eligibility": {"hired_on_or_after": "2014-01-01"}}
+    base_b["dc_plan"] = {
+        "core_hired_on_or_after": None,
+        "match_hired_on_or_after": "2018-01-01",
+    }
+    _save_config(a.run_dir, base_a)
+    _save_config(b.run_dir, base_b)
+
+    payload = client_factory(None).get(_url(a.workspace_id), params=_params()).json()
+
+    assert payload["pack"]["config_differences"] == [
+        {
+            "path": "employer_core_contribution.eligibility.hired_on_or_after",
+            "value_a": "2013-01-01",
+            "value_b": None,
+            "status": "only_a",
+        },
+        {
+            "path": "employer_match.eligibility.hired_on_or_after",
+            "value_a": "2014-01-01",
+            "value_b": "2018-01-01",
+            "status": "changed",
+        },
+    ]
+
+
 def _write_workspace(scenario) -> None:
     """Give legacy (unmanaged) scenarios a resolvable effective config."""
     (scenario.scenario_path.parent.parent / "workspace.json").write_text(
