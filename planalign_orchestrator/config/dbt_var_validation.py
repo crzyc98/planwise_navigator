@@ -22,7 +22,11 @@ from .participant_behavior import (
     DeferralRateChangesSettings,
     EasyEnrollSettings,
 )
-from .plan_design import PlanDesignParametersMap, check_identifier
+from .plan_design import (
+    PlanDesignParametersMap,
+    check_identifier,
+    validate_cutoff_rule_order,
+)
 from .simulation import PromotionDistributionType
 
 # Plans may require age 21 at most, so no simulated hire is ever too young to
@@ -634,6 +638,14 @@ def _validate_acquisitions(value: Any) -> str | None:
     return None
 
 
+def _cutoff_order_problem(cutoffs: list[date]) -> str | None:
+    try:
+        validate_cutoff_rule_order(cutoffs)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 def _validate_plan_design_assignment(value: Any) -> str | None:
     if value is None:
         return None
@@ -652,6 +664,7 @@ def _validate_plan_design_assignment(value: Any) -> str | None:
     rules = value.get("rules", [])
     if not isinstance(rules, list):
         return "rules must be a list"
+    cutoffs: list[date] = []
     for idx, rule in enumerate(rules):
         if not isinstance(rule, Mapping):
             return f"rules[{idx}] must be an object"
@@ -666,10 +679,11 @@ def _validate_plan_design_assignment(value: Any) -> str | None:
             return f"rules[{idx}].type must be hire_date_cutoff"
         if not _is_iso_date(rule["cutoff"]):
             return f"rules[{idx}].cutoff must be an ISO date (YYYY-MM-DD)"
+        cutoffs.append(date.fromisoformat(rule["cutoff"]))
         rule_id_err = _identifier_problem(rule["plan_design_id"])
         if rule_id_err:
             return f"rules[{idx}].plan_design_id {rule_id_err}"
-    return None
+    return _cutoff_order_problem(cutoffs)
 
 
 def _check_plan_design_nested_keys(design_id: str, params: Any) -> str | None:

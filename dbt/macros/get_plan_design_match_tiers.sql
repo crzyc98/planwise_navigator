@@ -2,6 +2,7 @@
 {% macro get_plan_design_match_tiers(plan_design_parameters) %}
 {%- set rows = [] -%}
 {%- for design_id, parameters in plan_design_parameters | dictsort -%}
+  {%- if parameters['match'].get('family') != 'none' -%}
   {%- for tier in parameters['match'].get('tiers', []) -%}
     {%- set _ = rows.append({
       'plan_design_id': design_id, 'family': 'deferral_based',
@@ -40,6 +41,7 @@
       }) -%}
     {%- endfor -%}
   {%- endfor -%}
+  {%- endif -%}
 {%- endfor -%}
 {%- if rows | length == 0 -%}
 SELECT

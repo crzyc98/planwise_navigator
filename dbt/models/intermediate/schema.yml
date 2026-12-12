@@ -167,7 +167,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['eligible', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy', 'backward_compatibility_simple_rule']
+                values: ['eligible', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy', 'backward_compatibility_simple_rule']
       - name: eligible_for_core
         description: Eligibility flag for employer core contributions
         data_tests:
@@ -176,11 +176,11 @@ models:
               arguments:
                 values: [true, false]
       - name: core_eligibility_reason
-        description: "Reason code for employer core contribution eligibility determination (#1424). NULL in years built before the column existed."
+        description: "Reason code for employer core contribution eligibility determination (#1424, #1430). NULL in years built before the column existed."
         data_tests:
           - accepted_values:
               arguments:
-                values: ['eligible', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy']
+                values: ['eligible', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy']
       - name: core_hired_on_or_after
         description: "Configured inclusive hire-date cutoff for employer core eligibility; NULL when unset (#1424)"
       - name: join_year_hours_credited
@@ -281,7 +281,7 @@ models:
           name: "e058_backward_compatibility_logic"
           arguments:
             expression: >
-              (match_apply_eligibility = false AND match_eligibility_reason IN ('backward_compatibility_simple_rule', 'hired_before_cutoff', 'missing_hire_date')) OR
+              (match_apply_eligibility = false AND match_eligibility_reason IN ('backward_compatibility_simple_rule', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date')) OR
               (match_apply_eligibility = true AND match_eligibility_reason != 'backward_compatibility_simple_rule')
           config:
             severity: error
@@ -546,7 +546,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ["backward_compatibility_simple_rule", "hired_before_cutoff", "missing_hire_date", "insufficient_hours", "insufficient_tenure", "inactive_eoy", "eligible"]
+                values: ["backward_compatibility_simple_rule", "design_excluded", "hired_before_cutoff", "missing_hire_date", "insufficient_hours", "insufficient_tenure", "inactive_eoy", "eligible"]
       - name: match_status
         description: "Epic E058 Phase 2: Match calculation status tracking"
         data_tests:

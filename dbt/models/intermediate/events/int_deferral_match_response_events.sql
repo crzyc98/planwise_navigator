@@ -19,6 +19,7 @@
 
 {# Match configuration #}
 {% set employer_match_status = var('employer_match_status', 'deferral_based') %}
+{% set match_run_disabled = employer_match_status == 'none' %}
 {# Pre-computed match-maximizing rate from Python export (avoids Jinja scoping issues).
    Feature 102: reads the always-on `employer_match_max_deferral_rate` ceiling directly
    (the former `deferral_match_response_match_max_rate` alias was a redundant copy of it). #}
@@ -37,6 +38,14 @@
     match_eligibility.get('hired_on_or_after', none),
     'employer_match.eligibility.hired_on_or_after'
 ) %}
+{% set match_excluded_designs = [] %}
+{% if plan_design_parameters_config %}
+  {% for design_id, parameters in plan_design_parameters_config | dictsort %}
+    {% if parameters['match'].get('family', 'deferral_based') == 'none' %}
+      {% do match_excluded_designs.append(design_id) %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
 
 /*
   E058: Match-Responsive Deferral Adjustment Events
@@ -49,7 +58,7 @@
   from enrollment optimization and escalation.
 */
 
-{% if mr_enabled and (simulation_year | int) == (start_year | int) %}
+{% if mr_enabled and (not match_run_disabled) and (simulation_year | int) == (start_year | int) %}
 
 -- Calculate match-maximizing rate based on match mode
 WITH
@@ -242,6 +251,10 @@ eligible_employees AS (
         -- Exclude employees with no match under the hire-date cutoff (#1425)
         AND w.employee_hire_date IS NOT NULL
         AND CAST(w.employee_hire_date AS DATE) >= CAST('{{ match_hired_on_or_after }}' AS DATE)
+        {%- endif %}
+        {%- if match_excluded_designs %}
+        -- Exclude employees whose assigned plan design has no employer match (#1430)
+        AND parameters.match_formula_family != 'none'
         {%- endif %}
 ),
 
