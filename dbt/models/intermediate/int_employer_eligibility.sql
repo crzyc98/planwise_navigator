@@ -79,6 +79,30 @@
     'employer_match.eligibility.hired_on_or_after'
 ) %}
 
+{# #1430: run-wide core/match off switches take precedence over per-design
+   formulas; when run-wide is on, any design with family == 'none' is excluded. #}
+{% set employer_core_enabled = var('employer_core_enabled', employer_core_config.get('enabled', true)) %}
+{% set employer_core_status = var('employer_core_status', employer_core_config.get('status', 'flat')) %}
+{% set core_run_disabled = (not employer_core_enabled) or (employer_core_status == 'none') %}
+
+{% set employer_match_enabled = var('employer_match_enabled', true) %}
+{% set employer_match_status = var('employer_match_status', 'deferral_based') %}
+{% set match_run_disabled = (not employer_match_enabled) or (employer_match_status == 'none') %}
+
+{% set plan_design_parameters_config = var('plan_design_parameters', none) %}
+{% set core_excluded_designs = [] %}
+{% set match_excluded_designs = [] %}
+{% if plan_design_parameters_config %}
+    {% for design_id, parameters in plan_design_parameters_config | dictsort %}
+        {% if parameters['employer_core'].get('family', 'flat') == 'none' %}
+            {% do core_excluded_designs.append(design_id | replace("'", "''")) %}
+        {% endif %}
+        {% if parameters['match'].get('family', 'deferral_based') == 'none' %}
+            {% do match_excluded_designs.append(design_id | replace("'", "''")) %}
+        {% endif %}
+    {% endfor %}
+{% endif %}
+
 {#- #1329: members of acquisitions joining this year with a full-year hours
     credit meet the match and core hours rule. Without any, the hours test
     renders as before. -#}
@@ -174,9 +198,14 @@ SELECT
     ROUND(annual_hours_worked, 0)::INTEGER AS annual_hours_worked,
 
     -- Epic E058: Match eligibility with backward compatibility and sophisticated logic.
-    -- Hire-date cutoff applies on top of both modes so neither simple legacy mode nor
-    -- new-hire/termination exceptions can bypass it (#1425).
+    -- Design/run-wide exclusion (#1430) and hire-date cutoff (#1425) apply on top of
+    -- both modes so neither simple legacy mode nor exceptions can bypass them.
     CASE
+        {% if match_run_disabled %}
+        WHEN TRUE THEN FALSE
+        {% elif match_excluded_designs %}
+        WHEN plan_design_id IN ('{{ match_excluded_designs | join("', '") }}') THEN FALSE
+        {% endif %}
         {% if match_hired_on_or_after is not none %}
         WHEN employee_hire_date IS NULL
           OR CAST(employee_hire_date AS DATE) < CAST('{{ match_hired_on_or_after }}' AS DATE)
@@ -228,6 +257,11 @@ SELECT
 
     -- Epic E058: Match eligibility reason codes for auditability
     CASE
+        {% if match_run_disabled %}
+        WHEN TRUE THEN 'design_excluded'
+        {% elif match_excluded_designs %}
+        WHEN plan_design_id IN ('{{ match_excluded_designs | join("', '") }}') THEN 'design_excluded'
+        {% endif %}
         {% if match_hired_on_or_after is not none %}
         WHEN employee_hire_date IS NULL THEN 'missing_hire_date'
         WHEN CAST(employee_hire_date AS DATE) < CAST('{{ match_hired_on_or_after }}' AS DATE) THEN 'hired_before_cutoff'
@@ -258,9 +292,14 @@ SELECT
         ELSE 'eligible'
     END AS match_eligibility_reason,
 
-    -- Core eligibility: hire-date cutoff applies on top of tenure, hours, and year-end rules
-    -- so new-hire and termination exceptions cannot bypass it (#1424).
+    -- Core eligibility: design/run-wide exclusion (#1430) and hire-date cutoff (#1424)
+    -- apply on top of tenure, hours, and year-end rules so exceptions cannot bypass them.
     CASE
+        {% if core_run_disabled %}
+        WHEN TRUE THEN FALSE
+        {% elif core_excluded_designs %}
+        WHEN plan_design_id IN ('{{ core_excluded_designs | join("', '") }}') THEN FALSE
+        {% endif %}
         WHEN {{ meets_core_hours }}
          {% if core_hired_on_or_after is not none %}
          AND employee_hire_date IS NOT NULL
@@ -302,8 +341,13 @@ SELECT
         ELSE FALSE
     END AS eligible_for_core,
 
-    -- Core eligibility reason codes for auditability (#1424)
+    -- Core eligibility reason codes for auditability (#1424, #1430)
     CASE
+        {% if core_run_disabled %}
+        WHEN TRUE THEN 'design_excluded'
+        {% elif core_excluded_designs %}
+        WHEN plan_design_id IN ('{{ core_excluded_designs | join("', '") }}') THEN 'design_excluded'
+        {% endif %}
         {% if core_hired_on_or_after is not none %}
         WHEN employee_hire_date IS NULL THEN 'missing_hire_date'
         WHEN CAST(employee_hire_date AS DATE) < CAST('{{ core_hired_on_or_after }}' AS DATE) THEN 'hired_before_cutoff'
