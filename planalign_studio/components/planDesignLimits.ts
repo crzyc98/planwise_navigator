@@ -43,8 +43,8 @@ function contributionOff(root: Record<string, unknown>, kind: 'core' | 'match'):
   if (kind === 'core' && dc.core_status === 'none') return true;
   const enabled = dc[`${kind}_enabled`];
   if (typeof enabled === 'boolean') return !enabled;
-  const section = asRecord(root[kind === 'core' ? 'employer_core_contribution' : 'employer_match']);
-  return section?.enabled === false || section?.status === 'none';
+  // Only the core section has an engine off switch; the match has none.
+  return kind === 'core' && asRecord(root.employer_core_contribution)?.enabled === false;
 }
 
 /** The hire-date limit to state for a contribution, or null when it is unset or the contribution is off. */

@@ -460,10 +460,13 @@ def _hire_cutoff(config: Config, dc: Config, kind: str) -> str | None:
     """
     section_key, resolve = _HIRE_CUTOFFS[kind]
     section = config.get(section_key)
-    off_in_engine = isinstance(section, Mapping) and (
-        section.get("enabled") is False or section.get("status") == "none"
+    # Only the core section has an engine off switch; the match has none.
+    off_in_engine = (
+        kind == "core"
+        and isinstance(section, Mapping)
+        and section.get("enabled") is False
     )
-    if dc.get(f"{kind}_enabled") is None and off_in_engine:
+    if dc.get("core_enabled") is None and off_in_engine:
         return None
     try:
         return resolve(section, dc or None)

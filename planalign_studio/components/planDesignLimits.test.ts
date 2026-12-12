@@ -122,8 +122,10 @@ describe('a contribution switched off in the engine section', () => {
   it('states no hire-date limit when the config has no dc_plan', () => {
     expect(derivePlanSummary({
       employer_core_contribution: { enabled: false, eligibility: { hired_on_or_after: '2013-01-01' } },
-      employer_match: { status: 'none', eligibility: { hired_on_or_after: '2013-01-01' } },
     })).toBeNull();
+    expect(derivePlanSummary({
+      employer_match: { enabled: false, eligibility: { hired_on_or_after: '2013-01-01' } },
+    })?.match).toContain('hired on or after 2013-01-01');
   });
 });
 
