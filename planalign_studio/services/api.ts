@@ -1127,6 +1127,26 @@ export async function analyzeMinimumWage(
   return handleResponse<MinimumWagePreview>(response);
 }
 
+export type HireDateSplitPreview = Schemas['HireDateSplitResponse'];
+export type HireDateSplitGroup = Schemas['HireDateSplitGroup'];
+
+/** Split of today's active census around an inclusive hire-date cutoff (#1428). */
+export async function analyzeHireDateSplit(
+  workspaceId: string,
+  filePath: string,
+  cutoffDate: string,
+): Promise<HireDateSplitPreview> {
+  const response = await fetchWithAuth(
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-hire-date-split`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file_path: filePath, cutoff_date: cutoffDate }),
+    }
+  );
+  return handleResponse<HireDateSplitPreview>(response);
+}
+
 // E082: Analyze compensation distribution from census data
 export type CompensationAnalysis = Schemas['CompensationByLevelResponse'];
 

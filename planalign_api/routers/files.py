@@ -20,6 +20,8 @@ from ..models.files import (
     FileUploadResponse,
     FileValidationRequest,
     FileValidationResponse,
+    HireDateSplitRequest,
+    HireDateSplitResponse,
     LevelDistributionResponse,
     MinimumWagePreviewRequest,
     MinimumWagePreviewResponse,
@@ -435,6 +437,45 @@ def analyze_minimum_wage(
             steps=[(step.hourly_rate, step.effective_date) for step in request.steps],
         )
         return MinimumWagePreviewResponse(**result)
+    except SQLSecurityError as e:
+        raise _invalid_census_path_http_error(e) from e
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e),
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=sanitize_error(logger, "Failed to analyze census"),
+        ) from e
+
+
+@router.post(
+    "/{workspace_id}/analyze-hire-date-split",
+    response_model=HireDateSplitResponse,
+    summary="Preview how a census splits on a hire-date cutoff",
+    description=(
+        "Aggregate headcount, pay, and share of total pay for active census "
+        "employees hired before, on or after, or missing a hire date relative "
+        "to an inclusive YYYY-MM-DD cutoff. Parses hire dates and deduplicates "
+        "employees as in stg_census_data. Returns aggregates only."
+    ),
+)
+def analyze_hire_date_split(
+    workspace_id: str,
+    request: HireDateSplitRequest,
+) -> HireDateSplitResponse:
+    """Preview how today's active census splits on a hire-date cutoff."""
+    service = get_file_service()
+
+    try:
+        result = service.analyze_hire_date_split(
+            workspace_id=workspace_id,
+            file_path=request.file_path,
+            cutoff_date=request.cutoff_date,
+        )
+        return HireDateSplitResponse(**result)
     except SQLSecurityError as e:
         raise _invalid_census_path_http_error(e) from e
     except ValueError as e:
