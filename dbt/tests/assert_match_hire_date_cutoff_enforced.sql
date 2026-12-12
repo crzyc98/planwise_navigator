@@ -27,6 +27,8 @@ SELECT
   CAST('{{ match_hired_on_or_after }}' AS DATE) AS match_hired_on_or_after
 FROM {{ ref('fct_workforce_snapshot') }} snapshot
 WHERE snapshot.scenario_id = '{{ scenario_id }}'
+  -- Only the year being built: earlier years may have run under another cutoff.
+  AND snapshot.simulation_year = {{ var('simulation_year', 2025) }}
   AND (
     snapshot.employee_hire_date IS NULL
     OR CAST(snapshot.employee_hire_date AS DATE) < CAST('{{ match_hired_on_or_after }}' AS DATE)

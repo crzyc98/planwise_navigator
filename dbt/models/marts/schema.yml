@@ -386,10 +386,9 @@ models:
               arguments:
                 values: [true, false]
       - name: eligible_for_match
-        description: "Whether the employee met employer match contribution eligibility rules for the simulation year (#1425)"
+        description: "Whether the employee met employer match contribution eligibility rules for the simulation year (#1425). NULL in years built before the column existed."
         data_type: boolean
         data_tests:
-          - not_null
           - accepted_values:
               arguments:
                 values: [true, false]

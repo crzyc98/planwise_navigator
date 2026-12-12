@@ -45,10 +45,19 @@ HISTORY_DEPENDENT_PREFIXES: dict[str, str] = {
     "plan_eligibility": "eligibility",
     "eligibility.waiting_period_days": "eligibility",
     "setup.eligibility_waiting_period_days": "eligibility",
+    # Excluded employees enroll and defer without the match response (#1425).
+    "dc_plan.match_hired_on_or_after": "match hire-date limit",
+    "employer_match.eligibility.hired_on_or_after": "match hire-date limit",
     "dc_plan.vesting": "vesting",
     "vesting": "vesting",
 }
-_LABEL_ORDER = ("auto-enrollment", "deferral escalation", "eligibility", "vesting")
+_LABEL_ORDER = (
+    "auto-enrollment",
+    "deferral escalation",
+    "eligibility",
+    "match hire-date limit",
+    "vesting",
+)
 
 
 def effective_year_applies(first_year: int, effective_year: Optional[int]) -> bool:

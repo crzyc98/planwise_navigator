@@ -518,3 +518,50 @@ def test_resolve_match_magnet_ceiling_unchanged_when_unset_and_zero_before_cutof
         "on": pytest.approx(0.05),
         "post": pytest.approx(0.05),
     }
+
+
+def test_archived_config_records_a_cleared_match_cutoff() -> None:
+    from planalign_api.services.simulation.run_archiver import _effective_config
+
+    inherited = {
+        "employer_match": {"eligibility": {"hired_on_or_after": "2013-01-01"}},
+        "dc_plan": {},
+    }
+    cleared = {
+        "employer_match": {"eligibility": {"hired_on_or_after": "2013-01-01"}},
+        "dc_plan": {"match_hired_on_or_after": None},
+    }
+    replaced = {
+        "employer_match": {"eligibility": {"hired_on_or_after": "2013-01-01"}},
+        "dc_plan": {"match_hired_on_or_after": "2016-07-01"},
+    }
+
+    assert _effective_config(inherited) is inherited
+    assert "hired_on_or_after" not in (
+        _effective_config(cleared)["employer_match"]["eligibility"]
+    )
+    assert (
+        _effective_config(replaced)["employer_match"]["eligibility"][
+            "hired_on_or_after"
+        ]
+        == "2016-07-01"
+    )
+    # The input is left as the engine saw it.
+    assert cleared["employer_match"]["eligibility"] == {
+        "hired_on_or_after": "2013-01-01"
+    }
+
+
+def test_effective_year_warns_when_the_match_cutoff_differs() -> None:
+    from planalign_api.services.effective_year import history_dependent_settings
+
+    base = {"dc_plan": {"match_tiers": [1]}}
+    studio = {"dc_plan": {"match_tiers": [1], "match_hired_on_or_after": "2013-01-01"}}
+    engine = {
+        "dc_plan": {"match_tiers": [1]},
+        "employer_match": {"eligibility": {"hired_on_or_after": "2013-01-01"}},
+    }
+
+    assert history_dependent_settings(base, base) == []
+    assert history_dependent_settings(base, studio) == ["match hire-date limit"]
+    assert history_dependent_settings(base, engine) == ["match hire-date limit"]
