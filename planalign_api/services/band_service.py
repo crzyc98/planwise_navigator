@@ -412,9 +412,7 @@ class BandService:
                     f"DELETE FROM census WHERE NOT {active_filter_sql(columns)}"
                 )
             elif "status" in columns:
-                conn.execute(
-                    "DELETE FROM census WHERE LOWER(CAST(status AS VARCHAR)) != 'active'"
-                )
+                conn.execute("DELETE FROM census WHERE LOWER(status) != 'active'")
 
             # Check for recent hires
             recent_hires_only = False
@@ -706,9 +704,7 @@ class BandService:
                     f"DELETE FROM census WHERE NOT {active_filter_sql(columns)}"
                 )
             elif "status" in columns:
-                conn.execute(
-                    "DELETE FROM census WHERE LOWER(CAST(status AS VARCHAR)) != 'active'"
-                )
+                conn.execute("DELETE FROM census WHERE LOWER(status) != 'active'")
 
             # Calculate tenure in years using validated column name and parameterized date
             conn.execute("ALTER TABLE census ADD COLUMN _tenure INTEGER")

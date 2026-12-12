@@ -1341,9 +1341,7 @@ class FileService:
                     f"DELETE FROM census WHERE NOT {active_filter_sql(columns)}"
                 )
             elif "status" in columns:
-                conn.execute(
-                    "DELETE FROM census WHERE LOWER(CAST(status AS VARCHAR)) != 'active'"
-                )
+                conn.execute("DELETE FROM census WHERE LOWER(status) != 'active'")
 
             # Check if we should filter to recent hires
             recent_hires_only = False
@@ -1512,9 +1510,7 @@ class FileService:
         if "active" in columns:
             conn.execute(f"DELETE FROM census WHERE NOT {active_filter_sql(columns)}")
         elif "status" in columns:
-            conn.execute(
-                "DELETE FROM census WHERE LOWER(CAST(status AS VARCHAR)) != 'active'"
-            )
+            conn.execute("DELETE FROM census WHERE LOWER(status) != 'active'")
         return columns
 
     def analyze_hire_date_split(
@@ -1739,9 +1735,7 @@ class FileService:
                     f"DELETE FROM census WHERE NOT {active_filter_sql(columns)}"
                 )
             elif "status" in columns:
-                conn.execute(
-                    "DELETE FROM census WHERE LOWER(CAST(status AS VARCHAR)) != 'active'"
-                )
+                conn.execute("DELETE FROM census WHERE LOWER(status) != 'active'")
 
             # Try to parse hire dates and annualize compensation
             recent_hires_only = False
