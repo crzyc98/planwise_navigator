@@ -37,8 +37,9 @@ off by default and adds nothing to the saved configuration until you use it.
   contribution, or both. Each uses the same editor as the plan-wide formula.
   Eligibility rules, automatic enrollment, automatic increases and employee
   behavior stay the same for both designs.
-- **Who gets which design** previews both cohorts and their formulas before a
-  run. Problems that would stop a run (a missing or invalid cutoff or name,
+- **Who gets which design** previews every hire-date cohort and its formulas
+  before a run, including any core or match hire-date limits set on the page.
+  Problems that would stop a run (a missing or invalid cutoff or name,
   identical designs, empty or overlapping tiers, match rates above 100%, a
   missing integration level) block saving with a message.
 
@@ -82,12 +83,19 @@ validate the terms against a plan document or determine legal compliance.
 ## Employer core and match hire-date eligibility
 
 To limit the employer non-elective core contribution or the employer match to
-employees hired on or after a date without creating extra designs, set
-`employer_core_contribution.eligibility.hired_on_or_after` (Studio payload key
-`dc_plan.core_hired_on_or_after`) and/or
-`employer_match.eligibility.hired_on_or_after` (Studio payload key
-`dc_plan.match_hired_on_or_after`). The two dates are independent: a plan can
-limit core, match, both with different dates, or neither.
+employees hired on or after a date without creating extra designs, set **Only
+for employees hired on or after** under **Employer core contribution** or
+**Employer match** eligibility on Studio's DC Plan page (or set
+`employer_core_contribution.eligibility.hired_on_or_after` /
+`dc_plan.core_hired_on_or_after` and
+`employer_match.eligibility.hired_on_or_after` /
+`dc_plan.match_hired_on_or_after` in YAML). The two dates are independent: a
+plan can limit core, match, both with different dates, or neither. Leave the
+input blank for everyone; Studio shows active dates in the collapsed panel
+summaries, warns inline when a date is after the last simulated year, and keeps
+the Grandfathered plan design panel editable with every hire-date cohort shown
+in its preview. Setting only the match date does not change a legacy match
+configuration's eligibility mode (`employer_match.apply_eligibility: false`).
 
 ```yaml
 employer_core_contribution:
@@ -134,6 +142,10 @@ employer_match:
   (prior-service credit does not change the hire-date test), and rehires are not
   modelled — the census `employee_hire_date` governs. An explicit `null` or
   blank string in `dc_plan.core_hired_on_or_after` or
-  `dc_plan.match_hired_on_or_after` clears a workspace-inherited cutoff. When
-  both the `dc_plan` key and the engine key are present after the workspace and
-  scenario are merged, the `dc_plan` key wins. Set a cutoff under one key only.
+  `dc_plan.match_hired_on_or_after` clears a workspace-inherited cutoff. Within
+  a single layer, the `dc_plan` key wins. When Studio merges a scenario over its
+  workspace, the scenario's value (including an explicit clear) wins even if the
+  two layers use different keys. `planalign batch` merges key by key, so there a
+  `dc_plan` value in the base config still wins over an engine-key value in the
+  scenario: use the same key in both. Studio always writes the
+  date under the `dc_plan` key only.

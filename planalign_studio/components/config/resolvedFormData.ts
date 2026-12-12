@@ -144,14 +144,18 @@ function applyEligibility(variables: Variables, form: FormData): FormData {
     // Legacy matching ignores stored detailed rules. Show the rules actually
     // consumed by int_employer_eligibility, not dormant saved values.
     const nested = asVariables(settings);
+    const rawEligibility = asVariables(nested.eligibility);
     const eligibility = family === 'Match' && nested.apply_eligibility === false
-      ? {} : asVariables(nested.eligibility);
+      ? {} : rawEligibility;
     // int_employer_eligibility consumes nested values only; flat core aliases
     // do not override this model's defaults.
     const defaults: Record<string, number | boolean> = ELIGIBILITY_DEFAULTS[family];
     for (const [suffix, key] of Object.entries(fields)) {
       changes[`dc${family}${suffix}`] = eligibility[key] ?? defaults[key];
     }
+    // The hire-date cutoff applies even in legacy match mode (apply_eligibility: false).
+    changes[`dc${family}HiredOnOrAfter`] = typeof rawEligibility.hired_on_or_after === 'string'
+      ? rawEligibility.hired_on_or_after : '';
   }
   return { ...form, ...changes };
 }

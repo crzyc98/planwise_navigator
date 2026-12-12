@@ -34,7 +34,7 @@ vi.mock('./constants', async importOriginal => {
 vi.mock('../../services/api', () => ({ updateWorkspace: vi.fn(), previewConfiguration: vi.fn() }));
 
 describe('DC section unsaved marker', () => {
-  it.each(['dcMatchResponseUpwardParticipation', 'dcCoreContributionRate', 'dcAutoEnrollHireDateCutoff', 'dcVoluntaryEnrollmentRate', 'dcMatchMinHoursAnnual'] as const)(
+  it.each(['dcMatchResponseUpwardParticipation', 'dcCoreContributionRate', 'dcAutoEnrollHireDateCutoff', 'dcVoluntaryEnrollmentRate', 'dcMatchMinHoursAnnual', 'dcCoreHiredOnOrAfter', 'dcMatchHiredOnOrAfter'] as const)(
     'tracks edits to %s', key => {
       const saved = { ...DEFAULT_FORM_DATA };
       const changed = { ...saved, [key]: typeof saved[key] === 'string' ? 'changed' : saved[key] + 1 };

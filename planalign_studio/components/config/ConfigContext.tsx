@@ -184,6 +184,29 @@ function mapNewHireFields(cfg: any, prev: FormData): Partial<FormData> {
   };
 }
 
+/**
+ * Read a benefit's hire-date cutoff from one config layer with engine precedence:
+ * `dc_plan.<dcPlanKey>` wins when present (including null/blank to clear an
+ * inherited value); otherwise `<sectionKey>.eligibility.hired_on_or_after`.
+ */
+function readHiredOnOrAfter(
+  cfg: Record<string, unknown>,
+  sectionKey: 'employer_match' | 'employer_core_contribution',
+  dcPlanKey: 'match_hired_on_or_after' | 'core_hired_on_or_after',
+  fallback: string,
+): string {
+  const dcPlan = cfg.dc_plan as Record<string, unknown> | undefined;
+  if (dcPlan && Object.prototype.hasOwnProperty.call(dcPlan, dcPlanKey) && dcPlan[dcPlanKey] !== undefined) {
+    return typeof dcPlan[dcPlanKey] === 'string' ? dcPlan[dcPlanKey] : '';
+  }
+  const section = cfg[sectionKey] as Record<string, unknown> | undefined;
+  const eligibility = section?.eligibility as Record<string, unknown> | undefined;
+  if (eligibility && Object.prototype.hasOwnProperty.call(eligibility, 'hired_on_or_after') && eligibility.hired_on_or_after !== undefined) {
+    return typeof eligibility.hired_on_or_after === 'string' ? eligibility.hired_on_or_after : '';
+  }
+  return fallback;
+}
+
 /** Map DC plan match tier config fields to FormData. */
 function mapDCPlanMatchFields(cfg: any, prev: FormData): Partial<FormData> {
   return {
@@ -229,6 +252,7 @@ function mapDCPlanMatchFields(cfg: any, prev: FormData): Partial<FormData> {
     dcMatchMinHoursAnnual: cfg.dc_plan?.match_min_hours_annual ?? prev.dcMatchMinHoursAnnual,
     dcMatchAllowTerminatedNewHires: cfg.dc_plan?.match_allow_terminated_new_hires ?? prev.dcMatchAllowTerminatedNewHires,
     dcMatchAllowExperiencedTerminations: cfg.dc_plan?.match_allow_experienced_terminations ?? prev.dcMatchAllowExperiencedTerminations,
+    dcMatchHiredOnOrAfter: readHiredOnOrAfter(cfg, 'employer_match', 'match_hired_on_or_after', prev.dcMatchHiredOnOrAfter),
   };
 }
 
@@ -368,6 +392,7 @@ function mapDCPlanCoreFields(cfg: any, prev: FormData): Partial<FormData> {
     dcCoreMinHoursAnnual: cfg.dc_plan?.core_min_hours_annual ?? prev.dcCoreMinHoursAnnual,
     dcCoreAllowTerminatedNewHires: cfg.dc_plan?.core_allow_terminated_new_hires ?? prev.dcCoreAllowTerminatedNewHires,
     dcCoreAllowExperiencedTerminations: cfg.dc_plan?.core_allow_experienced_terminations ?? prev.dcCoreAllowExperiencedTerminations,
+    dcCoreHiredOnOrAfter: readHiredOnOrAfter(cfg, 'employer_core_contribution', 'core_hired_on_or_after', prev.dcCoreHiredOnOrAfter),
   };
 }
 

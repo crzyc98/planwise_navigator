@@ -5,6 +5,7 @@ import { buildConfigPayload } from './buildConfigPayload';
 import { DEFAULT_FORM_DATA } from './constants';
 import { designParameters } from './designParameters';
 import { grandfatheredDesignFromConfig, grandfatheredDesignPayload, inheritedDesignIds, mergedDesignConfig, newGrandfatheredDesign } from './grandfatheredDesign';
+import { grandfatheredCohortRows } from './grandfatheredDesignSummary';
 import { grandfatheredDesignErrors } from './grandfatheredDesignValidation';
 import { newHireScope } from './newHireScope';
 import type { FormData, GrandfatheredDesignForm } from './types';
@@ -254,5 +255,259 @@ describe('new-hire formula scope', () => {
     expect(design.newHireFormula.dcMatchTiers).toEqual(DEFAULT_FORM_DATA.dcMatchTiers);
     expect(grandfatheredDesignPayload({ ...DEFAULT_FORM_DATA, dcGrandfather: { ...design, enabled: false, savedActive: true } }))
       .toEqual({ plan_design_assignment: null, plan_design_parameters: null });
+  });
+});
+
+describe('grandfathered cohort preview with hire-date limits', () => {
+  const formWith = (overrides: Partial<FormData> = {}, designOverrides: Partial<GrandfatheredDesignForm> = {}) =>
+    withDesign(designOverrides, { ...DEFAULT_FORM_DATA, ...overrides });
+
+  it('keeps the two-row placeholder output when no dates are set', () => {
+    const form = formWith({}, { cutoff: '' });
+    expect(grandfatheredCohortRows(form, form.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before the cutoff',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: '1% of pay',
+      },
+      {
+        who: 'Hired on or after the cutoff',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: 'Same as existing employees',
+      },
+    ]);
+  });
+
+  it('keeps the unchanged two-row output when only the grandfather cutoff is set', () => {
+    const form = formWith({}, { cutoff: '2015-01-01' });
+    expect(grandfatheredCohortRows(form, form.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2015-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: '1% of pay',
+      },
+      {
+        who: 'Hired on or after 2015-01-01',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: 'Same as existing employees',
+      },
+    ]);
+  });
+
+  it('keeps the new-hire design row when the grandfather cutoff is blank', () => {
+    const form = formWith({ dcCoreHiredOnOrAfter: '2013-01-01' }, { cutoff: '' });
+    expect(grandfatheredCohortRows(form, form.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2013-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired on or after 2013-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: '1% of pay',
+      },
+      {
+        who: 'Hired on or after the cutoff',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: 'Same as existing employees, if hired on or after 2013-01-01',
+      },
+    ]);
+  });
+
+  it('produces three cohorts when one hire-date limit precedes the grandfather cutoff', () => {
+    const form = formWith({ dcCoreHiredOnOrAfter: '2013-01-01' }, { cutoff: '2026-01-01' });
+    expect(grandfatheredCohortRows(form, form.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2013-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired 2013-01-01 to before 2026-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: '1% of pay',
+      },
+      {
+        who: 'Hired on or after 2026-01-01',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: '1% of pay',
+      },
+    ]);
+  });
+
+  it('produces four cohorts when all three dates are distinct', () => {
+    const form = formWith(
+      { dcCoreHiredOnOrAfter: '2013-01-01', dcMatchHiredOnOrAfter: '2018-01-01' },
+      { cutoff: '2026-01-01', changeCore: true },
+    );
+    expect(grandfatheredCohortRows(form, form.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2013-01-01',
+        id: 'existing_employees',
+        match: 'No employer match',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired 2013-01-01 to before 2018-01-01',
+        id: 'existing_employees',
+        match: 'No employer match',
+        core: '1% of pay',
+      },
+      {
+        who: 'Hired 2018-01-01 to before 2026-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: '1% of pay',
+      },
+      {
+        who: 'Hired on or after 2026-01-01',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: '3% of pay',
+      },
+    ]);
+  });
+
+  it('handles dates in reversed order (grandfather cutoff before match and core dates)', () => {
+    const form = formWith(
+      { dcMatchHiredOnOrAfter: '2020-01-01', dcCoreHiredOnOrAfter: '2025-01-01' },
+      { cutoff: '2015-01-01', changeCore: true },
+    );
+    expect(grandfatheredCohortRows(form, form.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2015-01-01',
+        id: 'existing_employees',
+        match: 'No employer match',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired 2015-01-01 to before 2020-01-01',
+        id: 'new_hires',
+        match: 'No employer match',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired 2020-01-01 to before 2025-01-01',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired on or after 2025-01-01',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: '3% of pay',
+      },
+    ]);
+  });
+
+  it('merges boundaries when two or three dates coincide', () => {
+    const twoCoincide = formWith(
+      { dcCoreHiredOnOrAfter: '2015-01-01', dcMatchHiredOnOrAfter: '2015-01-01' },
+      { cutoff: '2026-01-01' },
+    );
+    expect(grandfatheredCohortRows(twoCoincide, twoCoincide.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2015-01-01',
+        id: 'existing_employees',
+        match: 'No employer match',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired 2015-01-01 to before 2026-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: '1% of pay',
+      },
+      {
+        who: 'Hired on or after 2026-01-01',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: '1% of pay',
+      },
+    ]);
+
+    const coreOnCutoff = formWith({ dcCoreHiredOnOrAfter: '2026-01-01' }, { cutoff: '2026-01-01' });
+    expect(grandfatheredCohortRows(coreOnCutoff, coreOnCutoff.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2026-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired on or after 2026-01-01',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: '1% of pay',
+      },
+    ]);
+
+    const allThreeCoincide = formWith(
+      { dcCoreHiredOnOrAfter: '2020-01-01', dcMatchHiredOnOrAfter: '2020-01-01' },
+      { cutoff: '2020-01-01', changeCore: true },
+    );
+    expect(grandfatheredCohortRows(allThreeCoincide, allThreeCoincide.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2020-01-01',
+        id: 'existing_employees',
+        match: 'No employer match',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired on or after 2020-01-01',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: '3% of pay',
+      },
+    ]);
+  });
+
+  it('ignores a hire-date limit for a disabled contribution without splitting cohorts', () => {
+    const form = formWith(
+      { dcCoreEnabled: false, dcCoreHiredOnOrAfter: '2013-01-01' },
+      { cutoff: '2015-01-01' },
+    );
+    expect(grandfatheredCohortRows(form, form.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2015-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: 'Off',
+      },
+      {
+        who: 'Hired on or after 2015-01-01',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: 'Off',
+      },
+    ]);
+  });
+
+  it('stays editable when core and match hire-date limits are set', () => {
+    const form = formWith(
+      { dcCoreHiredOnOrAfter: '2013-01-01', dcMatchHiredOnOrAfter: '2018-01-01' },
+      { cutoff: '2026-01-01', changeCore: true },
+    );
+    const saved = json(payload(form));
+    const loaded = load(saved);
+    expect(loaded.dcGrandfather).not.toBeNull();
+    expect(loaded.dcCoreHiredOnOrAfter).toBe('2013-01-01');
+    expect(loaded.dcMatchHiredOnOrAfter).toBe('2018-01-01');
+    const edited = { ...loaded, dcCoreHiredOnOrAfter: '2014-01-01' };
+    const resaved = save(saved, loaded, edited);
+    expect((resaved.dc_plan as Json).core_hired_on_or_after).toBe('2014-01-01');
+    expect(resaved.plan_design_assignment).toEqual(saved.plan_design_assignment);
   });
 });

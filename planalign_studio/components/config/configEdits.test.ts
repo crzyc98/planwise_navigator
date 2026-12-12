@@ -25,6 +25,43 @@ describe('lossless configuration edits', () => {
       { employer_match: { apply_eligibility: true } })).toEqual(edited);
   });
 
+  it('keeps legacy match mode and dormant rules unchanged when editing only the match hire-date limit', () => {
+    const dormant = {
+      minimum_tenure_years: 3, minimum_hours_annual: 500, require_active_at_year_end: false,
+      allow_terminated_new_hires: true, allow_experienced_terminations: true, allow_new_hires: false,
+    };
+    const original = { employer_match: { apply_eligibility: false, eligibility: dormant }, custom: 'retain' };
+
+    // Setting only the match hire-date limit must not materialize the 5 detailed rules.
+    const loaded = applyResolvedFormData(original, DEFAULT_FORM_DATA);
+    const before = buildConfigPayload(loaded, null, null);
+    const afterSet = buildConfigPayload({ ...loaded, dcMatchHiredOnOrAfter: '2013-01-01' }, null, null);
+    const saved = preserveDisplayedMatchEligibility(
+      applyConfigEdits(original, before, afterSet) as Record<string, unknown>, before, afterSet, original,
+    );
+    expect(saved).toEqual({
+      ...original,
+      dc_plan: { match_hired_on_or_after: '2013-01-01' },
+    });
+
+    // Reloading in legacy mode keeps the date visible; clearing only the date keeps legacy mode & dormant rules.
+    const resolvedAfterSave = {
+      employer_match: { apply_eligibility: false, eligibility: { ...dormant, hired_on_or_after: '2013-01-01' } },
+    };
+    const reloaded = applyResolvedFormData(resolvedAfterSave, DEFAULT_FORM_DATA);
+    expect(reloaded.dcMatchHiredOnOrAfter).toBe('2013-01-01');
+    const beforeClear = buildConfigPayload(reloaded, null, null);
+    const afterClear = buildConfigPayload({ ...reloaded, dcMatchHiredOnOrAfter: '' }, null, null);
+    const cleared = preserveDisplayedMatchEligibility(
+      applyConfigEdits(saved, beforeClear, afterClear) as Record<string, unknown>,
+      beforeClear, afterClear, resolvedAfterSave,
+    );
+    expect(cleared).toEqual({
+      ...original,
+      dc_plan: { match_hired_on_or_after: null },
+    });
+  });
+
   it('leaves the new-hire waiver to service after a legacy edit, reload and service edit', () => {
     const save = (config: Record<string, unknown>, variables: Record<string, unknown>,
       edit: Partial<typeof DEFAULT_FORM_DATA>) => {

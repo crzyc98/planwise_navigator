@@ -30,11 +30,22 @@ describe('resolved engine inputs in configuration controls', () => {
     const resolved = applyResolvedFormData({ employer_match: { apply_eligibility: false,
       eligibility: { minimum_tenure_years: 3, minimum_hours_annual: 500,
         require_active_at_year_end: false, allow_terminated_new_hires: true,
-        allow_experienced_terminations: true },
+        allow_experienced_terminations: true, hired_on_or_after: '2013-01-01' },
     } }, DEFAULT_FORM_DATA);
     expect(resolved).toMatchObject({ dcMatchMinTenureYears: 0, dcMatchMinHoursAnnual: 1000,
       dcMatchRequireYearEndActive: true, dcMatchAllowTerminatedNewHires: false,
-      dcMatchAllowExperiencedTerminations: false });
+      dcMatchAllowExperiencedTerminations: false, dcMatchHiredOnOrAfter: '2013-01-01' });
+  });
+  it('hydrates independent core and match hire-date limits and clears when omitted', () => {
+    const resolved = applyResolvedFormData({
+      employer_core_contribution: { eligibility: { hired_on_or_after: '2013-01-01' } },
+      employer_match: { apply_eligibility: true, eligibility: { hired_on_or_after: '2016-06-01' } },
+    }, DEFAULT_FORM_DATA);
+    expect(resolved.dcCoreHiredOnOrAfter).toBe('2013-01-01');
+    expect(resolved.dcMatchHiredOnOrAfter).toBe('2016-06-01');
+    const cleared = applyResolvedFormData({}, resolved);
+    expect(cleared.dcCoreHiredOnOrAfter).toBe('');
+    expect(cleared.dcMatchHiredOnOrAfter).toBe('');
   });
   it('renders the real Python export fixture with exact schedule units and bounds', () => {
     const resolved = applyResolvedFormData(exportedFixture.variables, DEFAULT_FORM_DATA);

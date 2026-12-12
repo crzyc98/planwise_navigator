@@ -280,3 +280,79 @@ describe('points-based core service minimum', () => {
     expect(applyConfigEdits({}, payload(loaded), payload(loaded))).toEqual({});
   });
 });
+
+describe('core and match hire-date limits payload and inheritance', () => {
+  it.each([
+    ['core', 'dcCoreHiredOnOrAfter', 'core_hired_on_or_after', 'employer_core_contribution'],
+    ['match', 'dcMatchHiredOnOrAfter', 'match_hired_on_or_after', 'employer_match'],
+  ] as const)('round trips set, edit, copy and clear independently for %s', (_label, field, dcKey, sectionKey) => {
+    // Unset control adds nothing to an untouched or unrelated save.
+    const untouched = applyResolvedFormData({}, DEFAULT_FORM_DATA);
+    expect(applyConfigEdits({}, payload(untouched), payload(untouched))).toEqual({});
+    expect(applyConfigEdits({}, payload(untouched), payload({ ...untouched, seed: untouched.seed + 1 })))
+      .toEqual({ simulation: { random_seed: untouched.seed + 1 } });
+
+    // Set writes only the dc_plan key.
+    const withDate = { ...untouched, [field]: '2013-01-01' };
+    const saved = applyConfigEdits({}, payload(untouched), payload(withDate)) as Record<string, Record<string, unknown>>;
+    expect(saved).toEqual({ dc_plan: { [dcKey]: '2013-01-01' } });
+    expect(saved).not.toHaveProperty(sectionKey);
+
+    // Load -> edit updates only that key.
+    const loaded = applyConfigToFormData(saved, DEFAULT_FORM_DATA);
+    expect(loaded[field]).toBe('2013-01-01');
+    const edited = applyConfigEdits(saved, payload(loaded), payload({ ...loaded, [field]: '2015-07-01' }));
+    expect(edited).toEqual({ dc_plan: { [dcKey]: '2015-07-01' } });
+
+    // Copy preserves verbatim when unedited.
+    const copied = applyConfigToFormData(edited, DEFAULT_FORM_DATA);
+    expect(copied[field]).toBe('2015-07-01');
+    expect(applyConfigEdits(edited, payload(copied), payload(copied))).toEqual(edited);
+
+    // Clear emits null for the dc_plan key.
+    const cleared = applyConfigEdits(edited, payload(copied), payload({ ...copied, [field]: '' }));
+    expect(cleared).toEqual({ dc_plan: { [dcKey]: null } });
+
+    // Clearing a workspace-inherited date (from either dc_plan or engine key) emits null.
+    for (const workspace of [
+      { dc_plan: { [dcKey]: '2013-01-01' } },
+      { [sectionKey]: { eligibility: { hired_on_or_after: '2013-01-01' } } },
+    ]) {
+      const inherited = applyConfigToFormData({}, applyConfigToFormData(workspace, DEFAULT_FORM_DATA));
+      expect(inherited[field]).toBe('2013-01-01');
+      expect(applyConfigEdits({}, payload(inherited), payload({ ...inherited, [field]: '' })))
+        .toEqual({ dc_plan: { [dcKey]: null } });
+    }
+  });
+
+  it('loads from either representation with dc_plan precedence within a layer and scenario precedence across layers', () => {
+    // Engine key alone.
+    const engineOnly = applyConfigToFormData({
+      employer_core_contribution: { eligibility: { hired_on_or_after: '2013-01-01' } },
+      employer_match: { eligibility: { hired_on_or_after: '2014-01-01' } },
+    }, DEFAULT_FORM_DATA);
+    expect(engineOnly.dcCoreHiredOnOrAfter).toBe('2013-01-01');
+    expect(engineOnly.dcMatchHiredOnOrAfter).toBe('2014-01-01');
+
+    // Within one layer, dc_plan wins (including null/blank clearing engine key).
+    const studioWins = applyConfigToFormData({
+      employer_core_contribution: { eligibility: { hired_on_or_after: '2013-01-01' } },
+      employer_match: { eligibility: { hired_on_or_after: '2014-01-01' } },
+      dc_plan: { core_hired_on_or_after: '2016-01-01', match_hired_on_or_after: null },
+    }, DEFAULT_FORM_DATA);
+    expect(studioWins.dcCoreHiredOnOrAfter).toBe('2016-01-01');
+    expect(studioWins.dcMatchHiredOnOrAfter).toBe('');
+
+    // Across layers, scenario engine key overrides workspace dc_plan key.
+    const workspace = applyConfigToFormData(
+      { dc_plan: { core_hired_on_or_after: '2013-01-01', match_hired_on_or_after: '2014-01-01' } },
+      DEFAULT_FORM_DATA,
+    );
+    const scenarioOverride = applyConfigToFormData({
+      employer_core_contribution: { eligibility: { hired_on_or_after: '2018-01-01' } },
+      employer_match: { eligibility: { hired_on_or_after: null } },
+    }, workspace);
+    expect(scenarioOverride.dcCoreHiredOnOrAfter).toBe('2018-01-01');
+    expect(scenarioOverride.dcMatchHiredOnOrAfter).toBe('');
+  });
+});
