@@ -50,6 +50,18 @@
 {% endif %}
 {% set core_allow_terminated_new_hires = core_eligibility.get('allow_terminated_new_hires', false) %}
 {% set core_allow_experienced_terminations = core_eligibility.get('allow_experienced_terminations', false) %}
+{% set core_hired_on_or_after_raw = core_eligibility.get('hired_on_or_after', none) %}
+{% if core_hired_on_or_after_raw is not none and (core_hired_on_or_after_raw | string | trim) != '' %}
+    {% set core_hired_on_or_after = core_hired_on_or_after_raw | string | trim %}
+    {% if core_hired_on_or_after | length != 10
+          or core_hired_on_or_after[4:5] != '-'
+          or core_hired_on_or_after[7:8] != '-'
+          or not (core_hired_on_or_after[0:4] ~ core_hired_on_or_after[5:7] ~ core_hired_on_or_after[8:10]).isdigit() %}
+        {{ exceptions.raise_compiler_error("employer_core_contribution.eligibility.hired_on_or_after must be an ISO date (YYYY-MM-DD)") }}
+    {% endif %}
+{% else %}
+    {% set core_hired_on_or_after = none %}
+{% endif %}
 
 -- Epic E058: Read employer match eligibility configuration
 {% set employer_match_config = var('employer_match', {}) %}
@@ -238,9 +250,14 @@ SELECT
         ELSE 'eligible'
     END AS match_eligibility_reason,
 
-    -- Core eligibility: allow configurable exceptions for new hires and their terminations
+    -- Core eligibility: hire-date cutoff applies on top of tenure, hours, and year-end rules
+    -- so new-hire and termination exceptions cannot bypass it (#1424).
     CASE
         WHEN {{ meets_core_hours }}
+         {% if core_hired_on_or_after is not none %}
+         AND employee_hire_date IS NOT NULL
+         AND CAST(employee_hire_date AS DATE) >= CAST('{{ core_hired_on_or_after }}' AS DATE)
+         {% endif %}
          AND (
               -- Meets tenure normally
               current_tenure >= {{ core_minimum_tenure_years }}
@@ -277,6 +294,33 @@ SELECT
         ELSE FALSE
     END AS eligible_for_core,
 
+    -- Core eligibility reason codes for auditability (#1424)
+    CASE
+        {% if core_hired_on_or_after is not none %}
+        WHEN employee_hire_date IS NULL THEN 'missing_hire_date'
+        WHEN CAST(employee_hire_date AS DATE) < CAST('{{ core_hired_on_or_after }}' AS DATE) THEN 'hired_before_cutoff'
+        {% endif %}
+        WHEN NOT {{ meets_core_hours }} THEN 'insufficient_hours'
+        WHEN current_tenure < {{ core_minimum_tenure_years }}
+             AND NOT ({{ 'true' if core_allow_new_hires else 'false' }} AND is_new_hire_this_year) THEN 'insufficient_tenure'
+        {% if core_require_active_eoy %}
+        WHEN employment_status_eoy != 'active'
+             AND NOT ({{ 'true' if core_allow_terminated_new_hires else 'false' }} AND is_new_hire_this_year AND employment_status_eoy = 'terminated')
+             AND NOT ({{ 'true' if core_allow_experienced_terminations else 'false' }} AND NOT is_new_hire_this_year AND employment_status_eoy = 'terminated') THEN 'inactive_eoy'
+        {% endif %}
+        {% if not core_allow_terminated_new_hires %}
+        WHEN is_new_hire_this_year AND COALESCE(has_new_hire_termination, FALSE) THEN 'inactive_eoy'
+        {% endif %}
+        {% if not core_allow_experienced_terminations %}
+        WHEN NOT is_new_hire_this_year AND COALESCE(has_experienced_termination, FALSE) THEN 'inactive_eoy'
+        {% endif %}
+        -- A NULL hire date (contracts off) makes the tests above NULL; keep the
+        -- reason in step with eligible_for_core, defined earlier in this SELECT.
+        WHEN NOT eligible_for_core AND employee_hire_date IS NULL THEN 'missing_hire_date'
+        WHEN NOT eligible_for_core THEN 'inactive_eoy'
+        ELSE 'eligible'
+    END AS core_eligibility_reason,
+
     -- #1329: met the hours rule through the acquisition's join-year credit
     join_year_hours_credited,
 
@@ -296,6 +340,11 @@ SELECT
     {{ core_allow_new_hires }} AS core_allow_new_hires,
     {{ core_allow_terminated_new_hires }} AS core_allow_terminated_new_hires,
     {{ core_allow_experienced_terminations }} AS core_allow_experienced_terminations,
+    {% if core_hired_on_or_after is not none %}
+    CAST('{{ core_hired_on_or_after }}' AS DATE) AS core_hired_on_or_after,
+    {% else %}
+    CAST(NULL AS DATE) AS core_hired_on_or_after,
+    {% endif %}
 
     -- Epic E058: Match eligibility metadata
     {{ match_apply_eligibility }} AS match_apply_eligibility,

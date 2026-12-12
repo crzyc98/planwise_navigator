@@ -27,8 +27,13 @@ if TYPE_CHECKING:
 
 from .config import PlanDesignAssignmentSettings, SimulationConfig, to_dbt_vars
 from .config.dbt_var_validation import validate_dbt_vars
+from .config.export import resolve_core_hired_on_or_after
 from .census_year import census_gap_message, infer_census_year
 from .config.seed_coverage import validate_seed_coverage
+from .core_eligibility_warnings import (
+    report_missing_hire_dates_for_core_cutoff,
+    warn_core_hire_date_after_horizon,
+)
 from .exceptions import ConfigurationError
 from .census_imputed_terminations import report_imputed_terminations
 from .census_deferral_rate import (
@@ -334,6 +339,11 @@ class PipelineOrchestrator:
         first = min(start, self.config.simulation.start_year)
         warn_unreached_acquisitions(self.config, first, end)
         warn_unreached_minimum_wage_steps(self.config, first, end)
+        warn_core_hire_date_after_horizon(
+            resolve_core_hired_on_or_after(self.config),
+            end,
+            getattr(self, "observability", None),
+        )
         authoritative_run_id: Optional[str] = None
         # Before anything is built or cleared: staging crashes on these rates,
         # and self-healing initialization builds staging too (#1263).
@@ -809,6 +819,11 @@ class PipelineOrchestrator:
                 conn, Path(str(census)) if census else None, self.observability
             )
             report_imputed_terminations(conn, self.observability)
+            report_missing_hire_dates_for_core_cutoff(
+                conn,
+                resolve_core_hired_on_or_after(self.config),
+                self.observability,
+            )
             if self.config.compensation.minimum_wage:
                 require_census_hourly_rates(conn)
 

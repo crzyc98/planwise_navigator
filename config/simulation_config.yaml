@@ -333,6 +333,7 @@ employer_core_contribution:
     allow_new_hires: true          # Allow new hires to qualify (tenure exception)
     allow_terminated_new_hires: false  # Allow new-hire terminations to qualify when enabled
     allow_experienced_terminations: false  # Allow experienced terminations to qualify when enabled
+    # hired_on_or_after: "2013-01-01"  # Optional ISO date (YYYY-MM-DD); omitted or null = everyone, as today
 
 # Performance optimization configuration
 optimization:

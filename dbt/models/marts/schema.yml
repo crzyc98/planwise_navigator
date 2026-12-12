@@ -190,6 +190,10 @@ models:
               - employee_id
               - simulation_year
           name: "unique_scenario_plan_employee_per_simulation_year"
+      - dbt_utils.expression_is_true:
+          name: "snapshot_ineligible_core_receives_zero"
+          arguments:
+            expression: "eligible_for_core = true OR employer_core_amount = 0"
     columns:
       - name: employee_id
         description: "Unique employee identifier within simulation year"
@@ -370,6 +374,13 @@ models:
       - name: acquisition_id
         description: "Acquisition the employee joined with (workforce.acquisitions id); NULL for census and organically hired employees (#1226)"
         data_type: varchar
+      - name: eligible_for_core
+        description: "Whether the employee met employer core contribution eligibility rules for the simulation year (#1424). NULL in years built before the column existed."
+        data_type: boolean
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [true, false]
       - name: total_escalation_amount
         description: Sum of the rate increases applied by escalation events; DECIMAL(5,4) in every simulation year
         data_type: decimal(5,4)

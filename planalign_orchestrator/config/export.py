@@ -19,6 +19,7 @@ from planalign_orchestrator.config.tenure_graded_match import (
 )
 
 from .participant_behavior import escalation_settings
+from .workforce import validate_core_hired_on_or_after
 
 logger = logging.getLogger(__name__)
 
@@ -1412,6 +1413,42 @@ def _points_min_service_vars(source: Dict[str, Any], prefix: str) -> Dict[str, A
     }
 
 
+def resolve_core_hired_on_or_after(cfg: "SimulationConfig") -> Optional[str]:
+    """Resolve the effective core hire-date cutoff from YAML and Studio config."""
+    core_contrib = getattr(cfg, "employer_core_contribution", None)
+    dc_plan = getattr(cfg, "dc_plan", None)
+    if dc_plan is None and hasattr(cfg, "__dict__"):
+        raw_config = cfg.__dict__.get("_raw_config", {})
+        if isinstance(raw_config, dict):
+            dc_plan = raw_config.get("dc_plan")
+    return validate_core_hired_on_or_after(core_contrib, dc_plan)
+
+
+def _apply_core_hired_on_or_after(
+    cfg: "SimulationConfig", dbt_vars: Dict[str, Any]
+) -> None:
+    """Export ``employer_core_contribution.eligibility.hired_on_or_after`` only when set.
+
+    When cleared by Studio (explicit ``None`` or blank string in
+    ``dc_plan.core_hired_on_or_after``), removes any inherited cutoff so
+    ``to_dbt_vars`` and config fingerprints match an omitted setting.
+    """
+    cutoff = resolve_core_hired_on_or_after(cfg)
+    if cutoff is not None:
+        core_block = dbt_vars.setdefault("employer_core_contribution", {})
+        current_eligibility = core_block.get("eligibility")
+        eligibility = (
+            current_eligibility.copy() if isinstance(current_eligibility, dict) else {}
+        )
+        eligibility["hired_on_or_after"] = cutoff
+        core_block["eligibility"] = eligibility
+        return
+
+    core_block = dbt_vars.get("employer_core_contribution")
+    if isinstance(core_block, dict) and isinstance(core_block.get("eligibility"), dict):
+        core_block["eligibility"].pop("hired_on_or_after", None)
+
+
 def _export_core_contribution_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
     """Export employer core contribution settings to dbt vars.
 
@@ -1749,6 +1786,8 @@ def _export_core_contribution_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
         logger.warning(
             "Error processing dc_plan core configuration: %s", e, exc_info=True
         )
+
+    _apply_core_hired_on_or_after(cfg, dbt_vars)
 
     return dbt_vars
 

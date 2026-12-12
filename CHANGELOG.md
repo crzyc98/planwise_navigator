@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The employer core contribution can be limited to employees hired on or after a date (`employer_core_contribution.eligibility.hired_on_or_after`, entered as 2013-01-01 for "hired after 2012") (#1424). Earlier hires get no core and keep their match. Results show who is core-eligible (`eligible_for_core`) and why not (`core_eligibility_reason`). A run warns when the date is after the last simulated year. Runs that don't set the date are unchanged. Studio has no control for this yet.
+
 ### Fixed
 
 - Reports and Studio keep outside text and outside addresses from changing what you see (#1360). Evidence, fit, backtest and optimizer Markdown reports now escape names, ids, file names and messages, so a scenario name containing `|`, a line break or HTML can no longer add table columns, headings or markup. PDF reports no longer load anything from the network, and a custom template (`planalign report --template-dir`) can load only files from its own folder; links in the template are now resolved from that folder, not the output folder. Database initialization no longer installs or loads DuckDB's `httpfs` extension and stops DuckDB from fetching it on demand. A PDF report whose custom template links a file outside its folder now fails with a message naming the link. Studio encodes ids in API addresses, refuses a download link that does not point at the download endpoint, shows an error's stack trace only in development, and its dev and preview servers send `X-Content-Type-Options` and `Referrer-Policy` headers (preview also a `default-src 'self'` Content-Security-Policy).

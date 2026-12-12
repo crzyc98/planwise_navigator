@@ -35,6 +35,7 @@ from .workforce import (
     EmployerMatchSettings,
     DeferralMatchResponseSettings,
     validate_core_age_schedule,
+    validate_core_hired_on_or_after,
 )
 from .permitted_disparity import (
     normalize_dc_plan_integration,
@@ -235,6 +236,7 @@ class SimulationConfig(BaseModel):
         if isinstance(dc_plan, dict) and dc_plan.get("core_status") == "age_banded":
             validate_core_age_schedule(dc_plan.get("core_age_schedule", []))
         _validate_core_points_min_service(core, dc_plan)
+        validate_core_hired_on_or_after(core, dc_plan)
         integration_core = _core_integration_config(core, dc_plan)
         if integration_core is not None:
             validate_core_integration(
