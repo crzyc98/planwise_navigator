@@ -375,10 +375,9 @@ models:
         description: "Acquisition the employee joined with (workforce.acquisitions id); NULL for census and organically hired employees (#1226)"
         data_type: varchar
       - name: eligible_for_core
-        description: "Whether the employee met employer core contribution eligibility rules for the simulation year (#1424)"
+        description: "Whether the employee met employer core contribution eligibility rules for the simulation year (#1424). NULL in years built before the column existed."
         data_type: boolean
         data_tests:
-          - not_null
           - accepted_values:
               arguments:
                 values: [true, false]

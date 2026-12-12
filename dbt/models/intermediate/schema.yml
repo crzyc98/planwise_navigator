@@ -176,9 +176,8 @@ models:
               arguments:
                 values: [true, false]
       - name: core_eligibility_reason
-        description: "Reason code for employer core contribution eligibility determination (#1424)"
+        description: "Reason code for employer core contribution eligibility determination (#1424). NULL in years built before the column existed."
         data_tests:
-          - not_null
           - accepted_values:
               arguments:
                 values: ['eligible', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy']
