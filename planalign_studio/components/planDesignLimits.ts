@@ -40,11 +40,14 @@ export function effectiveHiredOnOrAfter(
 
 function contributionOff(root: Record<string, unknown>, kind: 'core' | 'match'): boolean {
   const dc = asRecord(root.dc_plan) ?? {};
-  if (dc[`${kind}_status`] === 'none') return true;
+  const section = asRecord(root[kind === 'core' ? 'employer_core_contribution' : 'employer_match']);
+  // dc_plan wins over the engine section, as in the export.
+  const status = dc[`${kind}_status`] ?? section?.[kind === 'core' ? 'status' : 'employer_match_status'];
+  if (status === 'none') return true;
   const enabled = dc[`${kind}_enabled`];
   if (typeof enabled === 'boolean') return !enabled;
-  // The engine sections add one more off switch, and only for core.
-  return kind === 'core' && asRecord(root.employer_core_contribution)?.enabled === false;
+  // Besides a none status, the engine sections add an off switch only for core.
+  return kind === 'core' && section?.enabled === false;
 }
 
 /** The hire-date limit to state for a contribution, or null when it is unset or the contribution is off. */

@@ -389,6 +389,10 @@ class SimulationConfig(BaseModel):
         )
         if match_family == "tenure_based":
             match_family = "tenure_graded"
+        # A design never inherits "none": the run-wide status the engine uses can
+        # come from dc_plan instead, so a design has to say `family: none` itself.
+        if match_family == "none":
+            match_family = "deferral_based"
         match_template = "tiered"
         dc_plan = getattr(self, "dc_plan", None)
         if isinstance(dc_plan, dict):
@@ -397,6 +401,8 @@ class SimulationConfig(BaseModel):
         core = core if isinstance(core, dict) else {}
         inherited_core = _core_integration_config(core, dc_plan) or core
         core_family = str(inherited_core.get("status", "flat"))
+        if core_family == "none":
+            core_family = "flat"
         integration = inherited_core.get("integration")
         integration = integration if isinstance(integration, dict) else {}
         resolved_payload = parameters.model_dump(mode="json")

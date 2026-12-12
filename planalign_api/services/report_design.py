@@ -300,7 +300,7 @@ _MATCH_MODES: dict[str, Callable[[Config], str]] = {
 
 
 def _match(dc: Config, config: Config) -> str:
-    if dc.get("match_enabled") is False or dc.get("match_status") == "none":
+    if dc.get("match_enabled") is False or _status_is_none(config, dc, "match"):
         return "No employer match."
     cutoff = _hire_cutoff(config, dc, "match")
     mode = str(dc.get("match_status") or "deferral_based")
@@ -370,7 +370,7 @@ _CORE_MODES: dict[str, Callable[[Config], str]] = {
 
 
 def _core(dc: Config, config: Config) -> str:
-    if dc.get("core_enabled") is False or dc.get("core_status") == "none":
+    if dc.get("core_enabled") is False or _status_is_none(config, dc, "core"):
         return "No core contribution."
     cutoff = _hire_cutoff(config, dc, "core")
     status = str(dc.get("core_status") or "flat")
@@ -452,6 +452,22 @@ _HIRE_CUTOFFS: dict[str, tuple[str, Callable[[Any, Any], str | None]]] = {
 }
 
 
+_ENGINE_STATUS_KEYS = {
+    "match": ("employer_match", "employer_match_status"),
+    "core": ("employer_core_contribution", "status"),
+}
+
+
+def _status_is_none(config: Config, dc: Config, kind: str) -> bool:
+    """Whether the run-wide status is `none`; `dc_plan` wins over the engine section."""
+    status = dc.get(f"{kind}_status")
+    if status is None:
+        section_key, status_key = _ENGINE_STATUS_KEYS[kind]
+        section = config.get(section_key)
+        status = section.get(status_key) if isinstance(section, Mapping) else None
+    return status == "none"
+
+
 def _hire_cutoff(config: Config, dc: Config, kind: str) -> str | None:
     """The hire-date limit to state, or None when unset, unreadable or switched off.
 
@@ -460,13 +476,15 @@ def _hire_cutoff(config: Config, dc: Config, kind: str) -> str | None:
     """
     section_key, resolve = _HIRE_CUTOFFS[kind]
     section = config.get(section_key)
-    # The engine sections add one more off switch, and only for core.
+    # Besides a `none` status, the engine sections add an off switch only for core.
     off_in_engine = (
         kind == "core"
         and isinstance(section, Mapping)
         and section.get("enabled") is False
     )
-    if dc.get("core_enabled") is None and off_in_engine:
+    if (dc.get("core_enabled") is None and off_in_engine) or _status_is_none(
+        config, dc, kind
+    ):
         return None
     try:
         return resolve(section, dc or None)

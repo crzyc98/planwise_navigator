@@ -261,6 +261,25 @@ def test_omitted_design_family_does_not_follow_dc_plan_status() -> None:
     assert resolved.root["single"].employer_core.family == "flat"
 
 
+def test_design_never_inherits_none_from_the_engine_section() -> None:
+    """`dc_plan.match_status` drives the run, so an engine-section `none` must
+    not silently switch a design's match off."""
+    raw = _load_base_raw()
+    raw["employer_match"] = {
+        **(raw.get("employer_match") or {}),
+        "employer_match_status": "none",
+    }
+    raw["dc_plan"]["match_status"] = "deferral_based"
+    raw["plan_design_id"] = "single"
+    match = _base_design_payload()["match"]
+    del match["family"]
+    raw["plan_design_parameters"] = {"single": _base_design_payload(match=match)}
+
+    resolved = SimulationConfig.model_validate(raw).validated_plan_design_parameters()
+
+    assert resolved.root["single"].match.family == "deferral_based"
+
+
 def test_none_family_accepts_explicit_null_rate() -> None:
     assert (
         MatchParameterSet.model_validate(
