@@ -107,7 +107,9 @@ export function EmployerEligibilityEditor({ kind, config }: { kind: Contribution
   const benefitLabel = kind === 'Core' ? 'core contribution' : 'employer match';
   const lateHireDate = isAfterLastSimulatedYear(hiredOnOrAfter, formData.endYear);
   // A half-typed date reports an empty value, which would otherwise save as "no limit" unnoticed.
-  const [incompleteHireDate, setIncompleteHireDate] = useState(false);
+  // Only an empty value can be incomplete, so a date loaded from outside the field clears the warning.
+  const [badHireDateInput, setIncompleteHireDate] = useState(false);
+  const incompleteHireDate = badHireDateInput && !hiredOnOrAfter;
   const trackIncomplete = (event: SyntheticEvent<HTMLInputElement>) => setIncompleteHireDate(event.currentTarget.validity.badInput);
   const flags = [
     ['RequireYearEndActive', 'Require active employment at year-end'],
