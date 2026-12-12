@@ -79,15 +79,11 @@
     'employer_match.eligibility.hired_on_or_after'
 ) %}
 
-{# #1430: run-wide core/match off switches take precedence over per-design
-   formulas; when run-wide is on, any design with family == 'none' is excluded. #}
-{% set employer_core_enabled = var('employer_core_enabled', employer_core_config.get('enabled', true)) %}
-{% set employer_core_status = var('employer_core_status', employer_core_config.get('status', 'flat')) %}
-{% set core_run_disabled = (not employer_core_enabled) or (employer_core_status == 'none') %}
-
-{% set employer_match_enabled = var('employer_match_enabled', true) %}
-{% set employer_match_status = var('employer_match_status', 'deferral_based') %}
-{% set match_run_disabled = (not employer_match_enabled) or (employer_match_status == 'none') %}
+{# #1430: a run-wide status of 'none' excludes everyone; otherwise any design
+   with family == 'none' is excluded. The older enabled: false switches zero the
+   amount downstream and leave these flags as they were. #}
+{% set core_run_disabled = var('employer_core_status', 'flat') == 'none' %}
+{% set match_run_disabled = var('employer_match_status', 'deferral_based') == 'none' %}
 
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
 {% set core_excluded_designs = [] %}

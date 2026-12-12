@@ -300,7 +300,7 @@ _MATCH_MODES: dict[str, Callable[[Config], str]] = {
 
 
 def _match(dc: Config, config: Config) -> str:
-    if dc.get("match_enabled") is False:
+    if dc.get("match_enabled") is False or dc.get("match_status") == "none":
         return "No employer match."
     cutoff = _hire_cutoff(config, dc, "match")
     mode = str(dc.get("match_status") or "deferral_based")
@@ -460,7 +460,7 @@ def _hire_cutoff(config: Config, dc: Config, kind: str) -> str | None:
     """
     section_key, resolve = _HIRE_CUTOFFS[kind]
     section = config.get(section_key)
-    # Only the core section has an engine off switch; the match has none.
+    # The engine sections add one more off switch, and only for core.
     off_in_engine = (
         kind == "core"
         and isinstance(section, Mapping)

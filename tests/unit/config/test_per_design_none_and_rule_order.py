@@ -227,18 +227,53 @@ def test_run_wide_core_status_none_exports_and_validates(
     assert validate_dbt_vars(dbt_vars) == []
 
 
-def test_omitted_design_family_inherits_dc_plan_core_status_none() -> None:
+def test_run_wide_core_status_none_is_exported_for_the_engine() -> None:
     raw = _load_base_raw()
     raw["dc_plan"]["core_status"] = "none"
+
+    dbt_vars = to_dbt_vars(SimulationConfig.model_validate(raw))
+
+    assert dbt_vars["employer_core_status"] == "none"
+    assert validate_dbt_vars(dbt_vars) == []
+
+
+def test_omitted_design_family_does_not_follow_dc_plan_status() -> None:
+    """A design that omits its family resolves as it did before #1430.
+
+    `dc_plan.match_status` / `core_status` name the page-level formula; a design
+    with its own tiers or rate and no family stays deferral-based / flat.
+    """
+    raw = _load_base_raw()
+    raw["dc_plan"]["match_status"] = "points_based"
+    raw["dc_plan"]["core_status"] = "graded_by_service"
     raw["plan_design_id"] = "single"
+    match = _base_design_payload()["match"]
+    del match["family"]
     raw["plan_design_parameters"] = {
-        "single": _base_design_payload(employer_core={"contribution_rate": 0.0})
+        "single": _base_design_payload(
+            match=match, employer_core={"contribution_rate": 0.03}
+        )
     }
 
-    cfg = SimulationConfig.model_validate(raw)
-    resolved = cfg.validated_plan_design_parameters()
-    assert resolved.root["single"].employer_core.family == "none"
-    assert validate_dbt_vars(to_dbt_vars(cfg)) == []
+    resolved = SimulationConfig.model_validate(raw).validated_plan_design_parameters()
+
+    assert resolved.root["single"].match.family == "deferral_based"
+    assert resolved.root["single"].employer_core.family == "flat"
+
+
+def test_none_family_accepts_explicit_null_rate() -> None:
+    assert (
+        MatchParameterSet.model_validate(
+            {"family": "none", "cap_percent": None}
+        ).cap_percent
+        == 0.0
+    )
+    assert (
+        CoreParameterSet.model_validate(
+            {"family": "none", "contribution_rate": None}
+        ).contribution_rate
+        == 0.0
+    )
 
 
 def test_existing_two_design_config_payload_and_fingerprint_stable() -> None:

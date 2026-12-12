@@ -388,3 +388,11 @@ def test_malformed_hire_date_does_not_stop_the_report():
         ).match
         == NOT_RECORDED
     )
+
+
+def test_run_wide_match_status_none_reads_as_no_match():
+    config = {
+        "dc_plan": {"match_status": "none"},
+        "employer_match": {"eligibility": {"hired_on_or_after": "2020-01-01"}},
+    }
+    assert describe_plan_design(config).match == "No employer match."

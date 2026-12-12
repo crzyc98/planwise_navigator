@@ -18,9 +18,8 @@
 {% set downward_partial_factor = require_number(var('deferral_match_response_downward_partial_factor', 0.50), 'deferral_match_response_downward_partial_factor') %}
 
 {# Match configuration #}
-{% set employer_match_enabled = var('employer_match_enabled', true) %}
 {% set employer_match_status = var('employer_match_status', 'deferral_based') %}
-{% set match_run_disabled = (not employer_match_enabled) or (employer_match_status == 'none') %}
+{% set match_run_disabled = employer_match_status == 'none' %}
 {# Pre-computed match-maximizing rate from Python export (avoids Jinja scoping issues).
    Feature 102: reads the always-on `employer_match_max_deferral_rate` ceiling directly
    (the former `deferral_match_response_match_max_rate` alias was a redundant copy of it). #}

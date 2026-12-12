@@ -77,7 +77,8 @@
 
 -- E069: Master match enable/disable flag (mirrors employer_core_enabled pattern)
 {% set employer_match_enabled = var('employer_match_enabled', true) %}
-{% set match_run_disabled = (not employer_match_enabled) or (employer_match_status == 'none') %}
+{# #1430: status 'none' means the run has no match. enabled: false keeps its older handling below. #}
+{% set match_run_disabled = employer_match_status == 'none' %}
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
 
 -- Debug: Current match configuration
@@ -546,11 +547,18 @@ final_match AS (
         ec.match_eligibility_reason,
         ec.eligibility_config_applied,
         {% if match_run_disabled %}
-        -- E069 / #1430: Match disabled run-wide — all amounts zeroed, ineligible
+        -- #1430: no match for the run — all amounts zeroed, everyone ineligible
         0 AS capped_match_amount,
         0 AS employer_match_amount,
         FALSE AS match_cap_applied,
         'ineligible' AS match_status,
+        0 AS uncapped_match_amount
+        {% elif not employer_match_enabled %}
+        -- E069: Match disabled — all amounts zeroed, status = 'disabled'
+        0 AS capped_match_amount,
+        0 AS employer_match_amount,
+        FALSE AS match_cap_applied,
+        'disabled' AS match_status,
         0 AS uncapped_match_amount
         {% else %}
         CASE WHEN am.formula_family = 'deferral_based' THEN LEAST(

@@ -356,6 +356,14 @@ def _parse_rule_cutoff(raw_cutoff: Any) -> date | None:
     return None
 
 
+def _validate_rule_design_id(rule_id: Any) -> None:
+    if rule_id is None:
+        return
+    if not isinstance(rule_id, str):
+        raise ValueError("plan_design_assignment rule plan_design_id must be a string")
+    _check_named_identifier("plan_design_assignment.rules.plan_design_id", rule_id)
+
+
 def _validate_plan_design_assignment(value: Any) -> None:
     if value is None:
         return
@@ -373,23 +381,11 @@ def _validate_plan_design_assignment(value: Any) -> None:
         return
     if not isinstance(rules, list):
         raise ValueError("plan_design_assignment.rules must be a list")
-    cutoffs: list[date] = []
-    for rule in rules:
-        if not isinstance(rule, Mapping):
-            continue
-        rule_id = rule.get("plan_design_id")
-        if rule_id is not None:
-            if not isinstance(rule_id, str):
-                raise ValueError(
-                    "plan_design_assignment rule plan_design_id must be a string"
-                )
-            _check_named_identifier(
-                "plan_design_assignment.rules.plan_design_id", rule_id
-            )
-        parsed = _parse_rule_cutoff(rule.get("cutoff"))
-        if parsed is not None:
-            cutoffs.append(parsed)
-    validate_cutoff_rule_order(cutoffs)
+    mappings = [rule for rule in rules if isinstance(rule, Mapping)]
+    for rule in mappings:
+        _validate_rule_design_id(rule.get("plan_design_id"))
+    cutoffs = [_parse_rule_cutoff(rule.get("cutoff")) for rule in mappings]
+    validate_cutoff_rule_order([cutoff for cutoff in cutoffs if cutoff is not None])
 
 
 def _validate_plan_design_parameters(value: Any) -> None:

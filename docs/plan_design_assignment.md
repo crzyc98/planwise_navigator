@@ -87,25 +87,28 @@ core contribution (`employer_core.family: none`), or both. When `family: none`
 is set, `cap_percent` / `contribution_rate` and schedules may be omitted and
 default to `0.0` (and core integration is off for that design).
 
-- **Precedence:** the run-wide switch wins when it is off. If core is switched
-  off for the run (`employer_core_contribution.enabled: false`,
-  `dc_plan.core_enabled: false`, `employer_core_contribution.status: none`, or
-  `dc_plan.core_status: none`), every design gets no core contribution. If match
-  is switched off for the run (`dc_plan.match_enabled: false`,
-  `dc_plan.match_status: none`, or `employer_match.employer_match_status: none`),
-  every design gets no match. When the run-wide switch is on, any design with
-  `family: none` gets no contribution and all other designs are unaffected.
-- **Eligibility and audit trail:** employees excluded because core or match is
-  off for the run or for their assigned design are recorded as not eligible
+- **Precedence:** a run-wide `none` wins. With `dc_plan.core_status: none` (or
+  `employer_core_contribution.status: none`) every design gets no core
+  contribution, and with `dc_plan.match_status: none` (or
+  `employer_match.employer_match_status: none`) every design gets no match.
+  Otherwise any design with `family: none` gets no contribution and all other
+  designs are unaffected.
+- **Eligibility and audit trail:** employees excluded by a run-wide `none` or by
+  their assigned design are recorded as not eligible
   (`eligible_for_core = FALSE` / `eligible_for_match = FALSE` in
   `int_employer_eligibility` and `fct_workforce_snapshot`) with reason
   `design_excluded` in `core_eligibility_reason` / `match_eligibility_reason`,
   and `$0` contribution — never as eligible at 0%.
 - **No match means no match magnet or match response:** employees in a
-  `match.family: none` design (or when match is switched off run-wide) have a
+  `match.family: none` design (or under a run-wide `match_status: none`) have a
   voluntary match-magnet ceiling of `0` (magnet inactive in both directions) and
   generate no `deferral_match_response` events (neither upward nor downward).
   They keep deferring and keep any employer core contribution they qualify for.
+- **The older off switches are unchanged.** `dc_plan.core_enabled: false`,
+  `employer_core_contribution.enabled: false` and `dc_plan.match_enabled: false`
+  still pay nothing to every design, but behave as they always have: the
+  eligibility flags and reasons are not changed, and with the match switched
+  off this way the match magnet and match-response events still run.
 
 Employee-level `fct_yearly_events` and `fct_workforce_snapshot` facts expose the
 assigned design ID. Review contributions and participation by this ID when
@@ -167,8 +170,8 @@ employer_match:
   `fct_workforce_snapshot` exposes `eligible_for_core` and `eligible_for_match`.
   When multiple exclusions apply to the same employee in a year, reasons are
   evaluated in this fixed order (in both match eligibility modes):
-  1. `design_excluded` (benefit is off run-wide or the employee's assigned plan
-     design has `family: none`)
+  1. `design_excluded` (the run-wide status is `none` or the employee's assigned
+     plan design has `family: none`)
   2. `missing_hire_date` (hire-date cutoff is set and `employee_hire_date` is
      missing)
   3. `hired_before_cutoff` (hire-date cutoff is set and `employee_hire_date` is

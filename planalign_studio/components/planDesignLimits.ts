@@ -40,10 +40,10 @@ export function effectiveHiredOnOrAfter(
 
 function contributionOff(root: Record<string, unknown>, kind: 'core' | 'match'): boolean {
   const dc = asRecord(root.dc_plan) ?? {};
-  if (kind === 'core' && dc.core_status === 'none') return true;
+  if (dc[`${kind}_status`] === 'none') return true;
   const enabled = dc[`${kind}_enabled`];
   if (typeof enabled === 'boolean') return !enabled;
-  // Only the core section has an engine off switch; the match has none.
+  // The engine sections add one more off switch, and only for core.
   return kind === 'core' && asRecord(root.employer_core_contribution)?.enabled === false;
 }
 
