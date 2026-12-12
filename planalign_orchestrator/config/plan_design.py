@@ -157,7 +157,7 @@ class MatchParameterSet(BaseModel):
         if (
             isinstance(data, Mapping)
             and data.get("family") == "none"
-            and "cap_percent" not in data
+            and data.get("cap_percent") is None
         ):
             return {**data, "cap_percent": 0.0}
         return data
@@ -244,7 +244,7 @@ class CoreParameterSet(BaseModel):
         if (
             isinstance(data, Mapping)
             and data.get("family") == "none"
-            and "contribution_rate" not in data
+            and data.get("contribution_rate") is None
         ):
             return {**data, "contribution_rate": 0.0}
         return data

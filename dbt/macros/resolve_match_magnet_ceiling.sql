@@ -31,8 +31,7 @@
 #}
 
 {% macro resolve_match_magnet_ceiling(status, years_of_service_col, points_col, deferral_scalar, plan_design_id_col=none, hire_date_col=none) %}
-{%- set employer_match_enabled = var('employer_match_enabled', true) -%}
-{%- if (not employer_match_enabled) or status == 'none' -%}
+{%- if status == 'none' -%}
 CAST(0 AS DECIMAL(5,4))
 {%- else -%}
 {%- set employer_match_config = var('employer_match', {}) or {} -%}

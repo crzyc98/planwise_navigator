@@ -23,7 +23,7 @@ census, sharing runs across assertions to stay well within CI limits:
    over an enabled YAML core block. Verifies $0 core and ``design_excluded``
    while match is unchanged.
 5. ``run_wide_off_overrides``: two active designs (same as ``control``) with
-   run-wide ``dc_plan.core_status: none`` and ``dc_plan.match_enabled: false``.
+   run-wide ``dc_plan.core_status: none`` and ``dc_plan.match_status: none``.
    Verifies run-wide off switches override every design (amounts, flags, reasons,
    no match-response events, no magnet pull).
 6. ``missing_hire_interaction`` (1-year 2025, ``enforce_contracts: false``):
@@ -447,7 +447,7 @@ def sim_runs(
 
     override_cfg = _two_active_design_config(census, "run_wide_off_overrides")
     override_cfg["dc_plan"]["core_status"] = "none"
-    override_cfg["dc_plan"]["match_enabled"] = False
+    override_cfg["dc_plan"]["match_status"] = "none"
     runs["run_wide_off_overrides"] = _run_simulation(
         override_cfg, root / "run_wide_off_overrides"
     )

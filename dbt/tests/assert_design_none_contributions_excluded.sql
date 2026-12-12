@@ -5,14 +5,8 @@
 
 {% set scenario_id = var('scenario_id', 'default') %}
 {% set simulation_year = var('simulation_year', 2025) | int %}
-{% set employer_core_config = var('employer_core_contribution', {}) or {} %}
-{% set employer_core_enabled = var('employer_core_enabled', employer_core_config.get('enabled', true)) %}
-{% set employer_core_status = var('employer_core_status', employer_core_config.get('status', 'flat')) %}
-{% set core_run_disabled = (not employer_core_enabled) or (employer_core_status == 'none') %}
-
-{% set employer_match_enabled = var('employer_match_enabled', true) %}
-{% set employer_match_status = var('employer_match_status', 'deferral_based') %}
-{% set match_run_disabled = (not employer_match_enabled) or (employer_match_status == 'none') %}
+{% set core_run_disabled = var('employer_core_status', 'flat') == 'none' %}
+{% set match_run_disabled = var('employer_match_status', 'deferral_based') == 'none' %}
 
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
 {% set core_excluded_designs = [] %}
@@ -29,7 +23,7 @@
 {% endif %}
 
 /*
-  When core or match is switched off run-wide (including core_status: none) or
+  When core or match has a run-wide status of 'none' or is
   set to family: none for a plan design (#1430), every affected employee in the
   year being built must be recorded as ineligible with reason 'design_excluded'
   and receive $0. Scoped to the current simulation_year so databases retaining

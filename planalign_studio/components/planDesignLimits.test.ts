@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { PlanDesignModal } from './PlanDesignModal';
 import { derivePlanSummary } from './ScenarioCostComparison';
-import { effectiveHiredOnOrAfter } from './planDesignLimits';
+import { displayedHiredOnOrAfter, effectiveHiredOnOrAfter } from './planDesignLimits';
 
 describe('effectiveHiredOnOrAfter', () => {
   it('applies dc_plan precedence over engine keys and treats null/blank as cleared', () => {
@@ -126,6 +126,14 @@ describe('a contribution switched off in the engine section', () => {
     expect(derivePlanSummary({
       employer_match: { enabled: false, eligibility: { hired_on_or_after: '2013-01-01' } },
     })?.match).toContain('hired on or after 2013-01-01');
+  });
+});
+
+describe('a run-wide match status of none', () => {
+  it('states no match hire-date limit', () => {
+    expect(displayedHiredOnOrAfter({
+      dc_plan: { match_status: 'none', match_hired_on_or_after: '2020-01-01' },
+    }, 'match')).toBeNull();
   });
 });
 

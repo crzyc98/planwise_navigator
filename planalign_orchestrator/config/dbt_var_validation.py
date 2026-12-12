@@ -638,6 +638,14 @@ def _validate_acquisitions(value: Any) -> str | None:
     return None
 
 
+def _cutoff_order_problem(cutoffs: list[date]) -> str | None:
+    try:
+        validate_cutoff_rule_order(cutoffs)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 def _validate_plan_design_assignment(value: Any) -> str | None:
     if value is None:
         return None
@@ -675,11 +683,7 @@ def _validate_plan_design_assignment(value: Any) -> str | None:
         rule_id_err = _identifier_problem(rule["plan_design_id"])
         if rule_id_err:
             return f"rules[{idx}].plan_design_id {rule_id_err}"
-    try:
-        validate_cutoff_rule_order(cutoffs)
-    except ValueError as exc:
-        return str(exc)
-    return None
+    return _cutoff_order_problem(cutoffs)
 
 
 def _check_plan_design_nested_keys(design_id: str, params: Any) -> str | None:

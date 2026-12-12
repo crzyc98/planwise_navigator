@@ -45,11 +45,12 @@
 
 {% set simulation_year = var('simulation_year', 2025) | int %}
 {% set scenario_id = var('scenario_id', 'default') %}
-{% set employer_core_config = var('employer_core_contribution', {}) or {} %}
-{% set employer_core_enabled = var('employer_core_enabled', employer_core_config.get('enabled', true)) %}
+{% set employer_core_enabled = var('employer_core_enabled', true) %}
 {% set employer_core_contribution_rate = require_number(var('employer_core_contribution_rate', 0.02), 'employer_core_contribution_rate') %}
-{% set employer_core_status = var('employer_core_status', employer_core_config.get('status', 'flat')) %}
-{% set core_run_disabled = (not employer_core_enabled) or (employer_core_status == 'none') %}
+{% set employer_core_status = var('employer_core_status', 'flat') %}
+{# #1430: a run-wide status of 'none' pays no core. enabled: false keeps its older handling. #}
+{% set core_run_disabled = employer_core_status == 'none' %}
+{% set core_run_pays = employer_core_enabled and not core_run_disabled %}
 {% set employer_core_graded_schedule = var('employer_core_graded_schedule', []) %}
 {% set employer_core_points_schedule = var('employer_core_points_schedule', []) %}
 {% set employer_core_age_schedule = var('employer_core_age_schedule', []) %}
@@ -102,6 +103,7 @@
 {% endset %}
 
 -- Read nested core config for termination exceptions, with flat var fallbacks
+{% set employer_core_config = var('employer_core_contribution', {}) %}
 {% set core_eligibility = employer_core_config.get('eligibility', {}) %}
 {% set core_allow_terminated_new_hires = core_eligibility.get('allow_terminated_new_hires', var('core_allow_terminated_new_hires', false)) %}
 {% set core_allow_experienced_terminations = core_eligibility.get('allow_experienced_terminations', var('core_allow_experienced_terminations', false)) %}
@@ -222,7 +224,7 @@ SELECT
     -- Configurable rate for eligible employees
     -- E026: Apply 401(a)(17) cap to compensation used in calculation
     CASE
-        WHEN {{ not core_run_disabled }}
+        WHEN {{ core_run_pays }}
             AND COALESCE(elig.eligible_for_core, FALSE) = TRUE
             AND pop.prorated_annual_compensation > 0
             -- Enforce EOY active unless exceptions are allowed
@@ -266,7 +268,7 @@ SELECT
 
     -- Contribution rate for reference
     CASE
-        WHEN {{ not core_run_disabled }}
+        WHEN {{ core_run_pays }}
              AND COALESCE(elig.eligible_for_core, FALSE) = TRUE
              AND (
                 {% if core_require_active_eoy %}
@@ -295,7 +297,7 @@ SELECT
 
     -- Metadata
     CASE
-        WHEN {{ not core_run_disabled }}{% if plan_design_parameters_config %} AND pdp.core_formula_family <> 'none'{% endif %} THEN 'configurable_rate'
+        WHEN {{ core_run_pays }}{% if plan_design_parameters_config %} AND pdp.core_formula_family <> 'none'{% endif %} THEN 'configurable_rate'
         ELSE 'disabled'
     END AS contribution_method,
     {% if plan_design_parameters_config %}

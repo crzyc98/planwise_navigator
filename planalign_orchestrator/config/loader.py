@@ -387,22 +387,16 @@ class SimulationConfig(BaseModel):
             if self.employer_match is not None
             else "deferral_based"
         )
+        if match_family == "tenure_based":
+            match_family = "tenure_graded"
         match_template = "tiered"
         dc_plan = getattr(self, "dc_plan", None)
         if isinstance(dc_plan, dict):
             match_template = str(dc_plan.get("match_template", match_template))
-            if dc_plan.get("match_status") is not None:
-                match_family = str(dc_plan["match_status"])
-        if match_family == "tenure_based":
-            match_family = "tenure_graded"
         core = getattr(self, "employer_core_contribution", None)
         core = core if isinstance(core, dict) else {}
         inherited_core = _core_integration_config(core, dc_plan) or core
-        core_family = str(
-            dc_plan["core_status"]
-            if isinstance(dc_plan, dict) and dc_plan.get("core_status") is not None
-            else inherited_core.get("status", "flat")
-        )
+        core_family = str(inherited_core.get("status", "flat"))
         integration = inherited_core.get("integration")
         integration = integration if isinstance(integration, dict) else {}
         resolved_payload = parameters.model_dump(mode="json")
