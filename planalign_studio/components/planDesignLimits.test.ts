@@ -137,6 +137,18 @@ describe('a run-wide match status of none', () => {
   });
 });
 
+describe('a none status set only in the engine section', () => {
+  it('reads as off on the Cost Comparison card', () => {
+    const summary = derivePlanSummary({
+      dc_plan: { core_contribution_rate_percent: 3, match_enabled: true },
+      employer_core_contribution: { status: 'none' },
+      employer_match: { employer_match_status: 'none' },
+    });
+    expect(summary?.core).toContain('no employer core contribution');
+    expect(summary?.match).toContain('no employer match');
+  });
+});
+
 describe('PlanDesignModal hire-date limits', () => {
   const renderModal = (config: Record<string, unknown> | null) =>
     renderToStaticMarkup(React.createElement(PlanDesignModal, { config, onClose: () => {} }));
