@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-12
+
 ### Added
 
 - The employer core contribution can be limited to employees hired on or after a date (`employer_core_contribution.eligibility.hired_on_or_after`, entered as 2013-01-01 for "hired after 2012") (#1424). Earlier hires get no core and keep their match. Results show who is core-eligible (`eligible_for_core`) and why not (`core_eligibility_reason`). A run warns when the date is after the last simulated year. Runs that don't set the date are unchanged.
