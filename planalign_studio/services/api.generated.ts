@@ -1567,7 +1567,7 @@ export interface paths {
         put?: never;
         /**
          * Preview how a census splits on a hire-date cutoff
-         * @description Aggregate headcount, pay, and share of total pay for the workforce a run starts with (marked active, no termination date), split into hired before, hired on or after, and no hire date, around an inclusive YYYY-MM-DD cutoff. Parses hire dates and deduplicates employees as in stg_census_data. Also counts every census row with no hire date. Returns aggregates only.
+         * @description Aggregate headcount, pay, and share of total pay for the workforce a run starts with (marked active, no termination date), split into hired before, hired on or after, and no hire date, around an inclusive YYYY-MM-DD cutoff. Parses hire dates and deduplicates employees as in stg_census_data. Also counts every deduplicated census employee with no hire date, including those a run does not start with. Returns aggregates only.
          */
         post: operations["analyze_hire_date_split_api_workspaces__workspace_id__analyze_hire_date_split_post"];
         delete?: never;

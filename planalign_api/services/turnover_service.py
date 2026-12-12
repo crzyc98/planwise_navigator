@@ -297,7 +297,7 @@ def _set_termination_status(
     if has_active_col:
         fallback = f"NOT {active_filter_sql(['active'])}"
     elif has_status_col:
-        fallback = "LOWER(status) != 'active'"
+        fallback = "LOWER(CAST(status AS VARCHAR)) != 'active'"
     condition = fallback
     params: list[str] = []
     if term_date_col:

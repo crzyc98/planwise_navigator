@@ -460,7 +460,8 @@ def analyze_minimum_wage(
         "run starts with (marked active, no termination date), split into hired "
         "before, hired on or after, and no hire date, around an inclusive "
         "YYYY-MM-DD cutoff. Parses hire dates and deduplicates employees as in "
-        "stg_census_data. Also counts every census row with no hire date. "
+        "stg_census_data. Also counts every deduplicated census employee with no "
+        "hire date, including those a run does not start with. "
         "Returns aggregates only."
     ),
 )
