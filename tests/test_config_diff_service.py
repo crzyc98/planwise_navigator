@@ -423,3 +423,24 @@ def test_hire_date_cutoff_agrees_across_archive_diff_and_evidence_pack(
     assert [(d.path, d.a, d.b, d.status) for d in fold_mirrored(unrun.differences)] == [
         (f"{section_key}.eligibility.hired_on_or_after", "2013-01-01", None, "only_a")
     ]
+
+
+def test_engine_key_against_studio_override_is_one_difference() -> None:
+    """A inherits the engine key, B overrides it in dc_plan: one row, not two."""
+    normalize = config_diff_module._normalize_hire_date_cutoffs
+    path = "employer_core_contribution.eligibility.hired_on_or_after"
+    inherited = {
+        "employer_core_contribution": {
+            "eligibility": {"hired_on_or_after": "2013-01-01"}
+        }
+    }
+    overridden = {**inherited, "dc_plan": {"core_hired_on_or_after": "2018-01-01"}}
+
+    deltas = config_diff_module.diff_configs(
+        normalize(inherited, "a"), normalize(overridden, "b")
+    )[0]
+
+    assert [(d.path, d.a, d.b, d.status) for d in deltas] == [
+        (path, "2013-01-01", "2018-01-01", "changed")
+    ]
+    assert overridden["dc_plan"] == {"core_hired_on_or_after": "2018-01-01"}

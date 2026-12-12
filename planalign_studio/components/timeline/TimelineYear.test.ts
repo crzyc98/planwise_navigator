@@ -75,16 +75,16 @@ describe('TimelineYear eligibility labels', () => {
     expect(formatEligibilityReason('custom_reason_code')).toBe('Custom reason code');
   });
 
-  it('formats eligible, ineligible with reason, and legacy null states', () => {
+  it('describes only an excluded employee', () => {
     expect(formatEmployerEligibility(null, 'hired_before_cutoff')).toBeNull();
-    expect(formatEmployerEligibility(true, 'backward_compatibility_simple_rule')).toBe('Eligible');
+    expect(formatEmployerEligibility(true, 'backward_compatibility_simple_rule')).toBeNull();
     expect(formatEmployerEligibility(false, 'hired_before_cutoff')).toBe(
       'Not eligible (Hired before cutoff)',
     );
     expect(formatEmployerEligibility(false, null)).toBe('Not eligible');
   });
 
-  it('renders eligibility rows when present and omits them for legacy databases', () => {
+  it('renders a row only for a contribution the employee is excluded from', () => {
     const legacyHtml = renderToStaticMarkup(React.createElement(TimelineYear, { year: makeYear() }));
     expect(legacyHtml).not.toContain('Core eligibility');
     expect(legacyHtml).not.toContain('Match eligibility');
@@ -101,7 +101,6 @@ describe('TimelineYear eligibility labels', () => {
     );
     expect(html).toContain('Core eligibility');
     expect(html).toContain('Not eligible (Hired before cutoff)');
-    expect(html).toContain('Match eligibility');
-    expect(html).toContain('<dd>Eligible</dd>');
+    expect(html).not.toContain('Match eligibility');
   });
 });

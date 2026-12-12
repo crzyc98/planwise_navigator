@@ -249,17 +249,30 @@ def _make_delta(path: str, value_a: Any, value_b: Any) -> ConfigDelta:
     return ConfigDelta(path=path, a=value_a, b=value_b, status="changed")
 
 
+_HIRE_DATE_COPIES = frozenset({"core_hired_on_or_after", "match_hired_on_or_after"})
+
+
 def _normalize_hire_date_cutoffs(
     config: dict[str, Any], scenario_id: str
 ) -> dict[str, Any]:
-    """Resolve Studio core/match hire-date overrides so diffs compare effective dates."""
+    """Resolve each hire-date limit onto its engine path so a diff shows one row.
+
+    The Studio `dc_plan` copy is dropped once resolved: a scenario that inherits
+    the engine key and one that overrides it in `dc_plan` then differ on a single
+    path instead of two rows that disagree.
+    """
     try:
-        return apply_effective_hire_date_cutoffs(config)
-    except ValueError as exc:
-        logger.warning(
-            "Unable to normalize hire-date cutoffs for %s: %s", scenario_id, exc
-        )
+        effective = apply_effective_hire_date_cutoffs(config)
+    except ValueError:
+        logger.warning("Unable to normalize hire-date cutoffs for %s", scenario_id)
         return config
+    dc_plan = effective.get("dc_plan")
+    if not isinstance(dc_plan, dict) or not _HIRE_DATE_COPIES & dc_plan.keys():
+        return effective
+    return {
+        **effective,
+        "dc_plan": {k: v for k, v in dc_plan.items() if k not in _HIRE_DATE_COPIES},
+    }
 
 
 def _is_cosmetic(path: str) -> bool:

@@ -37,3 +37,21 @@ export function effectiveHiredOnOrAfter(
   const eligibility = asRecord(section?.eligibility);
   return nonEmptyDate(eligibility?.hired_on_or_after);
 }
+
+function contributionOff(root: Record<string, unknown>, kind: 'core' | 'match'): boolean {
+  const dc = asRecord(root.dc_plan) ?? {};
+  if (kind === 'core' && dc.core_status === 'none') return true;
+  const enabled = dc[`${kind}_enabled`];
+  if (typeof enabled === 'boolean') return !enabled;
+  const section = asRecord(root[kind === 'core' ? 'employer_core_contribution' : 'employer_match']);
+  return section?.enabled === false || section?.status === 'none';
+}
+
+/** The hire-date limit to state for a contribution, or null when it is unset or the contribution is off. */
+export function displayedHiredOnOrAfter(
+  config: Record<string, unknown> | null | undefined,
+  kind: 'core' | 'match',
+): string | null {
+  const root = asRecord(config);
+  return root && !contributionOff(root, kind) ? effectiveHiredOnOrAfter(root, kind) : null;
+}

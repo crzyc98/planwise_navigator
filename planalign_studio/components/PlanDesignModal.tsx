@@ -8,7 +8,7 @@
 
 import React, { useEffect, useCallback } from 'react';
 import { X, ShieldCheck, Zap, Settings, TrendingUp, Clock, CheckCircle, XCircle } from 'lucide-react';
-import { effectiveHiredOnOrAfter } from './planDesignLimits';
+import { displayedHiredOnOrAfter } from './planDesignLimits';
 
 interface PlanDesignModalProps {
   readonly config: Record<string, any> | null;
@@ -114,12 +114,8 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
   const corePointsSchedule: any[] = dc.core_points_schedule || [];
   const coreAgeSchedule: any[] = dc.core_age_schedule || [];
 
-  const matchHiredOnOrAfter =
-    dc.match_enabled === false ? null : effectiveHiredOnOrAfter(config, 'match');
-  const coreHiredOnOrAfter =
-    dc.core_enabled === false || dc.core_status === 'none'
-      ? null
-      : effectiveHiredOnOrAfter(config, 'core');
+  const matchHiredOnOrAfter = displayedHiredOnOrAfter(config, 'match');
+  const coreHiredOnOrAfter = displayedHiredOnOrAfter(config, 'core');
 
   return (
     <div

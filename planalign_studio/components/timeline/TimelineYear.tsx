@@ -24,8 +24,8 @@ export function formatEmployerEligibility(
   eligible: boolean | null | undefined,
   reason: string | null | undefined,
 ): string | null {
-  if (eligible == null) return null;
-  if (eligible) return 'Eligible';
+  // Shown only for an excluded employee, so years where nothing is withheld read as before.
+  if (eligible !== false) return null;
   const label = formatEligibilityReason(reason);
   return label ? `Not eligible (${label})` : 'Not eligible';
 }

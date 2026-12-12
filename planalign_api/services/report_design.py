@@ -49,16 +49,8 @@ def describe_plan_design(config: Config | None) -> ReportPlanDesign:
             eligibility=NOT_RECORDED,
             auto_enrollment=NOT_RECORDED,
             escalation=NOT_RECORDED,
-            match=_engine_only_hire_date_description(
-                cfg.get("employer_match"),
-                validate_match_hired_on_or_after(cfg.get("employer_match"), dc),
-            ),
-            core=_engine_only_hire_date_description(
-                cfg.get("employer_core_contribution"),
-                validate_core_hired_on_or_after(
-                    cfg.get("employer_core_contribution"), dc
-                ),
-            ),
+            match=_formula_not_recorded_with_cutoff(_hire_cutoff(cfg, {}, "match")),
+            core=_formula_not_recorded_with_cutoff(_hire_cutoff(cfg, {}, "core")),
         )
     return ReportPlanDesign(
         eligibility=_eligibility(dc),
@@ -310,7 +302,7 @@ _MATCH_MODES: dict[str, Callable[[Config], str]] = {
 def _match(dc: Config, config: Config) -> str:
     if dc.get("match_enabled") is False:
         return "No employer match."
-    cutoff = validate_match_hired_on_or_after(config.get("employer_match"), dc)
+    cutoff = _hire_cutoff(config, dc, "match")
     mode = str(dc.get("match_status") or "deferral_based")
     describe = _MATCH_MODES.get(mode)
     if describe is None:
@@ -380,9 +372,7 @@ _CORE_MODES: dict[str, Callable[[Config], str]] = {
 def _core(dc: Config, config: Config) -> str:
     if dc.get("core_enabled") is False or dc.get("core_status") == "none":
         return "No core contribution."
-    cutoff = validate_core_hired_on_or_after(
-        config.get("employer_core_contribution"), dc
-    )
+    cutoff = _hire_cutoff(config, dc, "core")
     status = str(dc.get("core_status") or "flat")
     describe = _CORE_MODES.get(status)
     if describe is not None:
@@ -456,15 +446,29 @@ def _formula_not_recorded_with_cutoff(cutoff: str | None) -> str:
     )
 
 
-def _engine_only_hire_date_description(section: Any, cutoff: str | None) -> str:
-    """State an engine-key hire-date limit when a config has no dc_plan block."""
-    if not cutoff:
-        return NOT_RECORDED
-    if isinstance(section, Mapping) and (
+_HIRE_CUTOFFS: dict[str, tuple[str, Callable[[Any, Any], str | None]]] = {
+    "match": ("employer_match", validate_match_hired_on_or_after),
+    "core": ("employer_core_contribution", validate_core_hired_on_or_after),
+}
+
+
+def _hire_cutoff(config: Config, dc: Config, kind: str) -> str | None:
+    """The hire-date limit to state, or None when unset, unreadable or switched off.
+
+    A config that sets no `dc_plan` switch for the contribution can still turn it
+    off in the engine section, and a malformed date must not stop the report.
+    """
+    section_key, resolve = _HIRE_CUTOFFS[kind]
+    section = config.get(section_key)
+    off_in_engine = isinstance(section, Mapping) and (
         section.get("enabled") is False or section.get("status") == "none"
-    ):
-        return NOT_RECORDED
-    return _formula_not_recorded_with_cutoff(cutoff)
+    )
+    if dc.get(f"{kind}_enabled") is None and off_in_engine:
+        return None
+    try:
+        return resolve(section, dc or None)
+    except ValueError:
+        return None
 
 
 def _conditions(dc: Config, prefix: str) -> str:

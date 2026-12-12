@@ -358,3 +358,33 @@ def test_disabled_core_or_match_does_not_add_hire_date_limit():
     )
     assert design.core == "No core contribution."
     assert design.match == "No employer match."
+
+
+def test_engine_switch_off_suppresses_the_limit_when_dc_plan_has_no_switch():
+    config = {
+        "dc_plan": {"core_contribution_rate_percent": 3},
+        "employer_core_contribution": {
+            "enabled": False,
+            "eligibility": {"hired_on_or_after": "2013-01-01"},
+        },
+    }
+    assert "hired on or after" not in describe_plan_design(config).core
+
+
+def test_malformed_hire_date_does_not_stop_the_report():
+    config = {
+        "dc_plan": {"core_contribution_rate_percent": 3},
+        "employer_core_contribution": {
+            "eligibility": {"hired_on_or_after": "2013-1-1"}
+        },
+        "employer_match": {"eligibility": {"hired_on_or_after": 20130101}},
+    }
+    design = describe_plan_design(config)
+    assert "hired on or after" not in design.core
+    assert "hired on or after" not in design.match
+    assert (
+        describe_plan_design(
+            {"employer_match": {"eligibility": {"hired_on_or_after": "nope"}}}
+        ).match
+        == NOT_RECORDED
+    )

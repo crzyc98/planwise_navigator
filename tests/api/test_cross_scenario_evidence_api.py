@@ -150,13 +150,13 @@ def test_api_cites_core_and_match_hire_date_limits_once_including_clears(
 
     assert payload["pack"]["config_differences"] == [
         {
-            "path": "dc_plan.core_hired_on_or_after",
+            "path": "employer_core_contribution.eligibility.hired_on_or_after",
             "value_a": "2013-01-01",
             "value_b": None,
             "status": "only_a",
         },
         {
-            "path": "dc_plan.match_hired_on_or_after",
+            "path": "employer_match.eligibility.hired_on_or_after",
             "value_a": "2014-01-01",
             "value_b": "2018-01-01",
             "status": "changed",

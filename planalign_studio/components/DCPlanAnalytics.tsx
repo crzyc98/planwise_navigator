@@ -164,8 +164,8 @@ const ParticipationTrendTooltip = ({
 
 export function savingsRateDenominatorLabel(excludeZeros: boolean): string {
   return excludeZeros
-    ? 'Positive-recipient pay only (excludes non-recipients and ineligible employees)'
-    : 'All-employee pay (includes employees excluded from match or core)';
+    ? 'Pay of employees who received each contribution (leaves out employees excluded from match or core)'
+    : 'Plan-eligible employees\' pay (includes employees excluded from match or core)';
 }
 
 export function savingsRateTooltipDenominator(
@@ -173,14 +173,14 @@ export function savingsRateTooltipDenominator(
   totalCompensation: number,
 ): string {
   return excludeZeros
-    ? 'Denominator: positive-recipient pay only (excludes non-recipients and ineligible employees)'
-    : `Denominator: ${formatCurrency(totalCompensation)} all-employee pay (includes employees excluded from match or core)`;
+    ? 'Denominator: prorated pay of employees who received each contribution (leaves out employees excluded from match or core)'
+    : `Denominator: ${formatCurrency(totalCompensation)} prorated plan-eligible pay (includes employees excluded from match or core)`;
 }
 
 export function savingsRateSubtitle(excludeZeros: boolean): string {
   return excludeZeros
-    ? 'Each contribution divided by the prorated pay of employees who received a positive amount (excludes non-recipients and ineligible employees), so rates are not additive.'
-    : 'Component contributions divided by all-employee prorated pay in the selected population, including non-contributors and employees excluded from match or core. Rates are compensation-weighted and additive.';
+    ? 'Each contribution divided by the prorated pay of employees who received it, so non-contributors and employees excluded from match or core are left out and rates are not additive.'
+    : 'Component contributions divided by prorated plan-eligible pay, including non-contributors and employees excluded from match or core. Rates are compensation-weighted and additive.';
 }
 
 const SavingsTrendTooltip = ({

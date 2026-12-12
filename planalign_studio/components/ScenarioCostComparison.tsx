@@ -28,7 +28,7 @@ import {
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 import { useChartTheme } from '../hooks/useChartTheme';
 import { PlanDesignModal, formatMatchMode } from './PlanDesignModal';
-import { effectiveHiredOnOrAfter } from './planDesignLimits';
+import { displayedHiredOnOrAfter } from './planDesignLimits';
 import { LayoutContextType } from './Layout';
 import SelectedComparisonRuns from './SelectedComparisonRuns';
 import ComparisonIntegrityBanner from './ComparisonIntegrityBanner';
@@ -236,8 +236,8 @@ function loadComparisonPrefs(
  * because a wrong plan design here reads as fact.
  */
 export const derivePlanSummary = (config: Record<string, any> | null) => {
-  const coreCutoff = effectiveHiredOnOrAfter(config, 'core');
-  const matchCutoff = effectiveHiredOnOrAfter(config, 'match');
+  const coreCutoff = displayedHiredOnOrAfter(config, 'core');
+  const matchCutoff = displayedHiredOnOrAfter(config, 'match');
   const dc = config?.dc_plan;
   if (!dc) {
     if (!coreCutoff && !matchCutoff) return null;
@@ -302,7 +302,7 @@ export const derivePlanSummary = (config: Record<string, any> | null) => {
     }
     core = `${core.slice(0, -1)}, plus ${disparityRate}% above ${integrationLevel}.`;
   }
-  if (dc.core_enabled !== false && dc.core_status !== 'none' && coreCutoff) {
+  if (coreCutoff) {
     core = `${core} Applies only to employees hired on or after ${coreCutoff}.`;
   }
 
@@ -318,7 +318,7 @@ export const derivePlanSummary = (config: Record<string, any> | null) => {
   } else {
     match = `${formatMatchMode(dc.match_status)}, capped at ${pct(dc.match_cap_percent)}% of pay.`;
   }
-  if (dc.match_enabled !== false && matchCutoff) {
+  if (matchCutoff) {
     match = `${match} Applies only to employees hired on or after ${matchCutoff}.`;
   }
 

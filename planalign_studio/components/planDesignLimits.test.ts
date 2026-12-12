@@ -118,6 +118,15 @@ describe('derivePlanSummary (Cost Comparison plan card)', () => {
   });
 });
 
+describe('a contribution switched off in the engine section', () => {
+  it('states no hire-date limit when the config has no dc_plan', () => {
+    expect(derivePlanSummary({
+      employer_core_contribution: { enabled: false, eligibility: { hired_on_or_after: '2013-01-01' } },
+      employer_match: { status: 'none', eligibility: { hired_on_or_after: '2013-01-01' } },
+    })).toBeNull();
+  });
+});
+
 describe('PlanDesignModal hire-date limits', () => {
   const renderModal = (config: Record<string, unknown> | null) =>
     renderToStaticMarkup(React.createElement(PlanDesignModal, { config, onClose: () => {} }));
