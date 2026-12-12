@@ -396,3 +396,22 @@ def test_run_wide_match_status_none_reads_as_no_match():
         "employer_match": {"eligibility": {"hired_on_or_after": "2020-01-01"}},
     }
     assert describe_plan_design(config).match == "No employer match."
+
+
+def test_engine_section_none_status_reads_as_off_when_dc_plan_sets_none():
+    config = {
+        "dc_plan": {"core_contribution_rate_percent": 3},
+        "employer_core_contribution": {"status": "none"},
+        "employer_match": {"employer_match_status": "none"},
+    }
+    design = describe_plan_design(config)
+    assert design.core == "No core contribution."
+    assert design.match == "No employer match."
+
+
+def test_dc_plan_status_wins_over_an_engine_section_none():
+    config = {
+        "dc_plan": {"core_status": "flat", "core_contribution_rate_percent": 3},
+        "employer_core_contribution": {"status": "none"},
+    }
+    assert describe_plan_design(config).core != "No core contribution."
