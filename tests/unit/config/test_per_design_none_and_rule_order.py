@@ -404,8 +404,8 @@ def test_out_of_order_cutoff_rules_fail_with_clear_message(
     assert "descending" in problems[0]["message"]
     assert "accepted before" in problems[0]["message"]
 
-    with pytest.raises(ValidationError, match="descending.*accepted before"):
-        StudioConfig.model_validate({"plan_design_assignment": assignment})
+    # Studio must still load a scenario saved with such rules so it can be fixed.
+    StudioConfig.model_validate({"plan_design_assignment": assignment})
 
 
 @pytest.mark.parametrize(
@@ -440,10 +440,8 @@ def test_equal_cutoff_dates_keep_existing_distinct_error(cutoffs: list[str]) -> 
         == "hire-date cutoff rules must use distinct cutoff dates"
     )
 
-    with pytest.raises(
-        ValidationError, match="hire-date cutoff rules must use distinct cutoff dates"
-    ):
-        StudioConfig.model_validate({"plan_design_assignment": assignment})
+    # Studio still loads the saved scenario; the run is what rejects it.
+    StudioConfig.model_validate({"plan_design_assignment": assignment})
 
 
 def test_plan_design_parameters_map_round_trips_none_through_to_dbt_payload() -> None:

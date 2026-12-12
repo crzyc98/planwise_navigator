@@ -114,6 +114,8 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
   const corePointsSchedule: any[] = dc.core_points_schedule || [];
   const coreAgeSchedule: any[] = dc.core_age_schedule || [];
 
+  const matchOn = Boolean(dc.match_enabled) && dc.match_status !== 'none';
+  const coreOn = Boolean(dc.core_enabled) && dc.core_status !== 'none';
   const matchHiredOnOrAfter = displayedHiredOnOrAfter(config, 'match');
   const coreHiredOnOrAfter = displayedHiredOnOrAfter(config, 'core');
 
@@ -167,9 +169,9 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
           {/* Employer Match Formula */}
           <section>
             <SectionHeader icon={Zap} title="Employer Match Formula">
-              <StatusBadge enabled={dc.match_enabled ?? false} />
+              <StatusBadge enabled={matchOn} />
             </SectionHeader>
-            {dc.match_enabled !== false && (
+            {dc.match_enabled !== false && dc.match_status !== 'none' && (
               <div className="space-y-3">
                 <dl className="grid grid-cols-6 gap-x-4 gap-y-3">
                   <Field label="Match Calculation Mode" value={formatMatchMode(matchMode)} />
@@ -258,9 +260,9 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
           {/* Employer Core Contribution */}
           <section>
             <SectionHeader icon={ShieldCheck} title="Employer Core (Non-Elective) Contribution">
-              <StatusBadge enabled={dc.core_enabled ?? false} />
+              <StatusBadge enabled={coreOn} />
             </SectionHeader>
-            {dc.core_enabled && (
+            {coreOn && (
               <div className="space-y-3">
                 <dl className="grid grid-cols-6 gap-x-4 gap-y-3">
                   <Field label="Contribution Type" value={formatCoreType(coreStatus)} />
