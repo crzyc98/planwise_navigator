@@ -1523,12 +1523,13 @@ class FileService:
         file_path: str,
         cutoff_date: str,
     ) -> Dict[str, Any]:
-        """Split active census employees around an inclusive hire-date cutoff (#1428).
+        """Split the workforce a run starts with around an inclusive hire-date cutoff (#1428).
 
         Parses hire dates with ``TRY_CAST(... AS DATE)`` and deduplicates by
-        ``employee_id`` (most recent hire date, then highest pay) before
-        filtering to active employees, matching ``stg_census_data.sql``.
-        Returns aggregates only.
+        ``employee_id`` (most recent hire date, then highest pay) as
+        ``stg_census_data.sql`` does, then keeps rows marked active with no
+        termination date. Also counts every deduplicated row with no hire
+        date. Returns aggregates only.
         """
         validated_cutoff = parse_optional_iso_date(
             cutoff_date, field="cutoff_date", allow_blank=False

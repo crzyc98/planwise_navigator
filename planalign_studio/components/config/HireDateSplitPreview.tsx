@@ -57,7 +57,7 @@ interface PreviewState {
   error: string;
 }
 
-/** Debounced split of today's active census on a valid YYYY-MM-DD cutoff. */
+/** Debounced split of the workforce a run starts with on a valid YYYY-MM-DD cutoff. */
 export function useHireDateSplitPreview(
   workspaceId: string | undefined,
   censusPath: string,

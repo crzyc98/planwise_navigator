@@ -456,17 +456,19 @@ def analyze_minimum_wage(
     response_model=HireDateSplitResponse,
     summary="Preview how a census splits on a hire-date cutoff",
     description=(
-        "Aggregate headcount, pay, and share of total pay for active census "
-        "employees hired before, on or after, or missing a hire date relative "
-        "to an inclusive YYYY-MM-DD cutoff. Parses hire dates and deduplicates "
-        "employees as in stg_census_data. Returns aggregates only."
+        "Aggregate headcount, pay, and share of total pay for the workforce a "
+        "run starts with (marked active, no termination date), split into hired "
+        "before, hired on or after, and no hire date, around an inclusive "
+        "YYYY-MM-DD cutoff. Parses hire dates and deduplicates employees as in "
+        "stg_census_data. Also counts every census row with no hire date. "
+        "Returns aggregates only."
     ),
 )
 def analyze_hire_date_split(
     workspace_id: str,
     request: HireDateSplitRequest,
 ) -> HireDateSplitResponse:
-    """Preview how today's active census splits on a hire-date cutoff."""
+    """Preview how the workforce a run starts with splits on a hire-date cutoff."""
     service = get_file_service()
 
     try:

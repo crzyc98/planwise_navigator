@@ -1130,7 +1130,7 @@ export async function analyzeMinimumWage(
 export type HireDateSplitPreview = Schemas['HireDateSplitResponse'];
 export type HireDateSplitGroup = Schemas['HireDateSplitGroup'];
 
-/** Split of today's active census around an inclusive hire-date cutoff (#1428). */
+/** Split of the workforce a run starts with around an inclusive hire-date cutoff (#1428). */
 export async function analyzeHireDateSplit(
   workspaceId: string,
   filePath: string,
