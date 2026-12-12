@@ -98,8 +98,9 @@ default to `0.0` (and core integration is off for that design).
   apply. Otherwise any design with `family: none` gets no contribution and all
   other designs are unaffected.
 - **A design never inherits `none`.** A design that leaves out its family takes
-  the run-wide formula, except that a run-wide `none` falls back to
-  deferral-based match / flat core. Such a design must still carry its own tiers
+  the engine-section formula (`employer_match.employer_match_status` /
+  `employer_core_contribution.status`), not the `dc_plan` status, except that
+  an engine-section `none` falls back to deferral-based match / flat core. Such a design must still carry its own tiers
   or rate, or say `family: none` itself.
 - **Eligibility and audit trail:** employees excluded by a run-wide `none` or by
   their assigned design are recorded as not eligible
