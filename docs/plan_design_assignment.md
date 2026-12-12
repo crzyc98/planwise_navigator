@@ -142,8 +142,10 @@ employer_match:
   (prior-service credit does not change the hire-date test), and rehires are not
   modelled — the census `employee_hire_date` governs. An explicit `null` or
   blank string in `dc_plan.core_hired_on_or_after` or
-  `dc_plan.match_hired_on_or_after` clears a workspace-inherited cutoff. A
-  scenario-level value (including an explicit clear) overrides a workspace-level
-  value regardless of whether each layer uses the `dc_plan` key or the engine
-  key; within a single layer, the `dc_plan` key wins. Studio always writes the
+  `dc_plan.match_hired_on_or_after` clears a workspace-inherited cutoff. Within
+  a single layer, the `dc_plan` key wins. When Studio merges a scenario over its
+  workspace, the scenario's value (including an explicit clear) wins even if the
+  two layers use different keys. `planalign batch` merges key by key, so there a
+  `dc_plan` value in the base config still wins over an engine-key value in the
+  scenario: use the same key in both. Studio always writes the
   date under the `dc_plan` key only.

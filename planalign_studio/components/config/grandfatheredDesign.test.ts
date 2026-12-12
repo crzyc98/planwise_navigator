@@ -298,7 +298,7 @@ describe('grandfathered cohort preview with hire-date limits', () => {
     ]);
   });
 
-  it('handles a single hire-date limit when the grandfather cutoff is blank', () => {
+  it('keeps the new-hire design row when the grandfather cutoff is blank', () => {
     const form = formWith({ dcCoreHiredOnOrAfter: '2013-01-01' }, { cutoff: '' });
     expect(grandfatheredCohortRows(form, form.dcGrandfather!)).toEqual([
       {
@@ -312,6 +312,12 @@ describe('grandfathered cohort preview with hire-date limits', () => {
         id: 'existing_employees',
         match: '100% on the first 3%, 50% on the next 2%',
         core: '1% of pay',
+      },
+      {
+        who: 'Hired on or after the cutoff',
+        id: 'new_hires',
+        match: '50% on the first 6%',
+        core: 'Same as existing employees, if hired on or after 2013-01-01',
       },
     ]);
   });

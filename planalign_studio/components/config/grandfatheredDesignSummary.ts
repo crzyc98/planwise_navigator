@@ -47,51 +47,53 @@ export function coreFormulaSummary(formula: DesignFormula): string {
 const changes = (design: GrandfatheredDesignForm): string =>
   [design.changeMatch && 'match', design.changeCore && 'core contribution'].filter(Boolean).join(' and ');
 
+interface Benefit {
+  enabled: boolean;
+  limit: string;
+  changed: boolean;
+  none: string;
+  summary: (formula: DesignFormula) => string;
+}
+
+function benefitCell(benefit: Benefit, formula: DesignFormula, start: string | null, isNewHire: boolean): string {
+  if (!benefit.enabled) return 'Off';
+  if (benefit.limit && (start === null || start < benefit.limit)) return benefit.none;
+  if (isNewHire && !benefit.changed && !benefit.limit) return 'Same as existing employees';
+  return benefit.summary(formula);
+}
+
+// The new-hire design before its cutoff is entered: where it falls among the hire-date limits is not known yet.
+function pendingCell(benefit: Benefit, newHire: DesignFormula): string {
+  const text = benefitCell({ ...benefit, limit: '' }, newHire, null, true);
+  return benefit.enabled && benefit.limit ? `${text}, if hired on or after ${benefit.limit}` : text;
+}
+
 export function grandfatheredCohortRows(
   form: FormData,
   design: GrandfatheredDesignForm,
 ): GrandfatheredCohortRow[] {
   const newHire = newHireFormula(form, design);
-  const grandfatherCutoff = validDate(design.cutoff);
-  const matchDate = form.dcMatchEnabled ? validDate(form.dcMatchHiredOnOrAfter) : '';
-  const coreDate = form.dcCoreEnabled ? validDate(form.dcCoreHiredOnOrAfter) : '';
-  const boundaries = [...new Set([grandfatherCutoff, matchDate, coreDate].filter(Boolean))].sort();
+  const cutoff = validDate(design.cutoff);
+  const match: Benefit = { enabled: form.dcMatchEnabled, limit: form.dcMatchEnabled ? validDate(form.dcMatchHiredOnOrAfter) : '',
+    changed: design.changeMatch, none: 'No employer match', summary: matchFormulaSummary };
+  const core: Benefit = { enabled: form.dcCoreEnabled, limit: form.dcCoreEnabled ? validDate(form.dcCoreHiredOnOrAfter) : '',
+    changed: design.changeCore, none: 'No core contribution', summary: coreFormulaSummary };
+  const boundaries = [...new Set([cutoff, match.limit, core.limit].filter(Boolean))].sort();
 
-  if (boundaries.length === 0) {
-    const cutoff = design.cutoff || 'the cutoff';
-    const match = (text: string) => (form.dcMatchEnabled ? text : 'Off');
-    const core = (text: string) => (form.dcCoreEnabled ? text : 'Off');
-    return [
-      { who: `Hired before ${cutoff}`, id: design.existingDesignId, match: match(matchFormulaSummary(form)), core: core(coreFormulaSummary(form)) },
-      { who: `Hired on or after ${cutoff}`, id: design.newHireDesignId,
-        match: match(design.changeMatch ? matchFormulaSummary(newHire) : 'Same as existing employees'),
-        core: core(design.changeCore ? coreFormulaSummary(newHire) : 'Same as existing employees') },
-    ];
-  }
-
-  return Array.from({ length: boundaries.length + 1 }, (_, index) => {
+  const rows = Array.from({ length: boundaries.length + 1 }, (_, index) => {
     const start = index > 0 ? boundaries[index - 1] : null;
-    const isNewHire = Boolean(grandfatherCutoff && start !== null && start >= grandfatherCutoff);
-    const matchEligible = !matchDate || (start !== null && start >= matchDate);
-    const coreEligible = !coreDate || (start !== null && start >= coreDate);
-
-    const match = !form.dcMatchEnabled ? 'Off'
-      : !matchEligible ? 'No employer match'
-        : isNewHire && !design.changeMatch && !matchDate ? 'Same as existing employees'
-          : matchFormulaSummary(isNewHire ? newHire : form);
-
-    const core = !form.dcCoreEnabled ? 'Off'
-      : !coreEligible ? 'No core contribution'
-        : isNewHire && !design.changeCore && !coreDate ? 'Same as existing employees'
-          : coreFormulaSummary(isNewHire ? newHire : form);
-
+    const isNewHire = Boolean(cutoff && start !== null && start >= cutoff);
+    const formula = isNewHire ? newHire : form;
     return {
-      who: intervalLabel(boundaries, index),
+      who: boundaries.length ? intervalLabel(boundaries, index) : 'Hired before the cutoff',
       id: isNewHire ? design.newHireDesignId : design.existingDesignId,
-      match,
-      core,
+      match: benefitCell(match, formula, start, isNewHire),
+      core: benefitCell(core, formula, start, isNewHire),
     };
   });
+  if (cutoff) return rows;
+  return [...rows, { who: 'Hired on or after the cutoff', id: design.newHireDesignId,
+    match: pendingCell(match, newHire), core: pendingCell(core, newHire) }];
 }
 
 export function grandfatheredDesignSummary(form: FormData, locked: boolean): string {

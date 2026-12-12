@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useState } from 'react';
+import type { ReactNode, SyntheticEvent } from 'react';
 import { useConfigContext } from './ConfigContext';
 import { InputField } from './InputField';
 import { calculateMatchCap, ELIGIBILITY_DEFAULTS } from './constants';
@@ -105,6 +106,9 @@ export function EmployerEligibilityEditor({ kind, config }: { kind: Contribution
   const hiredOnOrAfter = formData[hireDateName];
   const benefitLabel = kind === 'Core' ? 'core contribution' : 'employer match';
   const lateHireDate = isAfterLastSimulatedYear(hiredOnOrAfter, formData.endYear);
+  // A half-typed date reports an empty value, which would otherwise save as "no limit" unnoticed.
+  const [incompleteHireDate, setIncompleteHireDate] = useState(false);
+  const trackIncomplete = (event: SyntheticEvent<HTMLInputElement>) => setIncompleteHireDate(event.currentTarget.validity.badInput);
   const flags = [
     ['RequireYearEndActive', 'Require active employment at year-end'],
     ['AllowTerminatedNewHires', 'Allow terminated hire-year employees'],
@@ -131,11 +135,19 @@ export function EmployerEligibilityEditor({ kind, config }: { kind: Contribution
         name={hireDateName}
         value={hiredOnOrAfter}
         onChange={handleChange}
+        onInput={trackIncomplete}
+        onBlur={trackIncomplete}
+        aria-invalid={incompleteHireDate}
         className="mt-1 block w-full pl-3 pr-3 py-2 text-base border-border-strong focus:outline-none focus:ring-brand-green focus:border-brand-green sm:text-sm rounded-md border shadow-sm"
       />
       <p className="mt-1 text-xs text-ink-muted">
         For employees hired after 2012, enter 2013-01-01. Earlier hires receive no {benefitLabel}. Leave blank for everyone.
       </p>
+      {incompleteHireDate && (
+        <p role="alert" className="mt-1 text-xs text-warning-ink">
+          This date is incomplete, so it will be saved as no limit. Finish the date or clear it.
+        </p>
+      )}
       {lateHireDate && (
         <p role="note" className="mt-1 text-xs text-warning-ink">
           This date is after the last simulated year ({formData.endYear}), so no one will receive the {benefitLabel}.

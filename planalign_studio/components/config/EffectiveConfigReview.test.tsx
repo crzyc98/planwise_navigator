@@ -336,6 +336,13 @@ it('describes actual match requirements without calling eligibility off', () => 
   expect(edited).toContain('terminated hire-year employees: allowed');
 });
 
+it('shows the match hire-date limit whether or not detailed eligibility applies', () => {
+  const eligibility = { hired_on_or_after: '2013-01-01' };
+  expect(matchEligibilityReview({ apply_eligibility: false, eligibility })).toMatch(/^Hired on or after 2013-01-01\. Minimum service: 0 years/);
+  expect(matchEligibilityReview({ apply_eligibility: true, eligibility })).toMatch(/^Hired on or after 2013-01-01\. /);
+  expect(matchEligibilityReview({ eligibility: {} })).toMatch(/^Minimum service/);
+});
+
 it('reviews a one-year requirement without phantom inherited or activation changes', () => {
   const saved = {};
   const draft = { dc_plan: { match_min_tenure_years: 1, match_min_hours_annual: 1000,

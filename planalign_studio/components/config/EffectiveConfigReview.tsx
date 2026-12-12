@@ -271,7 +271,9 @@ function describeSettings(value: unknown): string {
 export function matchEligibilityReview(value: Config): string {
   const legacy = value.apply_eligibility === false;
   const rules: Config = { ...ELIGIBILITY_DEFAULTS.Match, ...(legacy ? {} : asConfig(value.eligibility)) };
-  return `Minimum service: ${rules.minimum_tenure_years} years; minimum annual hours: ${rules.minimum_hours_annual}; ` +
+  const hiredOnOrAfter = asConfig(value.eligibility).hired_on_or_after;
+  const hireLimit = hiredOnOrAfter ? `Hired on or after ${String(hiredOnOrAfter)}. ` : '';
+  return `${hireLimit}Minimum service: ${rules.minimum_tenure_years} years; minimum annual hours: ${rules.minimum_hours_annual}; ` +
     `active employment at year-end: ${rules.require_active_at_year_end ? 'required' : 'not required'}; ` +
     `terminated hire-year employees: ${rules.allow_terminated_new_hires ? 'allowed' : 'excluded'}; ` +
     `terminated experienced employees: ${rules.allow_experienced_terminations ? 'allowed' : 'excluded'}. ` +
