@@ -271,7 +271,7 @@ employer_core AS (
 ),
 
 eligibility AS (
-  SELECT employee_id, annual_hours_worked, eligible_for_core
+  SELECT employee_id, annual_hours_worked, eligible_for_core, eligible_for_match
   FROM {{ ref('int_employer_eligibility') }}
   WHERE simulation_year = {{ simulation_year }}
 ),
@@ -379,6 +379,7 @@ composed AS (
       + COALESCE(employer_core.employer_core_amount, 0.0)
       AS total_employer_contributions,
     COALESCE(eligibility.eligible_for_core, FALSE) AS eligible_for_core,
+    COALESCE(eligibility.eligible_for_match, FALSE) AS eligible_for_match,
     COALESCE(eligibility.annual_hours_worked, 0) AS annual_hours_worked,
     baseline.baseline_compensation,
     deferral.last_escalation_date
@@ -504,7 +505,9 @@ SELECT
   -- #1226: acquisition a member joined with; NULL for everyone else
   CAST(acquisition_id AS VARCHAR) AS acquisition_id,
   -- #1424: whether employee met core contribution eligibility rules for the year
-  CAST(eligible_for_core AS BOOLEAN) AS eligible_for_core
+  CAST(eligible_for_core AS BOOLEAN) AS eligible_for_core,
+  -- #1425: whether employee met match contribution eligibility rules for the year
+  CAST(eligible_for_match AS BOOLEAN) AS eligible_for_match
 FROM composed
 CROSS JOIN irs_limits
 CROSS JOIN LATERAL ({{ contribution_source_allocation() }}) source_allocation

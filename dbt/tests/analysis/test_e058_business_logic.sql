@@ -122,7 +122,7 @@ backward_compatibility_validation AS (
     WHERE simulation_year = {{ simulation_year }}
         AND match_apply_eligibility = FALSE
         AND (
-            match_eligibility_reason != 'backward_compatibility_simple_rule' OR
+            match_eligibility_reason NOT IN ('backward_compatibility_simple_rule', 'hired_before_cutoff', 'missing_hire_date') OR
             -- The current implementation uses 'prorated_hours_with_tenure' as the method
             eligibility_method NOT IN ('backward_compatibility', 'prorated_hours_with_tenure')
         )
@@ -138,7 +138,8 @@ configuration_consistency AS (
             match_requires_active_eoy,
             match_allow_new_hires,
             match_allow_terminated_new_hires,
-            match_allow_experienced_terminations
+            match_allow_experienced_terminations,
+            match_hired_on_or_after
         FROM {{ ref('int_employer_eligibility') }}
         WHERE simulation_year = {{ simulation_year }}
     )

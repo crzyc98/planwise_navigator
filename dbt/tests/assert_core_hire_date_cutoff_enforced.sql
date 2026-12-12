@@ -4,20 +4,12 @@
 ) }}
 
 {% set scenario_id = var('scenario_id', 'default') %}
-{% set employer_core_config = var('employer_core_contribution', {}) %}
-{% set core_eligibility = employer_core_config.get('eligibility', {}) %}
-{% set core_hired_on_or_after_raw = core_eligibility.get('hired_on_or_after', none) %}
-{% if core_hired_on_or_after_raw is not none and (core_hired_on_or_after_raw | string | trim) != '' %}
-  {% set core_hired_on_or_after = core_hired_on_or_after_raw | string | trim %}
-  {% if core_hired_on_or_after | length != 10
-        or core_hired_on_or_after[4:5] != '-'
-        or core_hired_on_or_after[7:8] != '-'
-        or not (core_hired_on_or_after[0:4] ~ core_hired_on_or_after[5:7] ~ core_hired_on_or_after[8:10]).isdigit() %}
-    {{ exceptions.raise_compiler_error("employer_core_contribution.eligibility.hired_on_or_after must be an ISO date (YYYY-MM-DD)") }}
-  {% endif %}
-{% else %}
-  {% set core_hired_on_or_after = none %}
-{% endif %}
+{% set employer_core_config = var('employer_core_contribution', {}) or {} %}
+{% set core_eligibility = employer_core_config.get('eligibility') or {} %}
+{% set core_hired_on_or_after = require_optional_iso_date(
+    core_eligibility.get('hired_on_or_after', none),
+    'employer_core_contribution.eligibility.hired_on_or_after'
+) %}
 
 /*
   When employer_core_contribution.eligibility.hired_on_or_after is configured,

@@ -25,6 +25,7 @@
 
   Key Features:
   - Backward compatibility: When apply_eligibility=false, uses simple active+1000 hours rule
+  - Hire-date cutoff (#1425): eligibility.hired_on_or_after, when set, applies in both modes
   - Sophisticated eligibility: When apply_eligibility=true, applies configurable rules
   - Audit trail: match_eligibility_reason provides detailed reason codes
   - Metadata: All configuration parameters included for transparency
@@ -50,18 +51,10 @@
 {% endif %}
 {% set core_allow_terminated_new_hires = core_eligibility.get('allow_terminated_new_hires', false) %}
 {% set core_allow_experienced_terminations = core_eligibility.get('allow_experienced_terminations', false) %}
-{% set core_hired_on_or_after_raw = core_eligibility.get('hired_on_or_after', none) %}
-{% if core_hired_on_or_after_raw is not none and (core_hired_on_or_after_raw | string | trim) != '' %}
-    {% set core_hired_on_or_after = core_hired_on_or_after_raw | string | trim %}
-    {% if core_hired_on_or_after | length != 10
-          or core_hired_on_or_after[4:5] != '-'
-          or core_hired_on_or_after[7:8] != '-'
-          or not (core_hired_on_or_after[0:4] ~ core_hired_on_or_after[5:7] ~ core_hired_on_or_after[8:10]).isdigit() %}
-        {{ exceptions.raise_compiler_error("employer_core_contribution.eligibility.hired_on_or_after must be an ISO date (YYYY-MM-DD)") }}
-    {% endif %}
-{% else %}
-    {% set core_hired_on_or_after = none %}
-{% endif %}
+{% set core_hired_on_or_after = require_optional_iso_date(
+    core_eligibility.get('hired_on_or_after', none),
+    'employer_core_contribution.eligibility.hired_on_or_after'
+) %}
 
 -- Epic E058: Read employer match eligibility configuration
 {% set employer_match_config = var('employer_match', {}) %}
@@ -81,6 +74,10 @@
 {% endif %}
 {% set match_allow_terminated_new_hires = match_eligibility.get('allow_terminated_new_hires', false) %}
 {% set match_allow_experienced_terminations = match_eligibility.get('allow_experienced_terminations', false) %}
+{% set match_hired_on_or_after = require_optional_iso_date(
+    match_eligibility.get('hired_on_or_after', none),
+    'employer_match.eligibility.hired_on_or_after'
+) %}
 
 {#- #1329: members of acquisitions joining this year with a full-year hours
     credit meet the match and core hours rule. Without any, the hours test
@@ -176,8 +173,15 @@ SELECT
     scheduled_hours_per_week,
     ROUND(annual_hours_worked, 0)::INTEGER AS annual_hours_worked,
 
-    -- Epic E058: Match eligibility with backward compatibility and sophisticated logic
+    -- Epic E058: Match eligibility with backward compatibility and sophisticated logic.
+    -- Hire-date cutoff applies on top of both modes so neither simple legacy mode nor
+    -- new-hire/termination exceptions can bypass it (#1425).
     CASE
+        {% if match_hired_on_or_after is not none %}
+        WHEN employee_hire_date IS NULL
+          OR CAST(employee_hire_date AS DATE) < CAST('{{ match_hired_on_or_after }}' AS DATE)
+        THEN FALSE
+        {% endif %}
         -- Backward compatibility mode: use simple logic when apply_eligibility is false
         WHEN NOT {{ match_apply_eligibility }} THEN
             CASE
@@ -224,6 +228,10 @@ SELECT
 
     -- Epic E058: Match eligibility reason codes for auditability
     CASE
+        {% if match_hired_on_or_after is not none %}
+        WHEN employee_hire_date IS NULL THEN 'missing_hire_date'
+        WHEN CAST(employee_hire_date AS DATE) < CAST('{{ match_hired_on_or_after }}' AS DATE) THEN 'hired_before_cutoff'
+        {% endif %}
         -- Backward compatibility mode
         WHEN NOT {{ match_apply_eligibility }} THEN
             CASE
@@ -354,6 +362,11 @@ SELECT
     {{ match_allow_new_hires }} AS match_allow_new_hires,
     {{ match_allow_terminated_new_hires }} AS match_allow_terminated_new_hires,
     {{ match_allow_experienced_terminations }} AS match_allow_experienced_terminations,
+    {% if match_hired_on_or_after is not none %}
+    CAST('{{ match_hired_on_or_after }}' AS DATE) AS match_hired_on_or_after,
+    {% else %}
+    CAST(NULL AS DATE) AS match_hired_on_or_after,
+    {% endif %}
 
     CURRENT_TIMESTAMP AS created_at,
     '{{ var("scenario_id", "default") }}' AS scenario_id,

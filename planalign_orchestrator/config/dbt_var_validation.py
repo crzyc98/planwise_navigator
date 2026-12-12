@@ -310,7 +310,11 @@ _ELIGIBILITY_BOOL_FIELDS = frozenset(
     }
 )
 _ELIGIBILITY_INT_FIELDS = frozenset({"minimum_tenure_years", "minimum_hours_annual"})
-_ELIGIBILITY_KEYS = _ELIGIBILITY_BOOL_FIELDS | _ELIGIBILITY_INT_FIELDS
+_ELIGIBILITY_KEYS = (
+    _ELIGIBILITY_BOOL_FIELDS
+    | _ELIGIBILITY_INT_FIELDS
+    | frozenset({"hired_on_or_after"})
+)
 
 _ACQUISITION_REQUIRED = frozenset({"id", "headcount", "effective_date"})
 _ACQUISITION_NUMERIC_OPTIONAL = frozenset(
@@ -1076,18 +1080,11 @@ def _validate_eligibility_block(
     prefix: str,
     eligibility: Any,
     problems: list[DbtVarProblem],
-    *,
-    allow_hired_on_or_after: bool = False,
 ) -> None:
     if not isinstance(eligibility, Mapping):
         problems.append(_problem(prefix, "must be an object"))
         return
-    allowed = (
-        _ELIGIBILITY_KEYS | frozenset({"hired_on_or_after"})
-        if allow_hired_on_or_after
-        else _ELIGIBILITY_KEYS
-    )
-    key_err = _check_keys(eligibility, frozenset(), allowed)
+    key_err = _check_keys(eligibility, frozenset(), _ELIGIBILITY_KEYS)
     if key_err:
         problems.append(_problem(prefix, key_err))
     for field in _ELIGIBILITY_BOOL_FIELDS:
@@ -1100,7 +1097,7 @@ def _validate_eligibility_block(
             problems.append(
                 _problem(f"{prefix}.{field}", "must be a non-negative integer")
             )
-    if allow_hired_on_or_after and "hired_on_or_after" in eligibility:
+    if "hired_on_or_after" in eligibility:
         date_err = _date_problem(eligibility["hired_on_or_after"])
         if date_err:
             problems.append(_problem(f"{prefix}.hired_on_or_after", date_err))
@@ -1255,10 +1252,7 @@ def _validate_employer_core_dict(value: Any, problems: list[DbtVarProblem]) -> N
     _validate_employer_core_scalars(value, problems)
     if "eligibility" in value:
         _validate_eligibility_block(
-            f"{prefix}.eligibility",
-            value["eligibility"],
-            problems,
-            allow_hired_on_or_after=True,
+            f"{prefix}.eligibility", value["eligibility"], problems
         )
     if "integration" in value:
         _validate_core_integration_dict(value["integration"], problems)

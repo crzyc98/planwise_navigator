@@ -320,7 +320,8 @@ match_optimization AS (
         'FLOOR(source.current_tenure)',
         '(FLOOR(source.current_age) + FLOOR(source.current_tenure))',
         deferral_scalar,
-        'source.plan_design_id'
+        'source.plan_design_id',
+        'source.employee_hire_date'
     ) }} AS match_magnet_ceiling,
     (ABS(PLANALIGN_HASH(source.employee_id || '-match-magnet-' || CAST(source.simulation_year AS VARCHAR))) % 1000) / 1000.0 AS magnet_random
   FROM spread_applied source

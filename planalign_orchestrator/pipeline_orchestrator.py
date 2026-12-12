@@ -27,12 +27,15 @@ if TYPE_CHECKING:
 
 from .config import PlanDesignAssignmentSettings, SimulationConfig, to_dbt_vars
 from .config.dbt_var_validation import validate_dbt_vars
-from .config.export import resolve_core_hired_on_or_after
+from .config.export import (
+    resolve_core_hired_on_or_after,
+    resolve_match_hired_on_or_after,
+)
 from .census_year import census_gap_message, infer_census_year
 from .config.seed_coverage import validate_seed_coverage
-from .core_eligibility_warnings import (
-    report_missing_hire_dates_for_core_cutoff,
-    warn_core_hire_date_after_horizon,
+from .employer_eligibility_warnings import (
+    report_missing_hire_dates_for_cutoff,
+    warn_hire_date_cutoff_after_horizon,
 )
 from .exceptions import ConfigurationError
 from .census_imputed_terminations import report_imputed_terminations
@@ -339,10 +342,17 @@ class PipelineOrchestrator:
         first = min(start, self.config.simulation.start_year)
         warn_unreached_acquisitions(self.config, first, end)
         warn_unreached_minimum_wage_steps(self.config, first, end)
-        warn_core_hire_date_after_horizon(
+        warn_hire_date_cutoff_after_horizon(
             resolve_core_hired_on_or_after(self.config),
             end,
-            getattr(self, "observability", None),
+            kind="core",
+            sink=getattr(self, "observability", None),
+        )
+        warn_hire_date_cutoff_after_horizon(
+            resolve_match_hired_on_or_after(self.config),
+            end,
+            kind="match",
+            sink=getattr(self, "observability", None),
         )
         authoritative_run_id: Optional[str] = None
         # Before anything is built or cleared: staging crashes on these rates,
@@ -819,10 +829,17 @@ class PipelineOrchestrator:
                 conn, Path(str(census)) if census else None, self.observability
             )
             report_imputed_terminations(conn, self.observability)
-            report_missing_hire_dates_for_core_cutoff(
+            report_missing_hire_dates_for_cutoff(
                 conn,
                 resolve_core_hired_on_or_after(self.config),
-                self.observability,
+                kind="core",
+                sink=self.observability,
+            )
+            report_missing_hire_dates_for_cutoff(
+                conn,
+                resolve_match_hired_on_or_after(self.config),
+                kind="match",
+                sink=self.observability,
             )
             if self.config.compensation.minimum_wage:
                 require_census_hourly_rates(conn)

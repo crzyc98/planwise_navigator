@@ -305,7 +305,8 @@ match_optimization AS (
         'FLOOR(source.current_tenure)',
         '(FLOOR(source.current_age) + FLOOR(source.current_tenure))',
         deferral_scalar,
-        'source.plan_design_id'
+        'source.plan_design_id',
+        'source.employee_hire_date'
     ) }} AS match_magnet_ceiling
   FROM spread_applied source
 ),

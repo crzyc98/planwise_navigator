@@ -31,6 +31,12 @@
 {% set tenure_match_tiers = var('tenure_match_tiers', []) %}
 {% set points_match_tiers = var('points_match_tiers', []) %}
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
+{% set employer_match_config = var('employer_match', {}) or {} %}
+{% set match_eligibility = employer_match_config.get('eligibility') or {} %}
+{% set match_hired_on_or_after = require_optional_iso_date(
+    match_eligibility.get('hired_on_or_after', none),
+    'employer_match.eligibility.hired_on_or_after'
+) %}
 
 /*
   E058: Match-Responsive Deferral Adjustment Events
@@ -232,6 +238,11 @@ eligible_employees AS (
         AND COALESCE(w.is_enrolled_flag, false) = true
         -- Exclude new hires in current simulation year (FR-012)
         AND NOT (w.employee_id LIKE 'NH_{{ simulation_year }}_%')
+        {%- if match_hired_on_or_after is not none %}
+        -- Exclude employees with no match under the hire-date cutoff (#1425)
+        AND w.employee_hire_date IS NOT NULL
+        AND CAST(w.employee_hire_date AS DATE) >= CAST('{{ match_hired_on_or_after }}' AS DATE)
+        {%- endif %}
 ),
 
 -- Upward response candidates: current rate below match-maximizing rate

@@ -8,8 +8,8 @@ Each run still uses its own design from the first simulation year, so the
 combined series is an approximation. Match and core formula changes are close
 to exact: the workforce is the same under the same census and seed, and
 employer cost is computed each year from that year's state. Settings that
-build up history (auto-enrollment, deferral escalation, eligibility, vesting)
-are not: the scenario's run has history a mid-run switch would not have yet.
+build up history (auto-enrollment, deferral escalation, eligibility, a match
+hire-date limit, vesting) are not: the scenario's run has history a mid-run switch would not have yet.
 ``history_warnings`` names the scenarios that differ in those settings.
 """
 
@@ -45,10 +45,19 @@ HISTORY_DEPENDENT_PREFIXES: dict[str, str] = {
     "plan_eligibility": "eligibility",
     "eligibility.waiting_period_days": "eligibility",
     "setup.eligibility_waiting_period_days": "eligibility",
+    # Excluded employees enroll and defer without the match response (#1425).
+    "dc_plan.match_hired_on_or_after": "match hire-date limit",
+    "employer_match.eligibility.hired_on_or_after": "match hire-date limit",
     "dc_plan.vesting": "vesting",
     "vesting": "vesting",
 }
-_LABEL_ORDER = ("auto-enrollment", "deferral escalation", "eligibility", "vesting")
+_LABEL_ORDER = (
+    "auto-enrollment",
+    "deferral escalation",
+    "eligibility",
+    "match hire-date limit",
+    "vesting",
+)
 
 
 def effective_year_applies(first_year: int, effective_year: Optional[int]) -> bool:

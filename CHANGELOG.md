@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The employer core contribution can be limited to employees hired on or after a date (`employer_core_contribution.eligibility.hired_on_or_after`, entered as 2013-01-01 for "hired after 2012") (#1424). Earlier hires get no core and keep their match. Results show who is core-eligible (`eligible_for_core`) and why not (`core_eligibility_reason`). A run warns when the date is after the last simulated year. Runs that don't set the date are unchanged. Studio has no control for this yet.
+- The employer match can be limited to employees hired on or after a date (`employer_match.eligibility.hired_on_or_after`, independent of the core date and applied even when `employer_match.apply_eligibility` is false) (#1425). Earlier hires get no match, keep deferring and keep their core contribution, are not pulled toward the match cap on enrollment, and generate no match-response deferral events. Results show who is match-eligible (`eligible_for_match`) and why not (`match_eligibility_reason`). Runs that don't set the date are unchanged. Studio has no control for this yet.
 
 ### Fixed
 

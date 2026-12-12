@@ -9,6 +9,7 @@ from planalign_api.models.comparison import ConfigDelta
 from planalign_api.services.setting_mirrors import (
     COMPENSATION_PERCENT_FIELDS,
     CORE_COPIES,
+    MATCH_COPIES,
     fold_mirrored,
 )
 
@@ -38,6 +39,10 @@ def test_folds_copies_that_agree_after_scaling() -> None:
             ),
             _changed("dc_plan.core_points_pre_service_rate", 1, 2),
             _changed("employer_core_contribution.points_pre_service_rate", 1.0, 2.0),
+            _changed("dc_plan.match_hired_on_or_after", None, "2013-01-01"),
+            _changed(
+                "employer_match.eligibility.hired_on_or_after", None, "2013-01-01"
+            ),
             _changed("dc_plan.match_cap_percent", 0.04, 0.06),
         ]
     ) == [
@@ -46,6 +51,7 @@ def test_folds_copies_that_agree_after_scaling() -> None:
         "dc_plan.core_contribution_rate_percent",
         "dc_plan.core_min_tenure_years",
         "dc_plan.core_points_pre_service_rate",
+        "dc_plan.match_hired_on_or_after",
         "dc_plan.match_cap_percent",
     ]
 
@@ -86,10 +92,14 @@ def test_studio_and_backend_mirror_rules_match() -> None:
         r"COMPENSATION_PERCENT_FIELDS = \[(.*?)\] as const", studio, re.DOTALL
     )
     copies = re.search(r"const CORE_COPIES\b[^=]*= \[(.*?)\n\];", studio, re.DOTALL)
-    assert fields and copies
+    match_copies = re.search(
+        r"const MATCH_COPIES\b[^=]*= \[(.*?)\n\];", studio, re.DOTALL
+    )
+    assert fields and copies and match_copies
     assert tuple(re.findall(r"'(\w+)'", fields[1])) == COMPENSATION_PERCENT_FIELDS
-    rows = re.findall(r"\['(\w+)', '([\w.]+)'(?:, ([\d.]+))?\]", copies[1])
-    assert {
-        key: (path, float(scale) if scale else None) for key, path, scale in rows
-    } == CORE_COPIES
-    assert len(rows) == copies[1].count("[") == len(CORE_COPIES)
+    for block, expected in ((copies[1], CORE_COPIES), (match_copies[1], MATCH_COPIES)):
+        rows = re.findall(r"\['(\w+)', '([\w.]+)'(?:, ([\d.]+))?\]", block)
+        assert {
+            key: (path, float(scale) if scale else None) for key, path, scale in rows
+        } == expected
+        assert len(rows) == block.count("[") == len(expected)

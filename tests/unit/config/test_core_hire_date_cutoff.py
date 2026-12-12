@@ -29,9 +29,9 @@ from planalign_orchestrator.config.loader import (
     load_simulation_config,
 )
 from planalign_orchestrator.config.workforce import parse_optional_iso_date
-from planalign_orchestrator.core_eligibility_warnings import (
-    report_missing_hire_dates_for_core_cutoff,
-    warn_core_hire_date_after_horizon,
+from planalign_orchestrator.employer_eligibility_warnings import (
+    report_missing_hire_dates_for_cutoff,
+    warn_hire_date_cutoff_after_horizon,
 )
 from planalign_orchestrator.run_metadata import compute_config_fingerprint
 
@@ -190,33 +190,6 @@ def test_parse_optional_iso_date_allow_blank_behavior() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Rejected under employer_match.eligibility
-# ---------------------------------------------------------------------------
-
-
-def test_hired_on_or_after_rejected_under_employer_match_eligibility() -> None:
-    problems = validate_dbt_vars(
-        {"employer_match": {"eligibility": {"hired_on_or_after": "2013-01-01"}}}
-    )
-    assert [p["field"] for p in problems] == ["employer_match.eligibility"]
-    assert "hired_on_or_after" in problems[0]["message"]
-
-    payload = _base_raw()
-    payload["employer_match"]["eligibility"]["hired_on_or_after"] = "2013-01-01"
-    with pytest.raises(
-        ValidationError, match="employer_match.eligibility.hired_on_or_after"
-    ):
-        SimulationConfig.model_validate(payload)
-
-    with pytest.raises(
-        ValueError, match="employer_match.eligibility.hired_on_or_after"
-    ):
-        validate_studio_config(
-            {"employer_match": {"eligibility": {"hired_on_or_after": "2013-01-01"}}}
-        )
-
-
-# ---------------------------------------------------------------------------
 # Fingerprint & dbt_vars invariance + null/empty clearing
 # ---------------------------------------------------------------------------
 
@@ -361,11 +334,18 @@ def test_dc_plan_only_cutoff_exports_without_yaml_core_block() -> None:
 
 def test_warn_after_horizon_only_when_cutoff_exceeds_end_year() -> None:
     sink = _WarningSink()
-    assert warn_core_hire_date_after_horizon(None, 2027, sink) is None
-    assert warn_core_hire_date_after_horizon("2027-12-31", 2027, sink) is None
+    assert (
+        warn_hire_date_cutoff_after_horizon(None, 2027, kind="core", sink=sink) is None
+    )
+    assert (
+        warn_hire_date_cutoff_after_horizon("2027-12-31", 2027, kind="core", sink=sink)
+        is None
+    )
     assert sink.calls == []
 
-    message = warn_core_hire_date_after_horizon("2028-01-01", 2027, sink)
+    message = warn_hire_date_cutoff_after_horizon(
+        "2028-01-01", 2027, kind="core", sink=sink
+    )
     assert message is not None
     assert "2028-01-01" in message
     assert "2027" in message
@@ -378,7 +358,10 @@ def test_report_missing_hire_dates_warns_with_count_only_and_skips_cleanly() -> 
     with duckdb.connect(":memory:") as conn:
         # Missing staging table is advisory and never raises.
         assert (
-            report_missing_hire_dates_for_core_cutoff(conn, "2013-01-01", sink) is None
+            report_missing_hire_dates_for_cutoff(
+                conn, "2013-01-01", kind="core", sink=sink
+            )
+            is None
         )
 
         conn.execute("""
@@ -399,10 +382,15 @@ def test_report_missing_hire_dates_warns_with_count_only_and_skips_cleanly() -> 
         )
 
         # Unset cutoff produces no warning.
-        assert report_missing_hire_dates_for_core_cutoff(conn, None, sink) is None
+        assert (
+            report_missing_hire_dates_for_cutoff(conn, None, kind="core", sink=sink)
+            is None
+        )
         assert sink.calls == []
 
-        message = report_missing_hire_dates_for_core_cutoff(conn, "2013-01-01", sink)
+        message = report_missing_hire_dates_for_cutoff(
+            conn, "2013-01-01", kind="core", sink=sink
+        )
         assert message is not None
         assert "2 active employee(s)" in message
         assert "missing_hire_date" in message
@@ -417,7 +405,10 @@ def test_report_missing_hire_dates_warns_with_count_only_and_skips_cleanly() -> 
             "AND employee_hire_date IS NULL"
         )
         assert (
-            report_missing_hire_dates_for_core_cutoff(conn, "2013-01-01", sink) is None
+            report_missing_hire_dates_for_cutoff(
+                conn, "2013-01-01", kind="core", sink=sink
+            )
+            is None
         )
         assert len(sink.calls) == 1
 

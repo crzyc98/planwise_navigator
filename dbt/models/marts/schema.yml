@@ -194,6 +194,10 @@ models:
           name: "snapshot_ineligible_core_receives_zero"
           arguments:
             expression: "eligible_for_core = true OR employer_core_amount = 0"
+      - dbt_utils.expression_is_true:
+          name: "snapshot_ineligible_match_receives_zero"
+          arguments:
+            expression: "eligible_for_match = true OR employer_match_amount = 0"
     columns:
       - name: employee_id
         description: "Unique employee identifier within simulation year"
@@ -376,6 +380,13 @@ models:
         data_type: varchar
       - name: eligible_for_core
         description: "Whether the employee met employer core contribution eligibility rules for the simulation year (#1424). NULL in years built before the column existed."
+        data_type: boolean
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [true, false]
+      - name: eligible_for_match
+        description: "Whether the employee met employer match contribution eligibility rules for the simulation year (#1425). NULL in years built before the column existed."
         data_type: boolean
         data_tests:
           - accepted_values:

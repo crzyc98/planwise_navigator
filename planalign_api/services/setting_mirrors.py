@@ -51,6 +51,11 @@ CORE_COPIES: dict[str, tuple[str, float | None]] = {
     "core_integration_disparity_rate": ("integration.disparity_rate", None),
 }
 
+# Studio's dc_plan.match_* settings mirrored into employer_match.* (#1425).
+MATCH_COPIES: dict[str, tuple[str, float | None]] = {
+    "match_hired_on_or_after": ("eligibility.hired_on_or_after", None),
+}
+
 _MATCH_RESPONSE_COPY = "dc_plan.deferral_match_response."
 
 
@@ -64,6 +69,9 @@ def _mirror(path: str) -> tuple[str, float | None] | None:
     if section == "dc_plan" and key in CORE_COPIES:
         engine_path, scale = CORE_COPIES[key]
         return f"employer_core_contribution.{engine_path}", scale
+    if section == "dc_plan" and key in MATCH_COPIES:
+        engine_path, scale = MATCH_COPIES[key]
+        return f"employer_match.{engine_path}", scale
     return None
 
 

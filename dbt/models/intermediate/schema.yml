@@ -167,7 +167,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['eligible', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy', 'backward_compatibility_simple_rule']
+                values: ['eligible', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy', 'backward_compatibility_simple_rule']
       - name: eligible_for_core
         description: Eligibility flag for employer core contributions
         data_tests:
@@ -259,6 +259,8 @@ models:
           - accepted_values:
               arguments:
                 values: [true, false]
+      - name: match_hired_on_or_after
+        description: "Configured inclusive hire-date cutoff for employer match eligibility; NULL when unset (#1425)"
     data_tests:
       - unique:
           arguments:
@@ -279,7 +281,7 @@ models:
           name: "e058_backward_compatibility_logic"
           arguments:
             expression: >
-              (match_apply_eligibility = false AND match_eligibility_reason = 'backward_compatibility_simple_rule') OR
+              (match_apply_eligibility = false AND match_eligibility_reason IN ('backward_compatibility_simple_rule', 'hired_before_cutoff', 'missing_hire_date')) OR
               (match_apply_eligibility = true AND match_eligibility_reason != 'backward_compatibility_simple_rule')
           config:
             severity: error
@@ -544,7 +546,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ["backward_compatibility_simple_rule", "insufficient_hours", "insufficient_tenure", "inactive_eoy", "eligible"]
+                values: ["backward_compatibility_simple_rule", "hired_before_cutoff", "missing_hire_date", "insufficient_hours", "insufficient_tenure", "inactive_eoy", "eligible"]
       - name: match_status
         description: "Epic E058 Phase 2: Match calculation status tracking"
         data_tests:

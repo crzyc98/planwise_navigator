@@ -21,12 +21,25 @@
     - years_of_service_col: SQL expr for integer years of service
     - points_col: SQL expr for points (FLOOR(age) + FLOOR(tenure))
     - deferral_scalar: numeric literal ceiling for deferral_based mode
+    - plan_design_id_col: optional SQL expr for employee plan_design_id
+    - hire_date_col: optional SQL expr for employee hire date; when
+      employer_match.eligibility.hired_on_or_after is set, employees hired
+      before the cutoff (or with NULL hire date) resolve to 0 (magnet inactive)
 
   All branches return DECIMAL(5,4). Tier percentages stored as whole numbers
   (e.g. 6 for 6%) are divided by 100; values <= 1 are treated as decimals.
 #}
 
-{% macro resolve_match_magnet_ceiling(status, years_of_service_col, points_col, deferral_scalar, plan_design_id_col=none) %}
+{% macro resolve_match_magnet_ceiling(status, years_of_service_col, points_col, deferral_scalar, plan_design_id_col=none, hire_date_col=none) %}
+{%- set employer_match_config = var('employer_match', {}) or {} -%}
+{%- set match_eligibility = employer_match_config.get('eligibility') or {} -%}
+{%- set match_hired_on_or_after = require_optional_iso_date(
+  match_eligibility.get('hired_on_or_after', none),
+  'employer_match.eligibility.hired_on_or_after'
+) -%}
+{%- if match_hired_on_or_after is not none and hire_date_col is not none -%}
+CASE WHEN {{ hire_date_col }} IS NULL OR CAST({{ hire_date_col }} AS DATE) < CAST('{{ match_hired_on_or_after }}' AS DATE) THEN CAST(0 AS DECIMAL(5,4)) ELSE (
+{%- endif -%}
 {%- set plan_design_parameters_config = var('plan_design_parameters', none) -%}
 {%- if plan_design_parameters_config and plan_design_id_col is not none -%}
 CASE
@@ -84,6 +97,9 @@ CAST(0 AS DECIMAL(5,4))
 {%- else -%}
 CAST(0 AS DECIMAL(5,4))
 {%- endif -%}
+{%- endif -%}
+{%- if match_hired_on_or_after is not none and hire_date_col is not none -%}
+) END
 {%- endif -%}
 {% endmacro %}
 

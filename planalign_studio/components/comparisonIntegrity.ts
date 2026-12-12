@@ -92,6 +92,7 @@ const SETTING_LABELS: Record<string, string> = {
   'employer_core_contribution.integration.disparity_rate': 'Integration disparity rate',
   // Engine sections.
   'employer_match.active_formula': 'Employer match formula',
+  'employer_match.eligibility.hired_on_or_after': 'Match limited to hires on or after',
   'enrollment.auto_enrollment.enabled': 'Automatic enrollment',
   'plan_eligibility.minimum_age': 'Minimum eligibility age',
   'plan_eligibility.minimum_tenure_years': 'Eligibility service requirement',
@@ -147,6 +148,15 @@ const CORE_COPIES: ReadonlyArray<readonly [string, string, number?]> = [
 ];
 
 /**
+ * Studio's dc_plan.match_* settings mirrored into employer_match.* (#1425).
+ * tests/api/test_setting_mirrors.py fails if this and
+ * planalign_api/services/setting_mirrors.py differ.
+ */
+const MATCH_COPIES: ReadonlyArray<readonly [string, string, number?]> = [
+  ['match_hired_on_or_after', 'eligibility.hired_on_or_after'],
+];
+
+/**
  * Settings recorded twice under different paths (#1178). Each maps to one
  * canonical path so both copies render identical text and collapse into one
  * line. `scale` converts the value to the canonical path's units. A new rule
@@ -164,6 +174,11 @@ const MIRRORS: ReadonlyArray<{ pattern: RegExp; replace: string; scale?: number 
   ...CORE_COPIES.map(([studioKey, enginePath, scale]) => ({
     pattern: new RegExp(`^dc_plan\\.${studioKey}$`),
     replace: `employer_core_contribution.${enginePath}`,
+    scale,
+  })),
+  ...MATCH_COPIES.map(([studioKey, enginePath, scale]) => ({
+    pattern: new RegExp(`^dc_plan\\.${studioKey}$`),
+    replace: `employer_match.${enginePath}`,
     scale,
   })),
 ];

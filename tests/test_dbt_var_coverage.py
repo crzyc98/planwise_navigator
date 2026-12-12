@@ -165,6 +165,7 @@ def _maximal_config():
         "match_allow_terminated_new_hires": False,
         "match_allow_experienced_terminations": False,
         "match_allow_new_hires": True,
+        "match_hired_on_or_after": "2013-01-01",
         "core_min_tenure_years": 1,
         "core_require_year_end_active": True,
         "core_min_hours_annual": 1000,

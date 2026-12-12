@@ -11,6 +11,7 @@ import yaml  # type: ignore[import]  # types-PyYAML not in CI deps
 
 from planalign_core.constants import DATABASE_FILENAME, STATUS_COMPLETED
 from planalign_orchestrator.config.export import resolve_effective_core_contribution
+from planalign_orchestrator.config.workforce import validate_match_hired_on_or_after
 
 from ...constants import DEFAULT_MAX_RUNS_PER_SCENARIO
 from ...storage.workspace_storage import WorkspaceStorage
@@ -210,14 +211,38 @@ def _effective_config(config: Dict[str, Any]) -> Dict[str, Any]:
     what actually ran. Resolution is confined to the archive: the merged config
     the engine sees is untouched, so `config_fingerprint` is unaffected.
     """
+    effective = _with_effective_match_cutoff(config)
     resolved = resolve_effective_core_contribution(config)
     if not resolved:
-        return config
+        return effective
 
-    effective = dict(config)
+    effective = dict(effective)
     core = dict(effective.get("employer_core_contribution") or {})
     core.update(resolved)
     effective["employer_core_contribution"] = core
+    return effective
+
+
+def _with_effective_match_cutoff(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Record the match hire-date cutoff the run used (#1425).
+
+    `dc_plan.match_hired_on_or_after` sets or, when null or blank, clears the
+    cutoff under `employer_match.eligibility`. Without that key the config is
+    returned as it is.
+    """
+    dc_plan = config.get("dc_plan")
+    if not isinstance(dc_plan, dict) or "match_hired_on_or_after" not in dc_plan:
+        return config
+    cutoff = validate_match_hired_on_or_after(config.get("employer_match"), dc_plan)
+    effective = dict(config)
+    match = dict(effective.get("employer_match") or {})
+    eligibility = dict(match.get("eligibility") or {})
+    if cutoff is None:
+        eligibility.pop("hired_on_or_after", None)
+    else:
+        eligibility["hired_on_or_after"] = cutoff
+    match["eligibility"] = eligibility
+    effective["employer_match"] = match
     return effective
 
 

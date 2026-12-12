@@ -19,7 +19,10 @@ from planalign_orchestrator.config.tenure_graded_match import (
 )
 
 from .participant_behavior import escalation_settings
-from .workforce import validate_core_hired_on_or_after
+from .workforce import (
+    validate_core_hired_on_or_after,
+    validate_match_hired_on_or_after,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1255,6 +1258,8 @@ def _export_employer_match_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
             "dc_plan.match_tiers (default 100% of first 3% + 50% of next 2%)."
         )
 
+    _apply_match_hired_on_or_after(cfg, dbt_vars)
+
     match_max = _compute_match_max_deferral_rate(dbt_vars)
     if match_max is not None:
         dbt_vars["employer_match_max_deferral_rate"] = match_max
@@ -1413,40 +1418,72 @@ def _points_min_service_vars(source: Dict[str, Any], prefix: str) -> Dict[str, A
     }
 
 
-def resolve_core_hired_on_or_after(cfg: "SimulationConfig") -> Optional[str]:
-    """Resolve the effective core hire-date cutoff from YAML and Studio config."""
-    core_contrib = getattr(cfg, "employer_core_contribution", None)
+def _dc_plan_from_cfg(cfg: "SimulationConfig") -> Any:
     dc_plan = getattr(cfg, "dc_plan", None)
     if dc_plan is None and hasattr(cfg, "__dict__"):
         raw_config = cfg.__dict__.get("_raw_config", {})
         if isinstance(raw_config, dict):
             dc_plan = raw_config.get("dc_plan")
-    return validate_core_hired_on_or_after(core_contrib, dc_plan)
+    return dc_plan
+
+
+def resolve_core_hired_on_or_after(cfg: "SimulationConfig") -> Optional[str]:
+    """Resolve the effective core hire-date cutoff from YAML and Studio config."""
+    core_contrib = getattr(cfg, "employer_core_contribution", None)
+    return validate_core_hired_on_or_after(core_contrib, _dc_plan_from_cfg(cfg))
+
+
+def resolve_match_hired_on_or_after(cfg: "SimulationConfig") -> Optional[str]:
+    """Resolve the effective match hire-date cutoff from YAML and Studio config."""
+    employer_match = getattr(cfg, "employer_match", None)
+    return validate_match_hired_on_or_after(employer_match, _dc_plan_from_cfg(cfg))
+
+
+def _apply_hired_on_or_after(
+    dbt_vars: Dict[str, Any],
+    *,
+    block_key: str,
+    cutoff: Optional[str],
+) -> None:
+    """Export ``<block_key>.eligibility.hired_on_or_after`` only when set.
+
+    When cleared by Studio (explicit ``None`` or blank string), removes any
+    inherited cutoff so ``to_dbt_vars`` and config fingerprints match an omitted
+    setting.
+    """
+    if cutoff is not None:
+        block = dbt_vars.setdefault(block_key, {})
+        current_eligibility = block.get("eligibility")
+        eligibility = (
+            current_eligibility.copy() if isinstance(current_eligibility, dict) else {}
+        )
+        eligibility["hired_on_or_after"] = cutoff
+        block["eligibility"] = eligibility
+        return
+
+    block = dbt_vars.get(block_key)
+    if isinstance(block, dict) and isinstance(block.get("eligibility"), dict):
+        block["eligibility"].pop("hired_on_or_after", None)
 
 
 def _apply_core_hired_on_or_after(
     cfg: "SimulationConfig", dbt_vars: Dict[str, Any]
 ) -> None:
-    """Export ``employer_core_contribution.eligibility.hired_on_or_after`` only when set.
+    _apply_hired_on_or_after(
+        dbt_vars,
+        block_key="employer_core_contribution",
+        cutoff=resolve_core_hired_on_or_after(cfg),
+    )
 
-    When cleared by Studio (explicit ``None`` or blank string in
-    ``dc_plan.core_hired_on_or_after``), removes any inherited cutoff so
-    ``to_dbt_vars`` and config fingerprints match an omitted setting.
-    """
-    cutoff = resolve_core_hired_on_or_after(cfg)
-    if cutoff is not None:
-        core_block = dbt_vars.setdefault("employer_core_contribution", {})
-        current_eligibility = core_block.get("eligibility")
-        eligibility = (
-            current_eligibility.copy() if isinstance(current_eligibility, dict) else {}
-        )
-        eligibility["hired_on_or_after"] = cutoff
-        core_block["eligibility"] = eligibility
-        return
 
-    core_block = dbt_vars.get("employer_core_contribution")
-    if isinstance(core_block, dict) and isinstance(core_block.get("eligibility"), dict):
-        core_block["eligibility"].pop("hired_on_or_after", None)
+def _apply_match_hired_on_or_after(
+    cfg: "SimulationConfig", dbt_vars: Dict[str, Any]
+) -> None:
+    _apply_hired_on_or_after(
+        dbt_vars,
+        block_key="employer_match",
+        cutoff=resolve_match_hired_on_or_after(cfg),
+    )
 
 
 def _export_core_contribution_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
