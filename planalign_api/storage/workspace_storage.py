@@ -48,6 +48,11 @@ _TEMPLATE_TO_FORMULA = {
     "qaca": "qaca_safe_harbor",
 }
 
+_HIRED_ON_OR_AFTER_KEYS: tuple[tuple[str, str], ...] = (
+    ("employer_core_contribution", "core_hired_on_or_after"),
+    ("employer_match", "match_hired_on_or_after"),
+)
+
 
 def _delete_database_files(directory: Path) -> bool:
     """Delete the database, its WAL and its DuckDB spill folder in ``directory``.
@@ -966,6 +971,7 @@ class WorkspaceStorage:
         merged = self._deep_merge(workspace.base_config, scenario.config_overrides)
         logger.info(f"E091: Merged config simulation: {merged.get('simulation', {})}")
 
+        self._reconcile_hire_date_cutoffs(scenario.config_overrides, merged)
         self._reconcile_match_formula(merged)
         self._resolve_deferral_match_response(merged)
 
@@ -994,6 +1000,39 @@ class WorkspaceStorage:
         self._inject_seed_config_defaults(merged)
 
         return merged
+
+    @staticmethod
+    def _reconcile_hire_date_cutoffs(
+        overrides: Dict[str, Any], merged: Dict[str, Any]
+    ) -> None:
+        """Let a scenario's engine-key hire-date cutoff beat a workspace Studio key (#1426).
+
+        Within one layer ``dc_plan.<benefit>_hired_on_or_after`` wins over
+        ``<section>.eligibility.hired_on_or_after``. When a workspace sets the
+        Studio key and a scenario sets or clears the engine key without setting
+        the Studio key, mirroring the scenario's value onto ``merged["dc_plan"]``
+        keeps scenario precedence across ``to_dbt_vars``, archiving and diffs,
+        while leaving configs that do not use these keys untouched.
+        """
+        override_dc = overrides.get("dc_plan")
+        for section_key, dc_plan_key in _HIRED_ON_OR_AFTER_KEYS:
+            if isinstance(override_dc, dict) and dc_plan_key in override_dc:
+                continue
+            override_section = overrides.get(section_key)
+            override_elig = (
+                override_section.get("eligibility")
+                if isinstance(override_section, dict)
+                else None
+            )
+            if not (
+                isinstance(override_elig, dict) and "hired_on_or_after" in override_elig
+            ):
+                continue
+            merged_dc = merged.get("dc_plan")
+            if isinstance(merged_dc, dict) and dc_plan_key in merged_dc:
+                merged_dc = dict(merged_dc)
+                merged_dc[dc_plan_key] = override_elig["hired_on_or_after"]
+                merged["dc_plan"] = merged_dc
 
     @staticmethod
     def _reconcile_match_formula(merged: Dict[str, Any]) -> None:

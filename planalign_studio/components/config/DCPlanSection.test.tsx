@@ -1096,4 +1096,69 @@ describe('grandfathered plan design panel', () => {
     expect(html).toContain('Studio keeps them exactly as saved');
     expect(control().props).toMatchObject({ disabled: true });
   });
+
+  it('stays editable and shows every hire-date cohort when core and match dates are set', () => {
+    enable();
+    state.formData.dcGrandfather = { ...state.formData.dcGrandfather!, cutoff: '2026-01-01' };
+    state.formData.dcCoreHiredOnOrAfter = '2013-01-01';
+    state.formData.dcMatchHiredOnOrAfter = '2018-01-01';
+    const html = render();
+    expect(control().props).not.toMatchObject({ disabled: true });
+    expect(html).toContain('Hired before 2013-01-01');
+    expect(html).toContain('Hired 2013-01-01 to before 2018-01-01');
+    expect(html).toContain('Hired 2018-01-01 to before 2026-01-01');
+    expect(html).toContain('Hired on or after 2026-01-01');
+    expect(html).toContain('No core contribution');
+    expect(html).toContain('No employer match');
+  });
+});
+
+describe('core and match hire-date limits', () => {
+  it('renders independent date inputs with helper text for core and match', () => {
+    const html = render();
+    expect(html).toContain('Only for employees hired on or after');
+    expect(input(html, 'dcCoreHiredOnOrAfter')).toContain('type="date"');
+    expect(input(html, 'dcMatchHiredOnOrAfter')).toContain('type="date"');
+    expect(html).toContain('For employees hired after 2012, enter 2013-01-01. Earlier hires receive no core contribution.');
+    expect(html).toContain('For employees hired after 2012, enter 2013-01-01. Earlier hires receive no employer match.');
+  });
+
+  it('includes the hire date in collapsed eligibility and contribution summaries only when set', () => {
+    expect(eligibilitySummary(state.formData, 'Core')).not.toContain('hired on or after');
+    expect(eligibilitySummary(state.formData, 'Match')).not.toContain('hired on or after');
+
+    state.formData.dcCoreHiredOnOrAfter = '2013-01-01';
+    state.formData.dcMatchHiredOnOrAfter = '2016-06-01';
+    expect(eligibilitySummary(state.formData, 'Core')).toContain('hired on or after 2013-01-01');
+    expect(coreSummary(state.formData)).toContain('hired on or after 2013-01-01');
+    expect(coreSummary(state.formData)).not.toContain('2016-06-01');
+
+    expect(eligibilitySummary(state.formData, 'Match')).toContain('hired on or after 2016-06-01');
+    expect(matchSummary(state.formData, {})).toContain('hired on or after 2016-06-01');
+    expect(matchSummary(state.formData, {})).not.toContain('2013-01-01');
+
+    // Legacy match mode still enforces and summarizes the match hire-date limit.
+    const legacy = { employer_match: { apply_eligibility: false } };
+    expect(eligibilitySummary(state.formData, 'Match', legacy)).toContain('hired on or after 2016-06-01');
+    expect(matchSummary(state.formData, legacy)).toContain('hired on or after 2016-06-01');
+  });
+
+  it('warns inline without blocking when a hire-date limit is after the last simulated year', () => {
+    state.formData.endYear = 2030;
+    state.formData.dcCoreHiredOnOrAfter = '2030-12-31';
+    state.formData.dcMatchHiredOnOrAfter = '2030-01-01';
+    const withinHorizon = render();
+    expect(withinHorizon).not.toContain('after the last simulated year (2030)');
+
+    state.formData.dcCoreHiredOnOrAfter = '2031-01-01';
+    const coreLate = render();
+    expect(coreLate).toContain('role="note"');
+    expect(coreLate).toContain('This date is after the last simulated year (2030), so no one will receive the core contribution.');
+    expect(coreLate).not.toContain('so no one will receive the employer match.');
+
+    state.formData.dcMatchHiredOnOrAfter = '2032-05-01';
+    const bothLate = render();
+    expect(bothLate).toContain('This date is after the last simulated year (2030), so no one will receive the core contribution.');
+    expect(bothLate).toContain('This date is after the last simulated year (2030), so no one will receive the employer match.');
+  });
 });

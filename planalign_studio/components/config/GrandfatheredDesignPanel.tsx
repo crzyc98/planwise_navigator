@@ -5,8 +5,8 @@ import { useConfigContext } from './ConfigContext';
 import { CoreFormulaFields } from './CoreFormulaFields';
 import { MatchFormulaFields } from './MatchFormulaFields';
 import type { FormScope } from './formScope';
-import { hasSavedDesigns, inheritedDesignIds, mergedDesignConfig, newGrandfatheredDesign, newHireFormula } from './grandfatheredDesign';
-import { coreFormulaSummary, matchFormulaSummary } from './grandfatheredDesignSummary';
+import { hasSavedDesigns, inheritedDesignIds, mergedDesignConfig, newGrandfatheredDesign } from './grandfatheredDesign';
+import { grandfatheredCohortRows } from './grandfatheredDesignSummary';
 import { grandfatheredDesignErrors } from './grandfatheredDesignValidation';
 import { newHireScope } from './newHireScope';
 import type { FormData, GrandfatheredDesignForm } from './types';
@@ -112,16 +112,7 @@ function NewHireEditor({ kind, scope, active }: { kind: 'match' | 'core'; scope:
 }
 
 function CohortPreview({ form, design }: { form: FormData; design: GrandfatheredDesignForm }) {
-  const newHire = newHireFormula(form, design);
-  const cutoff = design.cutoff || 'the cutoff';
-  const match = (text: string) => (form.dcMatchEnabled ? text : 'Off');
-  const core = (text: string) => (form.dcCoreEnabled ? text : 'Off');
-  const rows = [
-    { who: `Hired before ${cutoff}`, id: design.existingDesignId, match: match(matchFormulaSummary(form)), core: core(coreFormulaSummary(form)) },
-    { who: `Hired on or after ${cutoff}`, id: design.newHireDesignId,
-      match: match(design.changeMatch ? matchFormulaSummary(newHire) : 'Same as existing employees'),
-      core: core(design.changeCore ? coreFormulaSummary(newHire) : 'Same as existing employees') },
-  ];
+  const rows = grandfatheredCohortRows(form, design);
   const lateCutoff = Number(design.cutoff.slice(0, 4)) > Number(form.endYear);
   return <div className="sm:col-span-6">
     <h5 className="text-sm font-semibold text-ink">Who gets which design</h5>

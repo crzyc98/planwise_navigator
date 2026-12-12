@@ -1244,3 +1244,214 @@ class TestDeletionPathContainment:
         )
         assert storage.delete_run(WORKSPACE_ID, SCENARIO_ID, symlink_id) is False
         assert (outside / "precious.txt").exists()
+
+
+@pytest.mark.fast
+class TestHireDateCutoffCrossLayerPrecedence:
+    """Scenario hire-date limits override workspace limits regardless of key (#1426)."""
+
+    @staticmethod
+    def _minimal_base(extra: Dict[str, Any]) -> Dict[str, Any]:
+        base = _simulation_base_config()
+        base.pop("dc_plan", None)
+        base["employer_core_contribution"] = {
+            "enabled": True,
+            "status": "flat",
+            "contribution_rate": 0.03,
+        }
+        base["employer_match"] = {"apply_eligibility": True}
+        return {**base, **extra}
+
+    @pytest.mark.parametrize(
+        ("section_key", "dc_plan_key"),
+        [
+            ("employer_core_contribution", "core_hired_on_or_after"),
+            ("employer_match", "match_hired_on_or_after"),
+        ],
+    )
+    def test_workspace_studio_key_overridden_by_scenario_engine_key(
+        self, tmp_path: Path, section_key: str, dc_plan_key: str
+    ) -> None:
+        from planalign_api.services.simulation.run_archiver import _effective_config
+
+        storage = WorkspaceStorage(workspaces_root=tmp_path)
+        base = self._minimal_base({"dc_plan": {dc_plan_key: "2013-01-01"}})
+        base_snapshot = json.dumps(base, sort_keys=True)
+        overrides = {section_key: {"eligibility": {"hired_on_or_after": "2015-01-01"}}}
+
+        merged = storage._merge_config(
+            _workspace_config(base), _scenario_config(overrides)
+        )
+        # Base workspace dict must never be mutated.
+        assert json.dumps(base, sort_keys=True) == base_snapshot
+
+        cfg = SimulationConfig.model_validate(merged)
+        dbt_vars = to_dbt_vars(cfg)
+        assert dbt_vars[section_key]["eligibility"]["hired_on_or_after"] == "2015-01-01"
+
+        archived = _effective_config(merged)
+        assert archived[section_key]["eligibility"]["hired_on_or_after"] == "2015-01-01"
+        assert archived["dc_plan"][dc_plan_key] == "2015-01-01"
+
+    @pytest.mark.parametrize(
+        ("section_key", "dc_plan_key"),
+        [
+            ("employer_core_contribution", "core_hired_on_or_after"),
+            ("employer_match", "match_hired_on_or_after"),
+        ],
+    )
+    def test_workspace_studio_key_cleared_by_scenario_engine_null(
+        self, tmp_path: Path, section_key: str, dc_plan_key: str
+    ) -> None:
+        from planalign_api.services.simulation.run_archiver import _effective_config
+
+        storage = WorkspaceStorage(workspaces_root=tmp_path)
+        base = self._minimal_base({"dc_plan": {dc_plan_key: "2013-01-01"}})
+        overrides = {section_key: {"eligibility": {"hired_on_or_after": None}}}
+
+        merged = storage._merge_config(
+            _workspace_config(base), _scenario_config(overrides)
+        )
+        cfg = SimulationConfig.model_validate(merged)
+        dbt_vars = to_dbt_vars(cfg)
+        assert "hired_on_or_after" not in dbt_vars.get(section_key, {}).get(
+            "eligibility", {}
+        )
+
+        archived = _effective_config(merged)
+        assert "hired_on_or_after" not in archived.get(section_key, {}).get(
+            "eligibility", {}
+        )
+        assert archived["dc_plan"][dc_plan_key] is None
+
+    @pytest.mark.parametrize(
+        ("section_key", "dc_plan_key"),
+        [
+            ("employer_core_contribution", "core_hired_on_or_after"),
+            ("employer_match", "match_hired_on_or_after"),
+        ],
+    )
+    def test_workspace_engine_key_overridden_and_cleared_by_scenario_studio_key(
+        self, tmp_path: Path, section_key: str, dc_plan_key: str
+    ) -> None:
+        from planalign_api.services.simulation.run_archiver import _effective_config
+
+        storage = WorkspaceStorage(workspaces_root=tmp_path)
+        base = self._minimal_base({})
+        base[section_key]["eligibility"] = {"hired_on_or_after": "2013-01-01"}
+
+        # Override with a new date via Studio key.
+        merged_set = storage._merge_config(
+            _workspace_config(base),
+            _scenario_config({"dc_plan": {dc_plan_key: "2018-06-01"}}),
+        )
+        dbt_vars_set = to_dbt_vars(SimulationConfig.model_validate(merged_set))
+        assert (
+            dbt_vars_set[section_key]["eligibility"]["hired_on_or_after"]
+            == "2018-06-01"
+        )
+        archived_set = _effective_config(merged_set)
+        assert (
+            archived_set[section_key]["eligibility"]["hired_on_or_after"]
+            == "2018-06-01"
+        )
+
+        # Clear with explicit null via Studio key.
+        merged_clear = storage._merge_config(
+            _workspace_config(base),
+            _scenario_config({"dc_plan": {dc_plan_key: None}}),
+        )
+        dbt_vars_clear = to_dbt_vars(SimulationConfig.model_validate(merged_clear))
+        assert "hired_on_or_after" not in dbt_vars_clear.get(section_key, {}).get(
+            "eligibility", {}
+        )
+        archived_clear = _effective_config(merged_clear)
+        assert "hired_on_or_after" not in archived_clear.get(section_key, {}).get(
+            "eligibility", {}
+        )
+
+    @pytest.mark.parametrize(
+        ("section_key", "dc_plan_key"),
+        [
+            ("employer_core_contribution", "core_hired_on_or_after"),
+            ("employer_match", "match_hired_on_or_after"),
+        ],
+    )
+    def test_scenario_engine_blank_string_is_still_rejected(
+        self, tmp_path: Path, section_key: str, dc_plan_key: str
+    ) -> None:
+        storage = WorkspaceStorage(workspaces_root=tmp_path)
+        base = self._minimal_base({"dc_plan": {dc_plan_key: "2013-01-01"}})
+        overrides = {section_key: {"eligibility": {"hired_on_or_after": ""}}}
+        # Bypass Scenario's own validator to simulate a hand-edited overrides file.
+        raw_scenario = Scenario.model_construct(
+            id="scenario-blank",
+            workspace_id="workspace-match-response",
+            name="Blank scenario",
+            config_overrides=overrides,
+            created_at=datetime.now(timezone.utc),
+        )
+        merged = storage._merge_config(_workspace_config(base), raw_scenario)
+        with pytest.raises(ValueError, match="hired_on_or_after"):
+            SimulationConfig.model_validate(merged)
+
+    def test_configs_without_hire_date_cutoffs_are_unaffected(
+        self, tmp_path: Path
+    ) -> None:
+        storage = WorkspaceStorage(workspaces_root=tmp_path)
+        base = self._minimal_base({})
+        overrides = {"simulation": {"random_seed": 99}}
+        merged = storage._merge_config(
+            _workspace_config(base), _scenario_config(overrides)
+        )
+        assert "dc_plan" not in merged
+        assert "eligibility" not in merged["employer_core_contribution"]
+        assert "eligibility" not in merged["employer_match"]
+        assert merged["simulation"]["random_seed"] == 99
+
+    def test_mirrored_diff_folds_cross_layer_override_into_one_difference(
+        self, tmp_path: Path
+    ) -> None:
+        from planalign_api.models.comparison import ConfigDelta
+        from planalign_api.services.setting_mirrors import fold_mirrored
+        from planalign_api.services.simulation.run_archiver import _effective_config
+
+        storage = WorkspaceStorage(workspaces_root=tmp_path)
+        base = self._minimal_base({"dc_plan": {"core_hired_on_or_after": "2013-01-01"}})
+        inherited = _effective_config(
+            storage._merge_config(_workspace_config(base), _scenario_config({}))
+        )
+        overridden = _effective_config(
+            storage._merge_config(
+                _workspace_config(base),
+                _scenario_config(
+                    {
+                        "employer_core_contribution": {
+                            "eligibility": {"hired_on_or_after": "2015-01-01"}
+                        }
+                    }
+                ),
+            )
+        )
+        deltas = [
+            ConfigDelta(
+                path="dc_plan.core_hired_on_or_after",
+                status="changed",
+                a=inherited["dc_plan"]["core_hired_on_or_after"],
+                b=overridden["dc_plan"]["core_hired_on_or_after"],
+            ),
+            ConfigDelta(
+                path="employer_core_contribution.eligibility.hired_on_or_after",
+                status="changed",
+                a=inherited["employer_core_contribution"]["eligibility"][
+                    "hired_on_or_after"
+                ],
+                b=overridden["employer_core_contribution"]["eligibility"][
+                    "hired_on_or_after"
+                ],
+            ),
+        ]
+        folded = fold_mirrored(deltas)
+        assert [d.path for d in folded] == ["dc_plan.core_hired_on_or_after"]
+        assert folded[0].a == "2013-01-01"
+        assert folded[0].b == "2015-01-01"

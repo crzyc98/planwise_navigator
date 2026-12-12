@@ -286,6 +286,7 @@ export interface FormData {
   dcMatchMinHoursAnnual: number;
   dcMatchAllowTerminatedNewHires: boolean;
   dcMatchAllowExperiencedTerminations: boolean;
+  dcMatchHiredOnOrAfter: string;
 
   // DC Plan - Core Contribution
   dcCoreEnabled: boolean;
@@ -310,6 +311,7 @@ export interface FormData {
   dcCoreMinHoursAnnual: number;
   dcCoreAllowTerminatedNewHires: boolean;
   dcCoreAllowExperiencedTerminations: boolean;
+  dcCoreHiredOnOrAfter: string;
 
   // DC Plan - Auto-Escalation Advanced
   dcEscalationEffectiveDay: string;

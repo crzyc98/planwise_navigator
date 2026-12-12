@@ -69,14 +69,23 @@ function usesLegacyMatchPolicy(kind: Contribution, config: Config): boolean {
     !Object.keys(asConfig(config.dc_plan)).some(key => /^match_(min_|require_|allow_)/.test(key));
 }
 
+function isAfterLastSimulatedYear(date: string, endYear: number): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date)
+    && String(endYear).trim() !== ''
+    && Number.isFinite(Number(endYear))
+    && Number(date.slice(0, 4)) > Number(endYear);
+}
+
 export function eligibilitySummary(form: FormData, kind: Contribution, config: Config = {}): string {
+  const prefix = `dc${kind}` as const;
+  const hiredOnOrAfter = form[`${prefix}HiredOnOrAfter`];
+  const hireDate = hiredOnOrAfter ? `hired on or after ${hiredOnOrAfter}; ` : '';
   if (usesLegacyMatchPolicy(kind, config)) {
-    return `${ELIGIBILITY_DEFAULTS.Match.minimum_tenure_years} years service; ${ELIGIBILITY_DEFAULTS.Match.minimum_hours_annual} annual hours; year-end employment requirement on; ` +
+    return `${hireDate}${ELIGIBILITY_DEFAULTS.Match.minimum_tenure_years} years service; ${ELIGIBILITY_DEFAULTS.Match.minimum_hours_annual} annual hours; year-end employment requirement on; ` +
       'terminated hire-year exception excluded; terminated experienced-employee exception excluded; ' +
       'new-hire service waiver not applicable (no service requirement).';
   }
-  const prefix = `dc${kind}` as const;
-  return `${form[`${prefix}MinTenureYears`]} years service; ${form[`${prefix}MinHoursAnnual`]} annual hours; ` +
+  return `${hireDate}${form[`${prefix}MinTenureYears`]} years service; ${form[`${prefix}MinHoursAnnual`]} annual hours; ` +
     `year-end employment requirement ${form[`${prefix}RequireYearEndActive`] ? 'on, subject to exceptions' : 'off'}; ` +
     `terminated hire-year exception ${form[`${prefix}AllowTerminatedNewHires`] ? 'allowed' : 'excluded'}; ` +
     `terminated experienced-employee exception ${form[`${prefix}AllowExperiencedTerminations`] ? 'allowed' : 'excluded'}; ` +
@@ -91,6 +100,11 @@ export function EmployerEligibilityEditor({ kind, config }: { kind: Contribution
   const allowExperienced = formData[`${prefix}AllowExperiencedTerminations`];
   const custom = requireActive ? allowHireYear || allowExperienced : !allowHireYear || !allowExperienced;
   const legacySimpleMatch = usesLegacyMatchPolicy(kind, config);
+  const hireDateName = `${prefix}HiredOnOrAfter` as const;
+  const hireDateId = `dcplan-${kind.toLowerCase()}-hired-on-or-after`;
+  const hiredOnOrAfter = formData[hireDateName];
+  const benefitLabel = kind === 'Core' ? 'core contribution' : 'employer match';
+  const lateHireDate = isAfterLastSimulatedYear(hiredOnOrAfter, formData.endYear);
   const flags = [
     ['RequireYearEndActive', 'Require active employment at year-end'],
     ['AllowTerminatedNewHires', 'Allow terminated hire-year employees'],
@@ -109,6 +123,25 @@ export function EmployerEligibilityEditor({ kind, config }: { kind: Contribution
     </div>
     <InputField label={`${kind} minimum service`} {...inputProps(`${prefix}MinTenureYears`)} type="number" suffix="Years" helper="Years of service required, subject to the new-hire waiver above." min={0} />
     <InputField label={`${kind} minimum annual hours`} {...inputProps(`${prefix}MinHoursAnnual`)} type="number" suffix="Hours" helper="Modeled annual hours, prorated for employment periods." min={0} />
+    <div className="sm:col-span-3">
+      <label htmlFor={hireDateId} className="block text-sm font-medium text-ink-muted">Only for employees hired on or after</label>
+      <input
+        id={hireDateId}
+        type="date"
+        name={hireDateName}
+        value={hiredOnOrAfter}
+        onChange={handleChange}
+        className="mt-1 block w-full pl-3 pr-3 py-2 text-base border-border-strong focus:outline-none focus:ring-brand-green focus:border-brand-green sm:text-sm rounded-md border shadow-sm"
+      />
+      <p className="mt-1 text-xs text-ink-muted">
+        For employees hired after 2012, enter 2013-01-01. Earlier hires receive no {benefitLabel}. Leave blank for everyone.
+      </p>
+      {lateHireDate && (
+        <p role="note" className="mt-1 text-xs text-warning-ink">
+          This date is after the last simulated year ({formData.endYear}), so no one will receive the {benefitLabel}.
+        </p>
+      )}
+    </div>
     <div className="sm:col-span-6 space-y-2">
       {flags.map(([suffix, label]) => {
         const name = `${prefix}${suffix}` as const;

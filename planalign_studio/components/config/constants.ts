@@ -274,6 +274,7 @@ export const DEFAULT_FORM_DATA: FormData = {
   dcMatchMinHoursAnnual: 1000,
   dcMatchAllowTerminatedNewHires: false,
   dcMatchAllowExperiencedTerminations: false,
+  dcMatchHiredOnOrAfter: '',
 
   // DC Plan - Core Contribution
   dcCoreEnabled: true,
@@ -308,6 +309,7 @@ export const DEFAULT_FORM_DATA: FormData = {
   dcCoreMinHoursAnnual: 1000,
   dcCoreAllowTerminatedNewHires: false,
   dcCoreAllowExperiencedTerminations: false,
+  dcCoreHiredOnOrAfter: '',
 
   // DC Plan - Auto-Escalation Advanced
   dcEscalationEffectiveDay: '01-01',
