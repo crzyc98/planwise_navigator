@@ -5,14 +5,9 @@ preserved at every level; omitted fields must never become null overrides.
 """
 
 from collections.abc import Mapping
-from datetime import date
 from typing import Annotated, Any, Literal, get_args
 
-from planalign_orchestrator.config.plan_design import (
-    MatchTemplate,
-    check_identifier,
-    validate_cutoff_rule_order,
-)
+from planalign_orchestrator.config.plan_design import MatchTemplate, check_identifier
 from planalign_orchestrator.config.simulation import MinimumWageStep
 from planalign_orchestrator.config.workforce import parse_optional_iso_date
 from planalign_orchestrator.config.participant_behavior import (
@@ -345,25 +340,6 @@ def _validate_optional_identifier(field: str, value: Any) -> None:
     _check_named_identifier(field, value)
 
 
-def _parse_rule_cutoff(raw_cutoff: Any) -> date | None:
-    if type(raw_cutoff) is date:
-        return raw_cutoff
-    if isinstance(raw_cutoff, str):
-        try:
-            return date.fromisoformat(raw_cutoff)
-        except ValueError:
-            return None
-    return None
-
-
-def _validate_rule_design_id(rule_id: Any) -> None:
-    if rule_id is None:
-        return
-    if not isinstance(rule_id, str):
-        raise ValueError("plan_design_assignment rule plan_design_id must be a string")
-    _check_named_identifier("plan_design_assignment.rules.plan_design_id", rule_id)
-
-
 def _validate_plan_design_assignment(value: Any) -> None:
     if value is None:
         return
@@ -381,11 +357,16 @@ def _validate_plan_design_assignment(value: Any) -> None:
         return
     if not isinstance(rules, list):
         raise ValueError("plan_design_assignment.rules must be a list")
-    mappings = [rule for rule in rules if isinstance(rule, Mapping)]
-    for rule in mappings:
-        _validate_rule_design_id(rule.get("plan_design_id"))
-    cutoffs = [_parse_rule_cutoff(rule.get("cutoff")) for rule in mappings]
-    validate_cutoff_rule_order([cutoff for cutoff in cutoffs if cutoff is not None])
+    for rule in rules:
+        rule_id = rule.get("plan_design_id") if isinstance(rule, Mapping) else None
+        if rule_id is not None:
+            if not isinstance(rule_id, str):
+                raise ValueError(
+                    "plan_design_assignment rule plan_design_id must be a string"
+                )
+            _check_named_identifier(
+                "plan_design_assignment.rules.plan_design_id", rule_id
+            )
 
 
 def _validate_plan_design_parameters(value: Any) -> None:

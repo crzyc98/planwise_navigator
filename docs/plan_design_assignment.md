@@ -19,7 +19,8 @@ Employees hired on or after the cutoff receive `current_design`; all others
 receive `legacy_design`. When multiple rules are configured, they are evaluated
 as a first-match `CASE` on `hire_date >= cutoff` and must be listed in strictly
 descending cutoff order (newest cutoff first). Out-of-order rules are rejected
-at config load (such configs were accepted before) because an earlier cutoff
+when a run starts (such configs were accepted before; Studio still opens a
+saved scenario that has them so it can be corrected) because an earlier cutoff
 listed first would silently disable later rules; duplicate cutoff dates are also
 rejected. Existing employees are never reevaluated in later
 years. If the block is omitted, the legacy scalar `plan_design_id` is used and

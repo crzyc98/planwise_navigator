@@ -261,7 +261,7 @@ export const derivePlanSummary = (config: Record<string, any> | null) => {
   };
 
   let core: string;
-  if (dc.core_enabled === false) {
+  if (dc.core_enabled === false || dc.core_status === 'none') {
     core = 'Disabled — this scenario pays no employer core contribution.';
   } else if (dc.core_status === 'graded_by_service') {
     core = `Graded by service, ${rateRange(dc.core_graded_schedule ?? [])} of eligible compensation.`;
@@ -292,7 +292,7 @@ export const derivePlanSummary = (config: Record<string, any> | null) => {
         disparityRate: rawIntegration.disparity_rate,
         disparityRatePercent: undefined,
       };
-  if (dc.core_enabled !== false && integration?.enabled) {
+  if (dc.core_enabled !== false && dc.core_status !== 'none' && integration?.enabled) {
     const disparityRate = integration.disparityRatePercent ?? pct(integration.disparityRate);
     let integrationLevel = 'the Social Security wage base';
     if (integration.levelMode === 'percent_of_ss_wage_base') {
@@ -308,7 +308,7 @@ export const derivePlanSummary = (config: Record<string, any> | null) => {
 
   let match: string;
   const tiers: any[] = dc.match_tiers ?? [];
-  if (dc.match_enabled === false) {
+  if (dc.match_enabled === false || dc.match_status === 'none') {
     match = 'Disabled — this scenario pays no employer match.';
   } else if (dc.match_status === 'deferral_based' && tiers.length === 1) {
     const tier = tiers[0];
