@@ -1161,4 +1161,17 @@ describe('core and match hire-date limits', () => {
     expect(bothLate).toContain('This date is after the last simulated year (2030), so no one will receive the core contribution.');
     expect(bothLate).toContain('This date is after the last simulated year (2030), so no one will receive the employer match.');
   });
+
+  it('shows the census split preview beside a date field only when a valid date is entered', () => {
+    state.formData.censusDataPath = 'data/census.parquet';
+    expect(render()).not.toContain('Checking today&#x27;s census…');
+
+    state.formData.dcCoreHiredOnOrAfter = '2013-01-01';
+    const withCoreDate = render();
+    expect(withCoreDate.match(/Checking today&#x27;s census…/g)).toHaveLength(1);
+
+    state.formData.dcMatchHiredOnOrAfter = '2016-06-01';
+    const withBothDates = render();
+    expect(withBothDates.match(/Checking today&#x27;s census…/g)).toHaveLength(2);
+  });
 });

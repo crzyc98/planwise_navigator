@@ -1556,6 +1556,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/analyze-hire-date-split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview how a census splits on a hire-date cutoff
+         * @description Aggregate headcount, pay, and share of total pay for the workforce a run starts with (marked active, no termination date), split into hired before, hired on or after, and no hire date, around an inclusive YYYY-MM-DD cutoff. Parses hire dates and deduplicates employees as in stg_census_data. Also counts every deduplicated census employee with no hire date, including those a run does not start with. Returns aggregates only.
+         */
+        post: operations["analyze_hire_date_split_api_workspaces__workspace_id__analyze_hire_date_split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/analyze-minimum-wage": {
         parameters: {
             query?: never;
@@ -7898,6 +7918,85 @@ export interface components {
              * @description Winner count in this cell
              */
             winners: number;
+        };
+        /**
+         * HireDateSplitGroup
+         * @description Aggregate headcount and pay for one cohort of the census hire-date split.
+         */
+        HireDateSplitGroup: {
+            /**
+             * Headcount
+             * @description Counted employees in this group
+             */
+            headcount: number;
+            /**
+             * Pay
+             * @description Sum of census pay for counted employees in this group
+             */
+            pay: number;
+            /**
+             * Pay Share
+             * @description Share of total_pay (0.0-1.0); 0.0 when total_pay is 0
+             */
+            pay_share: number;
+        };
+        /**
+         * HireDateSplitRequest
+         * @description Census split around an inclusive hire-date cutoff (#1428).
+         */
+        HireDateSplitRequest: {
+            /**
+             * Cutoff Date
+             * @description Inclusive ISO hire-date cutoff (YYYY-MM-DD)
+             */
+            cutoff_date: string;
+            /**
+             * File Path
+             * @description Census file (relative to workspace or absolute)
+             */
+            file_path: string;
+        };
+        /**
+         * HireDateSplitResponse
+         * @description Aggregate split of today's census on an inclusive hire-date cutoff (#1428).
+         */
+        HireDateSplitResponse: {
+            /**
+             * Census Rows Missing Hire Date
+             * @description Census employees with a missing or unparseable hire date, including those the run does not start with; any such row stops a run at staging by default
+             */
+            census_rows_missing_hire_date: number;
+            /**
+             * Cutoff Date
+             * @description Inclusive ISO hire-date cutoff applied (YYYY-MM-DD)
+             */
+            cutoff_date: string;
+            /** @description Counted employees with a parsed hire date before cutoff_date */
+            hired_before: components["schemas"]["HireDateSplitGroup"];
+            /** @description Counted employees with a parsed hire date on or after cutoff_date */
+            hired_on_or_after: components["schemas"]["HireDateSplitGroup"];
+            /** @description Counted employees with a missing or unparseable hire date */
+            missing_hire_date: components["schemas"]["HireDateSplitGroup"];
+            /**
+             * Pay Column
+             * @description Census pay column summed for pay figures and shares; null when absent
+             */
+            pay_column: string | null;
+            /**
+             * Population
+             * @description Census population counted (the employees a run starts with, deduplicated by employee_id as in staging)
+             */
+            population: string;
+            /**
+             * Total Headcount
+             * @description Total counted employees across all three groups
+             */
+            total_headcount: number;
+            /**
+             * Total Pay
+             * @description Total census pay across all counted employees, including those with no hire date (pay_share denominator)
+             */
+            total_pay: number;
         };
         /** HistorySet */
         HistorySet: {
@@ -15329,6 +15428,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeferralSegmentAnalysisResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_hire_date_split_api_workspaces__workspace_id__analyze_hire_date_split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HireDateSplitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HireDateSplitResponse"];
                 };
             };
             /** @description Validation Error */

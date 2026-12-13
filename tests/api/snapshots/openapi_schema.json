@@ -10784,6 +10784,125 @@
         "title": "HeatmapCell",
         "type": "object"
       },
+      "HireDateSplitGroup": {
+        "description": "Aggregate headcount and pay for one cohort of the census hire-date split.",
+        "properties": {
+          "headcount": {
+            "description": "Counted employees in this group",
+            "minimum": 0.0,
+            "title": "Headcount",
+            "type": "integer"
+          },
+          "pay": {
+            "description": "Sum of census pay for counted employees in this group",
+            "title": "Pay",
+            "type": "number"
+          },
+          "pay_share": {
+            "description": "Share of total_pay (0.0-1.0); 0.0 when total_pay is 0",
+            "title": "Pay Share",
+            "type": "number"
+          }
+        },
+        "required": [
+          "headcount",
+          "pay",
+          "pay_share"
+        ],
+        "title": "HireDateSplitGroup",
+        "type": "object"
+      },
+      "HireDateSplitRequest": {
+        "description": "Census split around an inclusive hire-date cutoff (#1428).",
+        "properties": {
+          "cutoff_date": {
+            "description": "Inclusive ISO hire-date cutoff (YYYY-MM-DD)",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "Cutoff Date",
+            "type": "string"
+          },
+          "file_path": {
+            "description": "Census file (relative to workspace or absolute)",
+            "title": "File Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path",
+          "cutoff_date"
+        ],
+        "title": "HireDateSplitRequest",
+        "type": "object"
+      },
+      "HireDateSplitResponse": {
+        "description": "Aggregate split of today's census on an inclusive hire-date cutoff (#1428).",
+        "properties": {
+          "census_rows_missing_hire_date": {
+            "description": "Census employees with a missing or unparseable hire date, including those the run does not start with; any such row stops a run at staging by default",
+            "minimum": 0.0,
+            "title": "Census Rows Missing Hire Date",
+            "type": "integer"
+          },
+          "cutoff_date": {
+            "description": "Inclusive ISO hire-date cutoff applied (YYYY-MM-DD)",
+            "title": "Cutoff Date",
+            "type": "string"
+          },
+          "hired_before": {
+            "$ref": "#/components/schemas/HireDateSplitGroup",
+            "description": "Counted employees with a parsed hire date before cutoff_date"
+          },
+          "hired_on_or_after": {
+            "$ref": "#/components/schemas/HireDateSplitGroup",
+            "description": "Counted employees with a parsed hire date on or after cutoff_date"
+          },
+          "missing_hire_date": {
+            "$ref": "#/components/schemas/HireDateSplitGroup",
+            "description": "Counted employees with a missing or unparseable hire date"
+          },
+          "pay_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Census pay column summed for pay figures and shares; null when absent",
+            "title": "Pay Column"
+          },
+          "population": {
+            "description": "Census population counted (the employees a run starts with, deduplicated by employee_id as in staging)",
+            "title": "Population",
+            "type": "string"
+          },
+          "total_headcount": {
+            "description": "Total counted employees across all three groups",
+            "minimum": 0.0,
+            "title": "Total Headcount",
+            "type": "integer"
+          },
+          "total_pay": {
+            "description": "Total census pay across all counted employees, including those with no hire date (pay_share denominator)",
+            "title": "Total Pay",
+            "type": "number"
+          }
+        },
+        "required": [
+          "cutoff_date",
+          "population",
+          "pay_column",
+          "total_headcount",
+          "total_pay",
+          "hired_before",
+          "hired_on_or_after",
+          "missing_hire_date",
+          "census_rows_missing_hire_date"
+        ],
+        "title": "HireDateSplitResponse",
+        "type": "object"
+      },
       "HistorySet": {
         "properties": {
           "created_at": {
@@ -27127,6 +27246,59 @@
         "summary": "Analyze census for per-segment deferral rate suggestions",
         "tags": [
           "Bands"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/analyze-hire-date-split": {
+      "post": {
+        "description": "Aggregate headcount, pay, and share of total pay for the workforce a run starts with (marked active, no termination date), split into hired before, hired on or after, and no hire date, around an inclusive YYYY-MM-DD cutoff. Parses hire dates and deduplicates employees as in stg_census_data. Also counts every deduplicated census employee with no hire date, including those a run does not start with. Returns aggregates only.",
+        "operationId": "analyze_hire_date_split_api_workspaces__workspace_id__analyze_hire_date_split_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HireDateSplitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HireDateSplitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview how a census splits on a hire-date cutoff",
+        "tags": [
+          "Files"
         ]
       }
     },

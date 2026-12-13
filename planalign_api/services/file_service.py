@@ -16,6 +16,7 @@ from planalign_orchestrator.census_hourly_rate import (
     estimate_minimum_wage,
     summarize_hourly_rates,
 )
+from planalign_orchestrator.config.workforce import parse_optional_iso_date
 
 from .sql_security import (
     ALL_CENSUS_COLUMNS,
@@ -179,6 +180,119 @@ def _fetchone_scalar(cursor: duckdb.DuckDBPyConnection) -> Any:
     row = cursor.fetchone()
     assert row is not None, "Expected a row from aggregate query"
     return row[0]
+
+
+HIRE_DATE_SPLIT_PAY_COLUMN = "employee_gross_compensation"
+
+
+def _starting_workforce_predicate(columns: Sequence[str]) -> Tuple[str, str]:
+    """SQL for the rows a run starts with, and a label for that population.
+
+    Mirrors the engine: `stg_census_data` gives a row marked inactive a
+    termination date, and `int_baseline_workforce` keeps rows without one.
+    """
+    predicate = active_filter_sql(columns)
+    if "employee_termination_date" in columns:
+        predicate += " AND TRY_CAST(employee_termination_date AS DATE) IS NULL"
+    known = "active" in columns or "employee_termination_date" in columns
+    label = (
+        "Employees the run starts with (active, no termination date)"
+        if known
+        else "All census employees (no active or termination date column)"
+    )
+    return predicate, label
+
+
+def _hire_date_split_group(
+    headcount: int, pay: float, total_pay: float
+) -> Dict[str, Any]:
+    """Build one aggregate cohort entry for a hire-date split."""
+    return {
+        "headcount": headcount,
+        "pay": pay,
+        "pay_share": pay / total_pay if total_pay > 0 else 0.0,
+    }
+
+
+def _hire_date_split_sql(columns: Sequence[str]) -> Tuple[str, str]:
+    """Build the hire-date split SQL and return ``(sql, population)``.
+
+    Reads only the columns `stg_census_data` reads, and de-duplicates on
+    `employee_id` the way it does, so the counts agree with a run.
+    """
+    hire_expr = (
+        "TRY_CAST(employee_hire_date AS DATE)"
+        if "employee_hire_date" in columns
+        else "CAST(NULL AS DATE)"
+    )
+    pay_expr = (
+        "CASE WHEN isfinite(TRY_CAST(employee_gross_compensation AS DOUBLE)) "
+        "THEN TRY_CAST(employee_gross_compensation AS DOUBLE) ELSE NULL END"
+        if HIRE_DATE_SPLIT_PAY_COLUMN in columns
+        else "CAST(NULL AS DOUBLE)"
+    )
+    starts_pred, population = _starting_workforce_predicate(columns)
+    has_id = "employee_id" in columns
+    rn_expr = (
+        "ROW_NUMBER() OVER (PARTITION BY _emp_id "
+        "ORDER BY _hire_date DESC, _pay DESC, _starts DESC)"
+        if has_id
+        else "1"
+    )
+    sql = f"""
+        WITH typed AS (
+          SELECT {"employee_id" if has_id else "NULL"} AS _emp_id,
+            {hire_expr} AS _hire_date, {pay_expr} AS _pay, ({starts_pred}) AS _starts
+          FROM census
+        ),
+        deduped AS (
+          SELECT _hire_date, COALESCE(_pay, 0.0) AS _pay, _starts
+          FROM (SELECT *, {rn_expr} AS _rn FROM typed) WHERE _rn = 1
+        )
+        SELECT
+          COUNT(*) FILTER (WHERE _starts),
+          COALESCE(SUM(_pay) FILTER (WHERE _starts), 0.0),
+          COUNT(*) FILTER (WHERE _starts AND _hire_date < CAST(? AS DATE)),
+          COALESCE(SUM(_pay) FILTER (WHERE _starts AND _hire_date < CAST(? AS DATE)), 0.0),
+          COUNT(*) FILTER (WHERE _starts AND _hire_date >= CAST(? AS DATE)),
+          COALESCE(SUM(_pay) FILTER (WHERE _starts AND _hire_date >= CAST(? AS DATE)), 0.0),
+          COUNT(*) FILTER (WHERE _starts AND _hire_date IS NULL),
+          COALESCE(SUM(_pay) FILTER (WHERE _starts AND _hire_date IS NULL), 0.0),
+          COUNT(*) FILTER (WHERE _hire_date IS NULL)
+        FROM deduped
+    """
+    return sql, population
+
+
+def _query_hire_date_split(
+    conn: duckdb.DuckDBPyConnection,
+    columns: Sequence[str],
+    cutoff_date: str,
+) -> Dict[str, Any]:
+    """Aggregate the starting workforce around an inclusive hire-date cutoff."""
+    sql, population = _hire_date_split_sql(columns)
+    row = conn.execute(sql, [cutoff_date] * 4).fetchone()
+    assert row is not None, "Expected a row from aggregate query"
+    total_hc, total_pay = int(row[0]), float(row[1])
+    return {
+        "cutoff_date": cutoff_date,
+        "population": population,
+        "pay_column": (
+            HIRE_DATE_SPLIT_PAY_COLUMN
+            if HIRE_DATE_SPLIT_PAY_COLUMN in columns
+            else None
+        ),
+        "total_headcount": total_hc,
+        "total_pay": total_pay,
+        "hired_before": _hire_date_split_group(int(row[2]), float(row[3]), total_pay),
+        "hired_on_or_after": _hire_date_split_group(
+            int(row[4]), float(row[5]), total_pay
+        ),
+        "missing_hire_date": _hire_date_split_group(
+            int(row[6]), float(row[7]), total_pay
+        ),
+        "census_rows_missing_hire_date": int(row[8]),
+    }
 
 
 class FileService:
@@ -1348,20 +1462,19 @@ class FileService:
         finally:
             conn.close()
 
-    def _load_active_census(
+    def _load_census_table(
         self, conn: duckdb.DuckDBPyConnection, workspace_id: str, file_path: str
     ) -> List[str]:
-        """Load a census file's active employees into table ``census``.
+        """Load a census file into table ``census`` and return its column names.
 
-        Returns the census columns. Raises ValueError for a missing, unsafe or
-        unsupported file.
+        Raises ValueError for a missing or unsupported file, and SQLSecurityError
+        for a path outside the workspace or unsafe for SQL.
         """
         resolved = self._resolve_workspace_file_path(workspace_id, file_path)
 
         if not resolved.exists():
             raise ValueError(f"File not found: {file_path}")
 
-        # Validate file path for SQL safety
         safe_path = validate_file_path_for_sql(
             resolved, [self.workspaces_root], context="census file"
         )
@@ -1381,7 +1494,17 @@ class FileService:
         columns_result = conn.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'census'"
         ).fetchall()
-        columns = [row[0] for row in columns_result]
+        return [row[0] for row in columns_result]
+
+    def _load_active_census(
+        self, conn: duckdb.DuckDBPyConnection, workspace_id: str, file_path: str
+    ) -> List[str]:
+        """Load a census file's active employees into table ``census``.
+
+        Returns the census columns. Raises ValueError for a missing, unsafe or
+        unsupported file.
+        """
+        columns = self._load_census_table(conn, workspace_id, file_path)
 
         # Filter to active employees if status column exists
         if "active" in columns:
@@ -1389,6 +1512,32 @@ class FileService:
         elif "status" in columns:
             conn.execute("DELETE FROM census WHERE LOWER(status) != 'active'")
         return columns
+
+    def analyze_hire_date_split(
+        self,
+        workspace_id: str,
+        file_path: str,
+        cutoff_date: str,
+    ) -> Dict[str, Any]:
+        """Split the workforce a run starts with around an inclusive hire-date cutoff (#1428).
+
+        Parses hire dates with ``TRY_CAST(... AS DATE)`` and deduplicates by
+        ``employee_id`` (most recent hire date, then highest pay) as
+        ``stg_census_data.sql`` does, then keeps rows marked active with no
+        termination date. Also counts every deduplicated row with no hire
+        date. Returns aggregates only.
+        """
+        validated_cutoff = parse_optional_iso_date(
+            cutoff_date, field="cutoff_date", allow_blank=False
+        )
+        if validated_cutoff is None:
+            raise ValueError("cutoff_date must be a valid ISO date (YYYY-MM-DD)")
+        conn = duckdb.connect(":memory:")
+        try:
+            columns = self._load_census_table(conn, workspace_id, file_path)
+            return _query_hire_date_split(conn, columns, validated_cutoff)
+        finally:
+            conn.close()
 
     def analyze_minimum_wage(
         self,

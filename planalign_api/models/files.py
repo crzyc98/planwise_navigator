@@ -1,11 +1,12 @@
 """File upload and validation models."""
 
 from datetime import date, datetime
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import Field, field_validator
 
 from planalign_orchestrator.config.simulation import MinimumWageStep, one_step_per_year
+from planalign_orchestrator.config.workforce import parse_optional_iso_date
 
 from .base import APIModel
 
@@ -196,6 +197,80 @@ class MinimumWagePreviewResponse(APIModel):
     )
     steps: List[MinimumWageStepPreview] = Field(
         default_factory=list, description="Estimates in date order"
+    )
+
+
+class HireDateSplitRequest(APIModel):
+    """Census split around an inclusive hire-date cutoff (#1428)."""
+
+    file_path: str = Field(
+        ..., description="Census file (relative to workspace or absolute)"
+    )
+    cutoff_date: str = Field(
+        ...,
+        description="Inclusive ISO hire-date cutoff (YYYY-MM-DD)",
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+    )
+
+    @field_validator("cutoff_date", mode="before")
+    @classmethod
+    def validate_cutoff_date(cls, value: Any) -> str:
+        """Require a strict YYYY-MM-DD calendar date (same rule as engine config)."""
+        parsed = parse_optional_iso_date(value, field="cutoff_date", allow_blank=False)
+        if parsed is None:
+            raise ValueError("cutoff_date must be a valid ISO date (YYYY-MM-DD)")
+        return parsed
+
+
+class HireDateSplitGroup(APIModel):
+    """Aggregate headcount and pay for one cohort of the census hire-date split."""
+
+    headcount: int = Field(..., ge=0, description="Counted employees in this group")
+    pay: float = Field(
+        ..., description="Sum of census pay for counted employees in this group"
+    )
+    pay_share: float = Field(
+        ...,
+        description="Share of total_pay (0.0-1.0); 0.0 when total_pay is 0",
+    )
+
+
+class HireDateSplitResponse(APIModel):
+    """Aggregate split of today's census on an inclusive hire-date cutoff (#1428)."""
+
+    cutoff_date: str = Field(
+        ..., description="Inclusive ISO hire-date cutoff applied (YYYY-MM-DD)"
+    )
+    population: str = Field(
+        ...,
+        description="Census population counted (the employees a run starts with, deduplicated by employee_id as in staging)",
+    )
+    pay_column: Optional[str] = Field(
+        None,
+        description="Census pay column summed for pay figures and shares; null when absent",
+    )
+    total_headcount: int = Field(
+        ..., ge=0, description="Total counted employees across all three groups"
+    )
+    total_pay: float = Field(
+        ...,
+        description="Total census pay across all counted employees, including those with no hire date (pay_share denominator)",
+    )
+    hired_before: HireDateSplitGroup = Field(
+        ..., description="Counted employees with a parsed hire date before cutoff_date"
+    )
+    hired_on_or_after: HireDateSplitGroup = Field(
+        ...,
+        description="Counted employees with a parsed hire date on or after cutoff_date",
+    )
+    missing_hire_date: HireDateSplitGroup = Field(
+        ...,
+        description="Counted employees with a missing or unparseable hire date",
+    )
+    census_rows_missing_hire_date: int = Field(
+        ...,
+        ge=0,
+        description="Census employees with a missing or unparseable hire date, including those the run does not start with; any such row stops a run at staging by default",
     )
 
 
