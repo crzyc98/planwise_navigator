@@ -178,7 +178,7 @@ function formatTenureGradedMatch(match: RecordMap): string {
   if (!bands || bands.length === 0) return 'Not recorded';
   const parts: string[] = [];
   for (const band of bands) {
-    // A band with no tiers loads but the run fails once an eligible employee falls in it,
+    // A band with no tiers is rejected at load run-wide and aborts the run per design,
     // so it is not a formula to state.
     const tierRows = asRowList(band.tiers);
     const tiers = tierRows ? formatDeferralTiers(tierRows) : null;

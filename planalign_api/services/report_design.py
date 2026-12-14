@@ -351,8 +351,8 @@ def _tenure_graded_match(dc: Config) -> str:
         return NOT_RECORDED
     parts = []
     for band in bands:
-        # A band with no tiers loads but the run fails once an eligible employee
-        # falls in it, so it is not a formula to state.
+        # A band with no tiers is rejected at load run-wide and aborts the run
+        # per design, so it is not a formula to state.
         tier_rows = _mapping_list(band.get("tiers"))
         tiers = _deferral_tiers(tier_rows) if tier_rows else None
         years = _range(band.get("min_years"), band.get("max_years"), "years")
