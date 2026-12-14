@@ -96,7 +96,7 @@ def _num(value: Any) -> float | None:
         return None
     try:
         number = float(value)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
 
@@ -109,6 +109,25 @@ def _whole_int(value: Any) -> int | None:
         return value
     number = _num(value)
     return int(number) if number is not None and number.is_integer() else None
+
+
+def _engine_int(value: Any) -> int | None:
+    """The whole number the engine applies: truncated, as its export does with `int()`.
+
+    Absent, blank and zero settings are 0; text that is not a whole number is None.
+    """
+    if not value:
+        return 0
+    if isinstance(value, (bool, int)):
+        return int(value)
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) else None
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    return None
 
 
 def _mapping_list(value: Any) -> list[Band] | None:
@@ -159,7 +178,8 @@ def _range(low: Any, high: Any, unit: str) -> str | None:
 # Eligibility, auto-enrollment, escalation
 # --------------------------------------------------------------------------
 def _eligibility(dc: Config) -> str:
-    months = _whole_int(dc.get("eligibility_months"))
+    raw = dc.get("eligibility_months")
+    months = None if raw is None or raw == "" else _engine_int(raw)
     if months is None:
         return NOT_RECORDED
     if months == 0:
@@ -236,7 +256,7 @@ def _escalation(dc: Config) -> str:
         text += "; the yearly increase is not recorded"
     if dc.get("escalation_mode") == "participant_elected":
         text = "Opt-in: participants who sign up " + text[len("Deferrals ") :]
-    delay = _whole_int(dc.get("escalation_delay_years")) or 0
+    delay = _engine_int(dc.get("escalation_delay_years")) or 0
     if delay > 0:
         text += f", starting {_plural(delay, 'year')} after enrollment"
     return text + "."
@@ -331,8 +351,9 @@ def _tenure_graded_match(dc: Config) -> str:
         return NOT_RECORDED
     parts = []
     for band in bands:
-        tier_rows = _mapping_list(band.get("tiers"))
-        tiers = _deferral_tiers(tier_rows) if tier_rows else None
+        tier_rows = _mapping_list(band.get("tiers") or [])
+        # The engine accepts a band with no tiers: that service range gets no match.
+        tiers = "no match" if tier_rows == [] else _deferral_tiers(tier_rows or [])
         years = _range(band.get("min_years"), band.get("max_years"), "years")
         if tiers is None or years is None:
             return NOT_RECORDED
@@ -506,13 +527,15 @@ def _dc_integration_fields_valid(dc: Config) -> bool:
 def _integration_settings(dc: Config, config: Config) -> dict[str, Any]:
     """Integration in the engine's decimal shape, or {} when not recorded."""
     if "core_integration_enabled" in dc:
-        if not _dc_integration_fields_valid(dc):
-            return {}
         has_rate = (
             "core_integration_disparity_rate_percent" in dc
             or "core_integration_disparity_rate" in dc
         )
-        settings = normalize_dc_plan_integration(dc)
+        try:
+            settings = normalize_dc_plan_integration(dc)
+        except (TypeError, ValueError):
+            # Unreadable fields: integration is still on, so say what is missing.
+            return {"enabled": bool(dc.get("core_integration_enabled"))}
         if not has_rate:
             settings["disparity_rate"] = None
         return settings
@@ -622,10 +645,10 @@ def _hire_cutoff(config: Config, dc: Config, kind: str) -> str | None:
 def _conditions(dc: Config, prefix: str) -> str:
     """' Requires 1,000 hours and employment on the last day of the year.'"""
     needs = []
-    hours = _whole_int(dc.get(f"{prefix}_min_hours_annual")) or 0
+    hours = _engine_int(dc.get(f"{prefix}_min_hours_annual")) or 0
     if hours > 0:
         needs.append(f"{hours:,} hours in the year")
-    tenure = _whole_int(dc.get(f"{prefix}_min_tenure_years")) or 0
+    tenure = _engine_int(dc.get(f"{prefix}_min_tenure_years")) or 0
     if tenure > 0:
         needs.append(f"{_plural(tenure, 'year')} of service")
     if dc.get(f"{prefix}_require_year_end_active"):
@@ -766,12 +789,6 @@ def _cohorts_and_assignment_issues(
     if has_params:
         return _single_design_cohort(config, default_id, params), issues
     return None, issues
-
-
-def _assigned_cohorts(config: Config) -> list[tuple[str, str]] | None:
-    """Return ``[(plan_design_id, cohort_label), ...]`` for multi-design or parameterized runs."""
-    cohorts, _ = _cohorts_and_assignment_issues(config)
-    return cohorts
 
 
 def _format_rule_cohorts(

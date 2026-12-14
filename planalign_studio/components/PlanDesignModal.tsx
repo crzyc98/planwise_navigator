@@ -178,6 +178,9 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
                   </tbody>
                 </table>
               </div>
+              <p className="mt-2 text-xs text-ink-muted">
+                The match and core sections below show the formula on the DC Plan page. A group receives it only where this table says so.
+              </p>
             </section>
           )}
 
@@ -204,7 +207,7 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
 
           {/* Employer Match Formula */}
           <section>
-            <SectionHeader icon={Zap} title="Employer Match Formula">
+            <SectionHeader icon={Zap} title={assignedDesigns ? 'Employer Match Formula on the DC Plan page' : 'Employer Match Formula'}>
               <StatusBadge enabled={matchOn} />
             </SectionHeader>
             {!matchOff && (
@@ -295,7 +298,7 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
 
           {/* Employer Core Contribution */}
           <section>
-            <SectionHeader icon={ShieldCheck} title="Employer Core (Non-Elective) Contribution">
+            <SectionHeader icon={ShieldCheck} title={assignedDesigns ? 'Employer Core Contribution on the DC Plan page' : 'Employer Core (Non-Elective) Contribution'}>
               <StatusBadge enabled={coreOn} />
             </SectionHeader>
             {coreOn && (

@@ -24,8 +24,6 @@ export function redactReviewValue(value: unknown, key = ''): unknown {
   return value;
 }
 
-const DESIGN_BENEFIT_PATH = /^plan_design_parameters\.[^.]+\.(match|employer_core)$/;
-
 function noneBenefitPaths(saved: Config, draft: Config): Set<string> {
   const paths = new Set<string>();
   for (const root of [saved, draft]) {
@@ -52,8 +50,9 @@ function flatten(config: Config, leafPaths: ReadonlySet<string>, prefix = ''): C
   }));
 }
 
-function sameReviewLeaf(key: string, left: unknown, right: unknown): boolean {
-  if (DESIGN_BENEFIT_PATH.test(key) && asConfig(left).family === 'none' && asConfig(right).family === 'none') {
+function sameReviewLeaf(key: string, left: unknown, right: unknown, benefitPaths: ReadonlySet<string>): boolean {
+  // A design id may contain dots, so test against the exact paths, not a pattern.
+  if (benefitPaths.has(key) && asConfig(left).family === 'none' && asConfig(right).family === 'none') {
     return true;
   }
   return JSON.stringify(left) === JSON.stringify(right);
@@ -64,7 +63,7 @@ export function reviewChanges(saved: Config, draft: Config) {
   const before = flatten(saved, leafPaths);
   const after = flatten(draft, leafPaths);
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
-    .filter(key => !sameReviewLeaf(key, before[key], after[key]))
+    .filter(key => !sameReviewLeaf(key, before[key], after[key], leafPaths))
     .map(key => ({ key, before: redactReviewValue(before[key], key), after: redactReviewValue(after[key], key) }));
 }
 
@@ -199,7 +198,9 @@ const summaryVariables = ['opt_out_rate_target', 'opt_out_multipliers_age', 'opt
   ...Object.keys(behaviorLabels).filter(key => key.startsWith('deferral_rate_changes_')),
   'easy_enroll_enabled', 'easy_enroll_channel_share_with_auto_enrollment', 'easy_enroll_channel_share_without_auto_enrollment', 'easy_enroll_packages', 'easy_enroll_escalation_cap'];
 function formatDesignBenefit(key: string, value: unknown): string | undefined {
-  if (DESIGN_BENEFIT_PATH.test(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+  // Only a design's whole match or core block reaches here as an object (ids may contain dots).
+  const isDesignBlock = key.startsWith('plan_design_parameters.') && (key.endsWith('.match') || key.endsWith('.employer_core'));
+  if (isDesignBlock && value && typeof value === 'object' && !Array.isArray(value)) {
     return key.endsWith('.match') ? formatDesignMatch(value) : formatDesignCore(value);
   }
   if ((key === 'employer_core_status' || key === 'dc_plan.core_status' || key.endsWith('.employer_core.family')) && value === 'none') {

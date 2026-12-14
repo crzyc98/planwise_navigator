@@ -61,22 +61,19 @@ def _sanitize_evidence_text(text: str) -> str:
     return _CONTROL_CHARS.sub(" ", text)
 
 
-def _plan_design_evidence_and_findings(
+def _plan_design_evidence(
     effective_config: dict[str, Any] | None,
-) -> tuple[list[AssignedPlanDesignEvidence] | None, list[EvidenceFinding]]:
-    """Per-design summaries plus any malformed findings; None for single-design runs."""
-    assigned, issues = describe_assigned_designs_with_issues(effective_config)
-    findings = [
-        _finding(
-            _sanitize_evidence_text(path),
-            "malformed",
-            _sanitize_evidence_text(reason)[:300],
-        )
-        for path, reason in issues
-    ]
+) -> list[AssignedPlanDesignEvidence] | None:
+    """Per-design summaries; None for single-design runs.
+
+    A part the describer cannot word reads "Not recorded". It adds no finding:
+    findings are hashed and decide the verification status, and neither may
+    depend on what the plain-language describer can phrase.
+    """
+    assigned, _issues = describe_assigned_designs_with_issues(effective_config)
     if not assigned:
-        return None, findings
-    descriptions = [
+        return None
+    return [
         AssignedPlanDesignEvidence(
             plan_design_id=_sanitize_evidence_text(item.plan_design_id),
             cohort=_sanitize_evidence_text(item.cohort),
@@ -85,7 +82,6 @@ def _plan_design_evidence_and_findings(
         )
         for item in assigned
     ]
-    return descriptions, findings
 
 
 def build_provenance_report(workspaces_root: Path, run_id: str):
@@ -108,10 +104,7 @@ def _from_manifest(archive: LocatedArchive):
         return _from_legacy(archive, malformed_manifest=True)
     findings = list(manifest.capture_findings)
     findings.extend(_binding_findings(archive, manifest))
-    plan_designs, design_findings = _plan_design_evidence_and_findings(
-        manifest.configuration.effective
-    )
-    findings.extend(design_findings)
+    plan_designs = _plan_design_evidence(manifest.configuration.effective)
     evidence = ReportEvidence(
         run=manifest.run_identity,
         timing=manifest.execution_timing,
@@ -311,10 +304,7 @@ def _from_legacy(archive: LocatedArchive, malformed_manifest: bool = False):
             )
         )
         seed = None
-    plan_designs, design_findings = _plan_design_evidence_and_findings(
-        configuration.effective
-    )
-    findings.extend(design_findings)
+    plan_designs = _plan_design_evidence(configuration.effective)
     evidence = ReportEvidence(
         run=run,
         timing=ExecutionTimingEvidence(

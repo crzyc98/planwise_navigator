@@ -543,7 +543,7 @@ def test_grandfathered_provenance_report_respects_run_wide_off_switches(tmp_path
         },
     ],
 )
-def test_malformed_archived_plan_design_builds_provenance_with_malformed_finding(
+def test_malformed_archived_plan_design_builds_provenance_without_new_findings(
     tmp_path: Path,
     legacy: bool,
     bad_design_fields: dict[str, object],
@@ -567,10 +567,10 @@ def test_malformed_archived_plan_design_builds_provenance_with_malformed_finding
         recorder.write(manifest)
 
     report = build_provenance_report(tmp_path, RUN_ID)
-    assert report.verification_disposition == "unverifiable"
-    assert any(
-        finding.code == "malformed" and "plan_design" in finding.field_path
-        for finding in report.missing_evidence
+    # What the describer cannot word must not add findings: they are hashed and
+    # decide the verification status of a run the engine accepted.
+    assert not any(
+        "plan_design" in finding.field_path for finding in report.missing_evidence
     )
     assert render_json(report)
     assert render_markdown(report)

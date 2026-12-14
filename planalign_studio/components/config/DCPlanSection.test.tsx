@@ -1135,7 +1135,7 @@ describe('grandfathered plan design panel', () => {
     const html = render();
     expect(html).toContain('id="dcplan-grandfather-existing-no-match"');
     expect(html).toContain('id="dcplan-grandfather-existing-no-core"');
-    expect(html).toContain('existing employees receive no core contribution');
+    expect(html).toMatch(/employees hired before .* receive no core contribution\. The core contribution for employees hired on or after .* is set under Grandfathered plan design below\./);
     expect(html).toContain('<option value="none" selected="">No match</option>');
     expect(html).toContain('<option value="none" selected="">No core contribution</option>');
     // New-hire match/core editors hide template, tiers, flat rate, and integration when set to none.

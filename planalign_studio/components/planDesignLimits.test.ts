@@ -421,3 +421,16 @@ describe('grandfathered plan summaries in Cost Comparison and PlanDesignModal (#
     expect(second?.[1].core).toBe('Not recorded');
   });
 });
+
+describe('derivePlanSummary with assigned designs that set no formula of their own', () => {
+  it('states the page formula instead of "Uses plan-wide ..."', () => {
+    const dc = { core_enabled: true, core_status: 'flat', core_contribution_rate_percent: 3, match_enabled: true, match_status: 'deferral_based', match_cap_percent: 0.03, match_tiers: [{ employee_min: 0, employee_max: 0.03, match_rate: 1 }] };
+    const assignment = {
+      default_plan_design_id: 'legacy_design',
+      rules: [{ type: 'hire_date_cutoff', cutoff: '2026-01-01', plan_design_id: 'current_design' }],
+    };
+    const summary = derivePlanSummary({ dc_plan: dc, plan_design_assignment: assignment });
+    expect(summary).toEqual(derivePlanSummary({ dc_plan: dc }));
+    expect(summary?.core).toBe('Flat 3% of eligible compensation.');
+  });
+});

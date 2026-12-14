@@ -548,8 +548,12 @@ export function DCPlanSection() {
     const label = part === 'match' ? 'match' : 'core contribution';
     const existingNone = part === 'match' ? grandfather.existingNoMatch : grandfather.existingNoCore;
     if (existingNone) {
+      const changed = part === 'match' ? grandfather.changeMatch : grandfather.changeCore;
+      const hiredFrom = `employees hired on or after ${grandfather.cutoff || 'the cutoff'}`;
       return <p className="sm:col-span-6 text-xs text-info-ink">
-        With the grandfathered design on, existing employees receive no {label}. Keep this section enabled so new hires can receive one under Grandfathered plan design below.
+        With the grandfathered design on, employees hired before {grandfather.cutoff || 'the cutoff'} receive no {label}. {changed
+          ? `The ${label} for ${hiredFrom} is set under Grandfathered plan design below.`
+          : `This ${label} applies to ${hiredFrom}.`}
       </p>;
     }
     return <p className="sm:col-span-6 text-xs text-info-ink">

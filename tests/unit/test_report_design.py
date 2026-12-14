@@ -917,3 +917,79 @@ def test_malformed_plan_design_configs_do_not_crash_and_report_not_recorded(
 ) -> None:
     design = describe_plan_design(bad_config)
     assert "Not recorded" in design.match or "Not recorded" in design.core
+
+
+# --- single-design wording must follow what the engine applies (#1430 review) ---
+
+
+def test_non_whole_settings_are_truncated_like_the_engine_export():
+    """The export applies `int()`, so 1.5 years is 1 year, not a dropped rule."""
+    design = describe_plan_design(
+        {
+            "dc_plan": {
+                "eligibility_months": 1.5,
+                "auto_escalation": True,
+                "escalation_delay_years": 1.5,
+                "match_enabled": True,
+                "match_tiers": [
+                    {"employee_min": 0, "employee_max": 0.06, "match_rate": 0.5}
+                ],
+                "match_min_tenure_years": 1.5,
+                "core_enabled": True,
+                "core_contribution_rate_percent": 3,
+                "core_min_hours_annual": 1000.5,
+            }
+        }
+    )
+    assert design.eligibility == "Eligible to defer after 1 month of service."
+    assert "starting 1 year after enrollment" in design.escalation
+    assert design.match.endswith("Requires 1 year of service.")
+    assert design.core.endswith("Requires 1,000 hours in the year.")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"core_integration_enabled": 1, "core_integration_disparity_rate": 0.03},
+        {
+            "core_integration_enabled": True,
+            "core_integration_disparity_rate_percent": None,
+        },
+    ],
+)
+def test_integration_that_is_on_is_never_silently_dropped(fields: dict[str, Any]):
+    design = describe_plan_design(
+        {
+            "dc_plan": {
+                "core_enabled": True,
+                "core_contribution_rate_percent": 3,
+                **fields,
+            }
+        }
+    )
+    assert "pay above the Social Security wage base" in design.core
+
+
+def test_a_tenure_band_with_no_tiers_reads_as_no_match():
+    """The loader accepts an empty band; it must not read as unrecorded."""
+    design = describe_plan_design(
+        {
+            "dc_plan": {
+                "match_enabled": True,
+                "match_status": "tenure_graded",
+                "match_cap_percent": 0.04,
+                "tenure_graded_bands": [
+                    {"min_years": 0, "max_years": 2, "tiers": []},
+                    {
+                        "min_years": 2,
+                        "tiers": [
+                            {"employee_min": 0, "employee_max": 0.04, "match_rate": 1}
+                        ],
+                    },
+                ],
+            }
+        }
+    )
+    assert design.match.startswith(
+        "By years of service. 0–2 years: no match; 2+ years: 100% of the first 4%"
+    )

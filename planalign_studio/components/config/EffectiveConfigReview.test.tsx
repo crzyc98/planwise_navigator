@@ -497,3 +497,16 @@ it('flattens active design benefit blocks field by field unless either side is f
     { plan_design_parameters: { new_hires: { match: { family: 'none', cap_percent: 0, tiers: [] } } } },
   )).toEqual([]);
 });
+
+it('words a none block for a design whose id contains a dot', () => {
+  const changes = reviewChanges(
+    { plan_design_parameters: { '2026.hires': { match: { family: 'deferral_based', cap_percent: 0.04, tiers: [] } } } },
+    { plan_design_parameters: { '2026.hires': { match: { family: 'none' } } } },
+  );
+  expect(changes.map(change => change.key)).toEqual(['plan_design_parameters.2026.hires.match']);
+  expect(formatDraftValue(changes[0].key, changes[0].after)).toBe('No match');
+  expect(reviewChanges(
+    { plan_design_parameters: { '2026.hires': { match: { family: 'none' } } } },
+    { plan_design_parameters: { '2026.hires': { match: { family: 'none', cap_percent: 0 } } } },
+  )).toEqual([]);
+});
