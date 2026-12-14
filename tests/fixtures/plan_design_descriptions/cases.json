@@ -500,7 +500,7 @@
     ]
   },
   {
-    "name": "tenure-graded band with no tiers reads as no match for that service range",
+    "name": "tenure-graded band with no tiers is not stated as a formula",
     "config": {
       "dc_plan": {
         "match_enabled": true,
@@ -546,7 +546,7 @@
       {
         "id": "only",
         "who": "All employees",
-        "match": "By years of service. 0–2 years: no match; 2+ years: 100% of the first 4% deferred",
+        "match": "Not recorded",
         "core": "3% of pay",
         "match_is_none": false,
         "core_is_none": false

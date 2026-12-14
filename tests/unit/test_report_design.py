@@ -970,26 +970,16 @@ def test_integration_that_is_on_is_never_silently_dropped(fields: dict[str, Any]
     assert "pay above the Social Security wage base" in design.core
 
 
-def test_a_tenure_band_with_no_tiers_reads_as_no_match():
-    """The loader accepts an empty band; it must not read as unrecorded."""
+def test_a_tenure_band_with_no_tiers_is_not_stated_as_a_formula():
+    """Such a run fails once an eligible employee is in the band, so say nothing."""
     design = describe_plan_design(
         {
             "dc_plan": {
                 "match_enabled": True,
                 "match_status": "tenure_graded",
                 "match_cap_percent": 0.04,
-                "tenure_graded_bands": [
-                    {"min_years": 0, "max_years": 2, "tiers": []},
-                    {
-                        "min_years": 2,
-                        "tiers": [
-                            {"employee_min": 0, "employee_max": 0.04, "match_rate": 1}
-                        ],
-                    },
-                ],
+                "tenure_graded_bands": [{"min_years": 0, "max_years": 2, "tiers": []}],
             }
         }
     )
-    assert design.match.startswith(
-        "By years of service. 0–2 years: no match; 2+ years: 100% of the first 4%"
-    )
+    assert design.match == NOT_RECORDED
