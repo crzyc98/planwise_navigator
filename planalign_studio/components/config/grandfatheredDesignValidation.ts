@@ -1,7 +1,7 @@
 // Checks a grandfathered design before save, in the terms the engine enforces
 // (planalign_orchestrator/config/plan_design.py), so problems surface before a run.
-import { CORE_FAMILIES } from './designParameters';
-import { newHireFormula } from './grandfatheredDesign';
+import { CORE_FAMILIES, designParameters, sameBenefit } from './designParameters';
+import { existingFormula, newHireFormula } from './grandfatheredDesign';
 import type { DesignFormula, FormData, GrandfatheredDesignForm } from './types';
 
 interface Band { min: number; max: number | null; rate: number }
@@ -54,6 +54,7 @@ function matchErrors(label: string, formula: DesignFormula): string[] {
   const deferral = (tiers: DesignFormula['dcMatchTiers']) =>
     tiers.map(tier => ({ min: tier.deferralMin, max: tier.deferralMax, rate: tier.matchRate }));
   switch (formula.dcMatchMode) {
+    case 'none': return [];
     case 'deferral_based': return bandErrors(name, deferral(formula.dcMatchTiers), 100);
     case 'graded_by_service': return bandErrors(name, formula.dcTenureMatchTiers.map(tier => ({ min: tier.minYears, max: tier.maxYears, rate: tier.matchRate })), 100);
     case 'points_based': return bandErrors(name, formula.dcPointsMatchTiers.map(tier => ({ min: tier.minPoints, max: tier.maxPoints, rate: tier.matchRate })), 100);
@@ -81,6 +82,7 @@ function coreScheduleErrors(name: string, formula: DesignFormula): string[] {
 
 function coreErrors(label: string, formula: DesignFormula): string[] {
   const name = `${label} core contribution`;
+  if (formula.dcCoreStatus === 'none') return [];
   if (!(CORE_FAMILIES as readonly string[]).includes(formula.dcCoreStatus)) {
     return [`${name}: the saved contribution type "${formula.dcCoreStatus}" can't be used in a two-design plan. Choose one of the listed types.`];
   }
@@ -90,8 +92,8 @@ function coreErrors(label: string, formula: DesignFormula): string[] {
 }
 
 function formulaErrors(label: string, formula: DesignFormula, design: GrandfatheredDesignForm, isNewHire: boolean): string[] {
-  const match = !isNewHire || design.changeMatch ? matchErrors(label, formula) : [];
-  const core = !isNewHire || design.changeCore ? coreErrors(label, formula) : [];
+  const match = !isNewHire || design.changeMatch || design.existingNoMatch ? matchErrors(label, formula) : [];
+  const core = !isNewHire || design.changeCore || design.existingNoCore ? coreErrors(label, formula) : [];
   return [...match, ...core];
 }
 
@@ -102,16 +104,56 @@ function formulaErrors(label: string, formula: DesignFormula, design: Grandfathe
 export function grandfatheredDesignErrors(form: FormData, inherited: string[] = []): string[] {
   const design = form.dcGrandfather;
   if (!design?.enabled) return [];
-  const sameDesign = design.changeMatch || design.changeCore
-    ? [] : ['Choose what is different for new hires: the employer match, the core contribution, or both.'];
+  const existing = existingFormula(form, design);
+  const newHire = newHireFormula(form, design);
+  const existingParams = designParameters(form, existing);
+  const newHireParams = designParameters(form, newHire);
+  const designsDiffer = !sameBenefit(existingParams.match, newHireParams.match)
+    || !sameBenefit(existingParams.employer_core, newHireParams.employer_core);
+  const sameDesign = designsDiffer
+    ? [] : ['Make the existing-employee and new-hire designs differ in employer match, core contribution, or both.'];
   const escalation = Number(form.dcEscalationRate) > Number(form.dcEscalationCap)
     ? ['Automatic contribution increases: the yearly increase can’t be larger than the cap.'] : [];
   return [
     ...cutoffErrors(design),
     ...idErrors(design, inherited),
     ...sameDesign,
-    ...formulaErrors('Existing employees’', form, design, false),
-    ...formulaErrors('New hires’', newHireFormula(form, design), design, true),
+    ...formulaErrors('Existing employees’', existing, design, false),
+    ...formulaErrors('New hires’', newHire, design, true),
     ...escalation,
   ];
+}
+
+/**
+ * Inline warning when a loaded scenario's `plan_design_assignment.rules` are
+ * not in strictly descending cutoff order. Deliberately not a save block so
+ * saved scenarios still open and other edits can be saved.
+ */
+export function assignmentRuleOrderWarning(config: Record<string, unknown>): string | null {
+  const assignment = config.plan_design_assignment;
+  if (!assignment || typeof assignment !== 'object' || Array.isArray(assignment)) return null;
+  const rawRules = (assignment as Record<string, unknown>).rules;
+  if (!Array.isArray(rawRules) || rawRules.length < 2) return null;
+  const cutoffs: string[] = [];
+  for (const rule of rawRules) {
+    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) continue;
+    const cutoff = (rule as Record<string, unknown>).cutoff;
+    if (typeof cutoff === 'string' && isDate(cutoff)) cutoffs.push(cutoff);
+  }
+  if (cutoffs.length < 2) return null;
+  const seen = new Set<string>();
+  for (const cutoff of cutoffs) {
+    if (seen.has(cutoff)) {
+      return `Multiple assignment rules use the same cutoff date (${cutoff}). This run will fail when it starts. Edit plan_design_assignment.rules in the configuration so each rule has a distinct cutoff date, listed newest cutoff first.`;
+    }
+    seen.add(cutoff);
+  }
+  for (let index = 1; index < cutoffs.length; index += 1) {
+    const previous = cutoffs[index - 1];
+    const current = cutoffs[index];
+    if (current > previous) {
+      return `Assignment rules list ${previous} before ${current}. Because rules match the first hire date on or after each cutoff, this run will fail when it starts. Reorder plan_design_assignment.rules in the configuration so the newest cutoff date comes first (${current} before ${previous}).`;
+    }
+  }
+  return null;
 }

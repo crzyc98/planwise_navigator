@@ -28,6 +28,7 @@ import {
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 import { useChartTheme } from '../hooks/useChartTheme';
 import { PlanDesignModal, formatMatchMode } from './PlanDesignModal';
+import { describeAssignedDesigns, type AssignedDesignDescription } from './planDesignDescriptions';
 import { contributionOff, displayedHiredOnOrAfter } from './planDesignLimits';
 import { LayoutContextType } from './Layout';
 import SelectedComparisonRuns from './SelectedComparisonRuns';
@@ -235,7 +236,43 @@ function loadComparisonPrefs(
  * config has not loaded — the caller says so rather than showing a default,
  * because a wrong plan design here reads as fact.
  */
-export const derivePlanSummary = (config: Record<string, any> | null) => {
+type PlanSummary = { core: string; match: string };
+
+const PLAN_WIDE_TEXT = { core: 'Uses plan-wide core contribution', match: 'Uses plan-wide match' } as const;
+const OFF_TEXT = {
+  core: 'Disabled — this scenario pays no employer core contribution.',
+  match: 'Disabled — this scenario pays no employer match.',
+} as const;
+
+/** One contribution's line when designs are assigned, or null when no design sets its own formula. */
+const assignedBenefitSummary = (
+  config: Record<string, unknown>,
+  assigned: AssignedDesignDescription[],
+  kind: 'core' | 'match',
+): string | null => {
+  if (contributionOff(config, kind)) return OFF_TEXT[kind];
+  if (assigned.every(design => design[kind] === PLAN_WIDE_TEXT[kind])) return null;
+  const body = assigned.length === 1
+    ? `${assigned[0][kind]}.`
+    : assigned.map(design => `${design.who} (${design.id}): ${design[kind]}.`).join(' ');
+  const cutoff = displayedHiredOnOrAfter(config, kind);
+  const noneKey = kind === 'core' ? 'coreIsNone' : 'matchIsNone';
+  const paysSomeone = !assigned.every(design => design[noneKey] || design[kind] === 'Not recorded');
+  return cutoff && paysSomeone ? `${body} Applies only to employees hired on or after ${cutoff}.` : body;
+};
+
+export const derivePlanSummary = (config: Record<string, any> | null): PlanSummary | null => {
+  const page = pagePlanSummary(config);
+  const assigned = describeAssignedDesigns(config);
+  if (!assigned || !config) return page;
+  // A design with no block of its own pays the page's formula, so state that formula.
+  return {
+    core: assignedBenefitSummary(config, assigned, 'core') ?? page?.core ?? 'Formula not recorded.',
+    match: assignedBenefitSummary(config, assigned, 'match') ?? page?.match ?? 'Formula not recorded.',
+  };
+};
+
+const pagePlanSummary = (config: Record<string, any> | null): PlanSummary | null => {
   const coreCutoff = displayedHiredOnOrAfter(config, 'core');
   const matchCutoff = displayedHiredOnOrAfter(config, 'match');
   const dc = config?.dc_plan;

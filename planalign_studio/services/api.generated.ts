@@ -3433,6 +3433,20 @@ export interface components {
             type: "excel" | "yaml" | "duckdb" | "json" | "text" | "other";
         };
         /**
+         * AssignedPlanDesignEvidence
+         * @description One assigned plan design in a multi-design (grandfathered) run.
+         */
+        AssignedPlanDesignEvidence: {
+            /** Cohort */
+            cohort: string;
+            /** Core */
+            core: string;
+            /** Match */
+            match: string;
+            /** Plan Design Id */
+            plan_design_id: string;
+        };
+        /**
          * AttributionShare
          * @description Anchor-averaged conditional variance share for one metric and subsystem.
          *
@@ -9721,6 +9735,8 @@ export interface components {
             evidence: components["schemas"]["ReportEvidence"];
             /** Missing Evidence */
             missing_evidence: components["schemas"]["EvidenceFinding"][];
+            /** Plan Designs */
+            plan_designs?: components["schemas"]["AssignedPlanDesignEvidence"][] | null;
             /**
              * Report Schema Version
              * @default 1.0

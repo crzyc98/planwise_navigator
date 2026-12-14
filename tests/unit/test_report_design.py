@@ -13,6 +13,7 @@ from planalign_api.services.report_design import (
     ENGINE_AUTO_ENROLL_SCOPE,
     NOT_RECORDED,
     _band_percents,
+    describe_assigned_designs,
     describe_plan_design,
 )
 
@@ -415,3 +416,570 @@ def test_dc_plan_status_wins_over_an_engine_section_none():
         "employer_core_contribution": {"status": "none"},
     }
     assert describe_plan_design(config).core != "No core contribution."
+
+
+# --------------------------------------------------------------------------
+# Grandfathered / multi-design reports (#1430)
+# --------------------------------------------------------------------------
+def test_single_design_report_output_is_byte_identical_pinned():
+    """Pin exact single-design ReportPlanDesign output and HTML rendering."""
+    from datetime import datetime, timezone
+
+    from planalign_api.models.report import ReportScenario, ScenarioReport
+    from planalign_api.services.report_render import render_html
+
+    dc_plan = {
+        "eligibility_months": 3,
+        "auto_enroll": True,
+        "auto_enroll_scope": "new_hires_only",
+        "auto_enroll_hire_date_cutoff": "2020-01-01",
+        "default_deferral_percent": 3.0,
+        "auto_escalation": True,
+        "escalation_mode": "automatic",
+        "escalation_rate_percent": 1.0,
+        "escalation_cap_percent": 10.0,
+        "match_enabled": True,
+        "match_status": "deferral_based",
+        "match_tiers": [
+            {"employee_min": 0.0, "employee_max": 0.03, "match_rate": 1.0},
+            {"employee_min": 0.03, "employee_max": 0.05, "match_rate": 0.5},
+        ],
+        "match_cap_percent": 0.04,
+        "match_min_hours_annual": 1000,
+        "match_require_year_end_active": True,
+        "core_enabled": True,
+        "core_status": "flat",
+        "core_contribution_rate_percent": 2.0,
+    }
+    design = describe_plan_design({"dc_plan": dc_plan})
+    assert design.model_dump() == {
+        "eligibility": "Eligible to defer after 3 months of service.",
+        "auto_enrollment": (
+            "In the first plan year, eligible employees hired on or after 2020-01-01 "
+            "who are not yet enrolled are auto-enrolled at 3% of pay; after that, "
+            "only each year's new hires are. Employees may opt out."
+        ),
+        "escalation": "Deferrals rise 1% a year, up to 10% of pay.",
+        "match": (
+            "100% of the first 3%, then 50% of the next 2% deferred (up to 4% of pay). "
+            "Requires 1,000 hours in the year and employment on the last day of the year."
+        ),
+        "core": "2% of pay, whether or not the employee defers.",
+    }
+    # Empty rules or single-design assignment stay on the identical single-design path.
+    assert describe_assigned_designs({"dc_plan": dc_plan}) is None
+    assert (
+        describe_plan_design(
+            {
+                "dc_plan": dc_plan,
+                "plan_design_assignment": {
+                    "default_plan_design_id": "only",
+                    "rules": [],
+                },
+            }
+        )
+        == design
+    )
+    assert (
+        describe_plan_design(
+            {
+                "dc_plan": dc_plan,
+                "plan_design_assignment": {
+                    "default_plan_design_id": "only",
+                    "rules": [{"cutoff": "2018-01-01", "plan_design_id": "only"}],
+                },
+            }
+        )
+        == design
+    )
+    report = ScenarioReport(
+        title="Plan design and employer cost: Baseline",
+        generated_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        anchor_scenario_id="s1",
+        scenarios=[
+            ReportScenario(
+                scenario_id="s1",
+                name="Baseline",
+                is_anchor=True,
+                missing_reason="Not run yet.",
+                design=design,
+            )
+        ],
+    )
+    html = render_html(report)
+    assert (
+        "<td>100% of the first 3%, then 50% of the next 2% deferred (up to 4% of pay). "
+        "Requires 1,000 hours in the year and employment on the last day of the year.</td>"
+        in html
+    )
+    assert "<td>2% of pay, whether or not the employee defers.</td>" in html
+
+
+def test_grandfathered_two_design_report_describes_each_design_and_none():
+    config = {
+        "dc_plan": {
+            "eligibility_months": 3,
+            "auto_enroll": False,
+            "auto_escalation": False,
+            "match_enabled": True,
+            "core_enabled": True,
+            "match_min_hours_annual": 1000,
+        },
+        "plan_design_assignment": {
+            "default_plan_design_id": "existing_employees",
+            "rules": [
+                {
+                    "type": "hire_date_cutoff",
+                    "cutoff": "2018-01-01",
+                    "plan_design_id": "new_hires",
+                }
+            ],
+        },
+        "plan_design_parameters": {
+            "existing_employees": {
+                "match": {
+                    "family": "deferral_based",
+                    "cap_percent": 0.04,
+                    "tiers": [
+                        {"employee_min": 0.0, "employee_max": 0.03, "match_rate": 1.0},
+                        {"employee_min": 0.03, "employee_max": 0.05, "match_rate": 0.5},
+                    ],
+                },
+                "employer_core": {
+                    "family": "flat",
+                    "contribution_rate": 0.03,
+                    "integration_enabled": False,
+                },
+            },
+            "new_hires": {
+                "match": {"family": "none"},
+                "employer_core": {"family": "none"},
+            },
+        },
+    }
+    design = describe_plan_design(config)
+    assert design.match == (
+        "Hired before 2018-01-01 (existing_employees): 100% of the first 3%, "
+        "then 50% of the next 2% deferred (up to 4% of pay). "
+        "Hired on or after 2018-01-01 (new_hires): No match. "
+        "Requires 1,000 hours in the year."
+    )
+    assert design.core == (
+        "Hired before 2018-01-01 (existing_employees): 3% of pay, whether or not "
+        "the employee defers. "
+        "Hired on or after 2018-01-01 (new_hires): No core contribution."
+    )
+    assert not re.search(r"(?<![\d.])0%", design.match)
+    assert not re.search(r"(?<![\d.])0%", design.core)
+
+
+def test_grandfathered_report_supports_three_designs_and_engine_units_without_dc_plan():
+    config = {
+        "plan_design_assignment": {
+            "default_plan_design_id": "legacy",
+            "rules": [
+                {"cutoff": "2022-01-01", "plan_design_id": "newest"},
+                {"cutoff": "2018-01-01", "plan_design_id": "mid"},
+            ],
+        },
+        "plan_design_parameters": {
+            "legacy": {
+                "match": {"family": "none"},
+                "employer_core": {
+                    "family": "graded_by_service",
+                    "graded_schedule": [
+                        {"min_years": 0, "max_years": 5, "rate": 0.025},
+                        {"min_years": 5, "max_years": None, "rate": 0.05},
+                    ],
+                    "integration_enabled": False,
+                },
+            },
+            "mid": {
+                "match": {
+                    "family": "graded_by_service",
+                    "graded_schedule": [
+                        {
+                            "min_value": 0,
+                            "max_value": None,
+                            "match_rate": 0.5,
+                            "max_deferral_pct": 0.06,
+                        }
+                    ],
+                },
+                "employer_core": {
+                    "family": "points_based",
+                    "points_min_service_years": 2,
+                    "points_pre_service_rate": 1.5,
+                    "points_schedule": [
+                        {"min_points": 0, "max_points": 50, "rate": 3.0},
+                        {"min_points": 50, "max_points": None, "rate": 5.0},
+                    ],
+                    "integration_enabled": True,
+                    "integration_level_mode": "ss_wage_base",
+                    "integration_disparity_rate": 0.02,
+                },
+            },
+            "newest": {
+                "match": {
+                    "family": "deferral_based",
+                    "cap_percent": 0.04,
+                    "tiers": [
+                        {"employee_min": 0.0, "employee_max": 0.04, "match_rate": 1.0}
+                    ],
+                },
+                "employer_core": {"family": "none"},
+            },
+        },
+    }
+    design = describe_plan_design(config)
+    assert "Hired before 2018-01-01 (legacy): No match." in design.match
+    assert (
+        "Hired 2018-01-01 to before 2022-01-01 (mid): "
+        "By years of service. 0+ years: 50% of up to 6% deferred."
+    ) in design.match
+    assert (
+        "Hired on or after 2022-01-01 (newest): 100% of the first 4% deferred "
+        "(up to 4% of pay)."
+    ) in design.match
+    assert (
+        "Hired before 2018-01-01 (legacy): By years of service: 2.5% (0–5 years), "
+        "5% (5+ years), whether or not the employee defers."
+    ) in design.core
+    assert (
+        "Hired 2018-01-01 to before 2022-01-01 (mid): By points (age plus years of "
+        "service): 1.5% until 2 years of service, then 3% (0–50 points), "
+        "5% (50+ points), plus 2% of pay above the Social Security wage base, "
+        "whether or not the employee defers."
+    ) in design.core
+    assert "Hired on or after 2022-01-01 (newest): No core contribution." in design.core
+
+
+def test_grandfathered_report_respects_run_wide_off_switches():
+    base = {
+        "plan_design_assignment": {
+            "default_plan_design_id": "existing",
+            "rules": [{"cutoff": "2018-01-01", "plan_design_id": "new_hires"}],
+        },
+        "plan_design_parameters": {
+            "existing": {
+                "match": {
+                    "family": "deferral_based",
+                    "cap_percent": 0.04,
+                    "tiers": [
+                        {"employee_min": 0.0, "employee_max": 0.04, "match_rate": 1.0}
+                    ],
+                },
+                "employer_core": {
+                    "family": "flat",
+                    "contribution_rate": 0.03,
+                    "integration_enabled": False,
+                },
+            },
+            "new_hires": {
+                "match": {"family": "none"},
+                "employer_core": {
+                    "family": "flat",
+                    "contribution_rate": 0.05,
+                    "integration_enabled": False,
+                },
+            },
+        },
+    }
+    dc_none = describe_plan_design(
+        {**base, "dc_plan": {"core_status": "none", "match_status": "none"}}
+    )
+    assert dc_none.core == "No core contribution."
+    assert dc_none.match == "No employer match."
+
+    engine_none = describe_plan_design(
+        {
+            **base,
+            "employer_core_contribution": {"status": "none"},
+            "employer_match": {"employer_match_status": "none"},
+        }
+    )
+    assert engine_none.core == "No core contribution."
+    assert engine_none.match == "No employer match."
+    assigned = describe_assigned_designs(
+        {**base, "dc_plan": {"core_status": "none", "match_enabled": False}}
+    )
+    assert assigned is not None
+    assert all(
+        item.core == "No core contribution (off for everyone)." for item in assigned
+    )
+    assert all(item.match == "No match (off for everyone)." for item in assigned)
+
+
+def _load_shared_description_cases() -> list[dict[str, Any]]:
+    import json
+
+    path = ROOT / "tests/fixtures/plan_design_descriptions/cases.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "case",
+    _load_shared_description_cases(),
+    ids=lambda item: item["name"],
+)
+def test_shared_plan_design_description_fixture(case: dict[str, Any]) -> None:
+    assigned = describe_assigned_designs(case["config"])
+    assert assigned is not None
+    expected = []
+    for item in case["expected"]:
+        match = NOT_RECORDED if item["match"] == "Not recorded" else f"{item['match']}."
+        if item["core"] == "Not recorded":
+            core = NOT_RECORDED
+        elif item["core_is_none"]:
+            core = f"{item['core']}."
+        else:
+            core = f"{item['core']}, whether or not the employee defers."
+        expected.append(
+            {
+                "plan_design_id": item["id"],
+                "cohort": item["who"],
+                "match": match,
+                "core": core,
+                "match_is_none": item["match_is_none"],
+                "core_is_none": item["core_is_none"],
+            }
+        )
+    assert [
+        {
+            "plan_design_id": d.plan_design_id,
+            "cohort": d.cohort,
+            "match": d.match,
+            "core": d.core,
+            "match_is_none": d.match_is_none,
+            "core_is_none": d.core_is_none,
+        }
+        for d in assigned
+    ] == expected
+
+
+def test_single_assigned_design_with_parameters_describes_resolved_block() -> None:
+    config = {
+        "dc_plan": {
+            "eligibility_months": 3,
+            "auto_enroll": False,
+            "auto_escalation": False,
+            "match_enabled": True,
+            "match_status": "deferral_based",
+            "match_tiers": [
+                {"employee_min": 0.0, "employee_max": 0.06, "match_rate": 0.5}
+            ],
+            "match_cap_percent": 0.03,
+            "match_min_hours_annual": 1000,
+            "core_enabled": True,
+            "core_status": "flat",
+            "core_contribution_rate_percent": 2.0,
+            "core_integration_enabled": True,
+            "core_integration_level_mode": "ss_wage_base",
+            "core_integration_disparity_rate_percent": 3.0,
+            "core_min_hours_annual": 1000,
+        },
+        "plan_design_assignment": {"default_plan_design_id": "only", "rules": []},
+        "plan_design_parameters": {
+            "only": {
+                "match": {"family": "none"},
+                "employer_core": {"family": "flat", "contribution_rate": 0.04},
+            }
+        },
+    }
+    design = describe_plan_design(config)
+    assert design.match == "No match."
+    assert design.core == (
+        "4% of pay, plus 3% of pay above the Social Security wage base, "
+        "whether or not the employee defers. Requires 1,000 hours in the year."
+    )
+
+
+def test_assigned_design_fallback_does_not_duplicate_hire_date_or_conditions() -> None:
+    config = {
+        "dc_plan": {
+            "match_enabled": True,
+            "match_status": "deferral_based",
+            "match_tiers": [
+                {"employee_min": 0.0, "employee_max": 0.04, "match_rate": 1.0}
+            ],
+            "match_cap_percent": 0.04,
+            "match_hired_on_or_after": "2015-01-01",
+            "match_min_hours_annual": 1000,
+            "core_enabled": True,
+            "core_status": "flat",
+            "core_contribution_rate_percent": 2.0,
+            "core_hired_on_or_after": "2014-01-01",
+            "core_min_hours_annual": 1000,
+        },
+        "plan_design_assignment": {
+            "default_plan_design_id": "existing",
+            "rules": [{"cutoff": "2020-01-01", "plan_design_id": "new_hires"}],
+        },
+        "plan_design_parameters": {
+            "existing": {},
+            "new_hires": {
+                "match": {"family": "none"},
+                "employer_core": {"family": "none"},
+            },
+        },
+    }
+    design = describe_plan_design(config)
+    assert design.match.count("Requires 1,000 hours in the year.") == 1
+    assert (
+        design.match.count("Applies only to employees hired on or after 2015-01-01.")
+        == 1
+    )
+    assert design.core.count("Requires 1,000 hours in the year.") == 1
+    assert (
+        design.core.count("Applies only to employees hired on or after 2014-01-01.")
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_config",
+    [
+        {
+            "plan_design_assignment": {
+                "default_plan_design_id": "a",
+                "rules": [{"cutoff": "2020-01-01", "plan_design_id": "b"}],
+            },
+            "plan_design_parameters": {
+                "a": {
+                    "match": {"family": "deferral_based", "tiers": [None]},
+                    "employer_core": {
+                        "family": "points_based",
+                        "points_schedule": [None],
+                    },
+                },
+                "b": {
+                    "match": {"family": "graded_by_service", "graded_schedule": 1},
+                    "employer_core": {"family": "age_banded", "age_schedule": "bad"},
+                },
+            },
+        },
+        {
+            "plan_design_assignment": {
+                "default_plan_design_id": "a",
+                "rules": [{"cutoff": "2020-01-01", "plan_design_id": "b"}],
+            },
+            "plan_design_parameters": {
+                "a": {
+                    "match": {
+                        "family": "deferral_based",
+                        "tiers": [
+                            {
+                                "employee_min": 0,
+                                "employee_max": 0.05,
+                                "match_rate": "5%",
+                            }
+                        ],
+                    },
+                    "employer_core": {"family": "flat", "contribution_rate": "5%"},
+                },
+                "b": {
+                    "match": {"family": "tenure_graded", "tenure_graded_bands": [None]},
+                    "employer_core": {
+                        "family": "flat",
+                        "contribution_rate": 0.03,
+                        "integration_enabled": True,
+                        "integration_disparity_rate": "2%",
+                    },
+                },
+            },
+        },
+        {
+            "plan_design_assignment": {
+                "default_plan_design_id": "a",
+                "rules": [
+                    {"cutoff": None, "plan_design_id": "b"},
+                    {"cutoff": "not-a-date", "plan_design_id": "c"},
+                ],
+            },
+            "plan_design_parameters": ["not", "a", "mapping"],
+        },
+        {
+            "plan_design_assignment": {
+                "default_plan_design_id": "a",
+                "rules": [{"cutoff": "2020-01-01", "plan_design_id": "missing"}],
+            },
+            "plan_design_parameters": {
+                "a": {
+                    "match": {"family": "none"},
+                    "employer_core": {"family": "none"},
+                }
+            },
+        },
+    ],
+)
+def test_malformed_plan_design_configs_do_not_crash_and_report_not_recorded(
+    bad_config: dict[str, Any],
+) -> None:
+    design = describe_plan_design(bad_config)
+    assert "Not recorded" in design.match or "Not recorded" in design.core
+
+
+# --- single-design wording must follow what the engine applies (#1430 review) ---
+
+
+def test_non_whole_settings_are_truncated_like_the_engine_export():
+    """The export applies `int()`, so 1.5 years is 1 year, not a dropped rule."""
+    design = describe_plan_design(
+        {
+            "dc_plan": {
+                "eligibility_months": 1.5,
+                "auto_escalation": True,
+                "escalation_delay_years": 1.5,
+                "match_enabled": True,
+                "match_tiers": [
+                    {"employee_min": 0, "employee_max": 0.06, "match_rate": 0.5}
+                ],
+                "match_min_tenure_years": 1.5,
+                "core_enabled": True,
+                "core_contribution_rate_percent": 3,
+                "core_min_hours_annual": 1000.5,
+            }
+        }
+    )
+    assert design.eligibility == "Eligible to defer after 1 month of service."
+    assert "starting 1 year after enrollment" in design.escalation
+    assert design.match.endswith("Requires 1 year of service.")
+    assert design.core.endswith("Requires 1,000 hours in the year.")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"core_integration_enabled": 1, "core_integration_disparity_rate": 0.03},
+        {
+            "core_integration_enabled": True,
+            "core_integration_disparity_rate_percent": None,
+        },
+    ],
+)
+def test_integration_that_is_on_is_never_silently_dropped(fields: dict[str, Any]):
+    design = describe_plan_design(
+        {
+            "dc_plan": {
+                "core_enabled": True,
+                "core_contribution_rate_percent": 3,
+                **fields,
+            }
+        }
+    )
+    assert "pay above the Social Security wage base" in design.core
+
+
+def test_a_tenure_band_with_no_tiers_is_not_stated_as_a_formula():
+    """Such a run fails once an eligible employee is in the band, so say nothing."""
+    design = describe_plan_design(
+        {
+            "dc_plan": {
+                "match_enabled": True,
+                "match_status": "tenure_graded",
+                "match_cap_percent": 0.04,
+                "tenure_graded_bands": [{"min_years": 0, "max_years": 2, "tiers": []}],
+            }
+        }
+    )
+    assert design.match == NOT_RECORDED

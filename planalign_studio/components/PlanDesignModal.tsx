@@ -7,7 +7,8 @@
  */
 
 import React, { useEffect, useCallback } from 'react';
-import { X, ShieldCheck, Zap, Settings, TrendingUp, Clock, CheckCircle, XCircle } from 'lucide-react';
+import { X, ShieldCheck, Zap, Settings, TrendingUp, Clock, CheckCircle, XCircle, Users } from 'lucide-react';
+import { describeAssignedDesigns } from './planDesignDescriptions';
 import { contributionOff, displayedHiredOnOrAfter } from './planDesignLimits';
 
 interface PlanDesignModalProps {
@@ -67,8 +68,10 @@ export function formatMatchMode(mode: string | undefined): string {
     case 'deferral_based': return 'Deferral-Based';
     case 'graded_by_service': return 'Graded by Service';
     case 'tenure_based': return 'Tenure-Based';
+    case 'tenure_graded': return 'Tenure-Graded';
     case 'points_based': return 'Points-Based';
     case 'age_banded': return 'Age-Banded';
+    case 'none': return 'No match';
     default: return mode || '--';
   }
 }
@@ -78,6 +81,8 @@ export function formatCoreType(status: string | undefined): string {
     case 'flat': return 'Flat Rate';
     case 'graded_by_service': return 'Graded by Service';
     case 'points_based': return 'Points-Based';
+    case 'age_banded': return 'Age-Banded';
+    case 'none': return 'No core contribution';
     default: return status || '--';
   }
 }
@@ -119,6 +124,7 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
   const coreOn = Boolean(dc.core_enabled) && !contributionOff(config ?? {}, 'core');
   const matchHiredOnOrAfter = displayedHiredOnOrAfter(config, 'match');
   const coreHiredOnOrAfter = displayedHiredOnOrAfter(config, 'core');
+  const assignedDesigns = describeAssignedDesigns(config);
 
   return (
     <div
@@ -146,6 +152,38 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
         {/* Content */}
         <div className="overflow-y-auto flex-1 px-6 py-5 space-y-6">
 
+          {/* Grandfathered / Multi-Design Assignment */}
+          {assignedDesigns && (
+            <section>
+              <SectionHeader icon={Users} title={assignedDesigns.length > 1 ? 'Plan Designs (Grandfathered)' : 'Assigned Plan Design'} />
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="min-w-full text-xs">
+                  <thead className="bg-surface-subtle text-left text-ink-muted">
+                    <tr>
+                      <th className="p-2 font-medium">Employees</th>
+                      <th className="p-2 font-medium">Design</th>
+                      <th className="p-2 font-medium">Employer Match</th>
+                      <th className="p-2 font-medium">Core Contribution</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {assignedDesigns.map(design => (
+                      <tr key={`${design.who}-${design.id}`} className="border-t border-border align-top">
+                        <td className="p-2 text-ink">{design.who}</td>
+                        <td className="p-2 font-mono text-ink">{design.id}</td>
+                        <td className="p-2 text-ink-muted">{design.match}</td>
+                        <td className="p-2 text-ink-muted">{design.core}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-2 text-xs text-ink-muted">
+                The match and core sections below show the formula on the DC Plan page. A group receives it only where this table says so.
+              </p>
+            </section>
+          )}
+
           {/* Auto-Enrollment */}
           <section>
             <SectionHeader icon={Settings} title="Auto-Enrollment">
@@ -169,7 +207,7 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
 
           {/* Employer Match Formula */}
           <section>
-            <SectionHeader icon={Zap} title="Employer Match Formula">
+            <SectionHeader icon={Zap} title={assignedDesigns ? 'Employer Match Formula on the DC Plan page' : 'Employer Match Formula'}>
               <StatusBadge enabled={matchOn} />
             </SectionHeader>
             {!matchOff && (
@@ -260,7 +298,7 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
 
           {/* Employer Core Contribution */}
           <section>
-            <SectionHeader icon={ShieldCheck} title="Employer Core (Non-Elective) Contribution">
+            <SectionHeader icon={ShieldCheck} title={assignedDesigns ? 'Employer Core Contribution on the DC Plan page' : 'Employer Core (Non-Elective) Contribution'}>
               <StatusBadge enabled={coreOn} />
             </SectionHeader>
             {coreOn && (

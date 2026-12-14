@@ -15,6 +15,7 @@ from uuid import UUID
 
 from planalign_api.models.provenance import (
     AnnualWorkforceReconciliation,
+    AssignedPlanDesignEvidence,
     ProvenanceReport,
     ReportDigest,
     ReviewSignOff,
@@ -163,6 +164,21 @@ def _reconciliation_rows(items: list[AnnualWorkforceReconciliation]) -> str:
     return "\n".join(lines)
 
 
+def _plan_designs_markdown(
+    designs: list[AssignedPlanDesignEvidence] | None,
+) -> str:
+    """Extra lines under Plan design for grandfathered runs; '' for single-design runs."""
+    if not designs:
+        return ""
+    lines = ["\n- Assigned plan designs:"]
+    for design in designs:
+        lines.append(
+            f"  - `{design.plan_design_id}` ({design.cohort}) — "
+            f"Match: {design.match} Core: {design.core}"
+        )
+    return "\n".join(lines)
+
+
 def render_markdown(report: ProvenanceReport) -> str:
     e = report.evidence
     missing = (
@@ -219,7 +235,7 @@ def render_markdown(report: ProvenanceReport) -> str:
 
 - Workspace: {e.run.workspace_id}
 - Scenario design: {e.run.scenario_id}
-- Plan design: {e.run.plan_design_id}
+- Plan design: {e.run.plan_design_id}{_plan_designs_markdown(report.plan_designs)}
 - Simulation years: {e.run.intended_start_year}–{e.run.intended_end_year}
 - Completed years: {', '.join(map(str, e.run.completed_years)) or 'None'}
 - Started: {e.timing.started_at}

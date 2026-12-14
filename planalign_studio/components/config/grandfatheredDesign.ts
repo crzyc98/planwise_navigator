@@ -1,6 +1,6 @@
 // Two plan designs in one simulation, split by a hire-date cutoff (#646). Emits the
 // engine's `plan_design_assignment` and `plan_design_parameters` (docs/plan_design_assignment.md).
-import { designParameters, formulaFromDesign, pickFormula, sameSettings, sharedParameters } from './designParameters';
+import { designParameters, formulaFromDesign, pickFormula, sameBenefit, sameSettings, sharedParameters } from './designParameters';
 import { CORE_FORMULA_KEYS, MATCH_FORMULA_KEYS } from './types';
 import type { DesignFormula, FormData, GrandfatheredDesignForm } from './types';
 
@@ -19,6 +19,8 @@ export function newGrandfatheredDesign(form: FormData): GrandfatheredDesignForm 
     cutoff: `${Number(form.startYear)}-01-01`,
     existingDesignId: DEFAULT_EXISTING_DESIGN_ID,
     newHireDesignId: DEFAULT_NEW_HIRE_DESIGN_ID,
+    existingNoMatch: false,
+    existingNoCore: false,
     changeMatch: true,
     changeCore: false,
     newHireFormula: pickFormula(form),
@@ -28,6 +30,15 @@ export function newGrandfatheredDesign(form: FormData): GrandfatheredDesignForm 
 
 const pick = (formula: DesignFormula, keys: readonly (keyof DesignFormula)[]): Partial<DesignFormula> =>
   Object.fromEntries(keys.map(key => [key, formula[key]]));
+
+/** The existing-employee formula: plan-wide formulas unless match or core is dropped for existing employees. */
+export function existingFormula(form: FormData, design: GrandfatheredDesignForm): DesignFormula {
+  return {
+    ...pickFormula(form),
+    ...(design.existingNoMatch ? { dcMatchMode: 'none' } : {}),
+    ...(design.existingNoCore ? { dcCoreStatus: 'none' } : {}),
+  };
+}
 
 /** The new-hire formula: plan-wide formulas with only the chosen parts replaced. */
 export function newHireFormula(form: FormData, design: GrandfatheredDesignForm): DesignFormula {
@@ -53,7 +64,7 @@ export function grandfatheredDesignPayload(form: FormData): Json {
       rules: [{ type: 'hire_date_cutoff', cutoff: design.cutoff, plan_design_id: design.newHireDesignId }],
     },
     plan_design_parameters: {
-      [design.existingDesignId]: designParameters(form),
+      [design.existingDesignId]: designParameters(form, existingFormula(form, design)),
       [design.newHireDesignId]: designParameters(form, newHireFormula(form, design)),
     },
   };
@@ -100,10 +111,22 @@ function savedSplit(config: Json): SavedSplit | null {
   return split as SavedSplit;
 }
 
+function sameDesign(left: Json, right: Json): boolean {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  for (const key of keys) {
+    const equal = key === 'match' || key === 'employer_core'
+      ? sameBenefit(left[key], right[key])
+      : sameSettings(left[key], right[key]);
+    if (!equal) return false;
+  }
+  return true;
+}
+
 /**
  * Load a saved setup into the editor. Returns null, leaving the saved designs
- * untouched on save, unless the existing-employee design is exactly what the
- * DC Plan page shows and the designs differ only in match or core.
+ * untouched on save, unless the existing-employee design matches the DC Plan
+ * page (or drops match/core with `family: "none"`) and the designs differ only
+ * in match or core.
  */
 export function grandfatheredDesignFromConfig(config: Json, form: FormData): GrandfatheredDesignForm | null {
   const split = savedSplit(config);
@@ -112,17 +135,24 @@ export function grandfatheredDesignFromConfig(config: Json, form: FormData): Gra
   const existing = asJson(parameters[split.existingId]);
   const newHire = asJson(parameters[split.newHireId]);
   const formula = formulaFromDesign(newHire, form);
-  if (!formula || !sameSettings(existing, designParameters(form))) return null;
-  const shared = sharedParameters(form);
-  if (Object.keys(shared).some(key => !sameSettings(newHire[key], shared[key]))) return null;
-  return {
+  if (!formula) return null;
+  const page = designParameters(form);
+  const existingNoMatch = form.dcMatchMode !== 'none' && asJson(existing.match).family === 'none';
+  const existingNoCore = form.dcCoreStatus !== 'none' && asJson(existing.employer_core).family === 'none';
+  const draft: GrandfatheredDesignForm = {
     enabled: true,
     cutoff: split.cutoff,
     existingDesignId: split.existingId,
     newHireDesignId: split.newHireId,
-    changeMatch: !sameSettings(newHire.match, existing.match),
-    changeCore: !sameSettings(newHire.employer_core, existing.employer_core),
+    existingNoMatch,
+    existingNoCore,
+    changeMatch: !sameBenefit(newHire.match, page.match),
+    changeCore: !sameBenefit(newHire.employer_core, page.employer_core),
     newHireFormula: formula,
     savedActive: true,
   };
+  if (!sameDesign(existing, designParameters(form, existingFormula(form, draft)))) return null;
+  const shared = sharedParameters(form);
+  if (Object.keys(shared).some(key => !sameSettings(newHire[key], shared[key]))) return null;
+  return draft;
 }

@@ -19,4 +19,6 @@ export interface FormulaFieldsProps {
   idPrefix?: string;
   /** Plan-wide eligibility rules, shown only with the plan-wide formula. */
   eligibility?: React.ReactNode;
+  /** Allow choosing `none` ("No match" / "No core contribution") for a per-design formula. */
+  allowNone?: boolean;
 }

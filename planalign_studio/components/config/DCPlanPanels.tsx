@@ -183,6 +183,7 @@ export function tierSummary(tiers: MatchTier[]): string {
 
 export function matchSummary(form: FormData, config: Config): string {
   if (!form.dcMatchEnabled) return 'Disabled; saved formula and eligibility settings retained.';
+  if (form.dcMatchMode === 'none') return 'No match (off for everyone).';
   let schedule: string;
   switch (form.dcMatchMode) {
     case 'deferral_based': schedule = tierSummary(form.dcMatchTiers); break;
@@ -195,6 +196,7 @@ export function matchSummary(form: FormData, config: Config): string {
 
 export function coreSummary(form: FormData, config: Config = {}): string {
   if (!form.dcCoreEnabled) return 'Disabled; saved schedules and eligibility settings retained.';
+  if (form.dcCoreStatus === 'none') return 'No core contribution (off for everyone).';
   let schedule: string;
   switch (form.dcCoreStatus) {
     case 'flat': schedule = `${form.dcCoreContributionRate}% of eligible compensation`; break;

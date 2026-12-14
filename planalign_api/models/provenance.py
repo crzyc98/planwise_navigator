@@ -324,6 +324,19 @@ class RunProvenanceManifest(StrictModel):
         return self
 
 
+class AssignedPlanDesignEvidence(StrictModel):
+    """One assigned plan design in a multi-design (grandfathered) run."""
+
+    plan_design_id: str
+    cohort: str
+    match: str
+    core: str
+
+    _text_safe = field_validator("plan_design_id", "cohort", "match", "core")(
+        _safe_text
+    )
+
+
 class ReportEvidence(StrictModel):
     run: RunIdentityEvidence
     timing: ExecutionTimingEvidence
@@ -365,6 +378,12 @@ class ProvenanceReport(StrictModel):
     evidence: ReportEvidence
     missing_evidence: list[EvidenceFinding] = Field(default_factory=list)
     verification_disposition: Literal["fully_verified", "incomplete", "unverifiable"]
+    # #1430: rendered alongside hashed evidence (not inside ReportEvidence) so
+    # prose wording never perturbs the canonical digest; omitted unless the run assigns
+    # designs by rule or has a `plan_design_parameters` block for its design.
+    plan_designs: list[AssignedPlanDesignEvidence] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     digest: ReportDigest
     sign_off: ReviewSignOff
 

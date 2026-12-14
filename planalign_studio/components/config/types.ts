@@ -353,6 +353,9 @@ export interface GrandfatheredDesignForm {
   cutoff: string;
   existingDesignId: string;
   newHireDesignId: string;
+  /** Drop employer match / core contribution for existing employees while keeping it enabled for new hires. */
+  existingNoMatch: boolean;
+  existingNoCore: boolean;
   changeMatch: boolean;
   changeCore: boolean;
   newHireFormula: DesignFormula;

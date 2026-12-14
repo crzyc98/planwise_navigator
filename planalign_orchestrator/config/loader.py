@@ -58,7 +58,7 @@ from .plan_design import (
 )
 
 
-def _core_integration_config(core: Any, dc_plan: Any) -> Optional[Dict[str, Any]]:
+def core_integration_config(core: Any, dc_plan: Any) -> Optional[Dict[str, Any]]:
     """Return the configured integration shape, favoring an explicit Studio payload."""
     if isinstance(dc_plan, dict) and "core_integration_enabled" in dc_plan:
         rate = dc_plan.get("core_contribution_rate")
@@ -93,7 +93,7 @@ def _validate_core_points_min_service(core: Any, dc_plan: Any) -> None:
         )
 
 
-def _inherit_points_min_service(
+def inherit_points_min_service(
     core_payload: Dict[str, Any], inherited_core: Dict[str, Any]
 ) -> None:
     """Carry a global points-core service minimum into a points design."""
@@ -152,7 +152,7 @@ _CORE_SCHEDULE_FIELDS = {
 }
 
 
-def _resolve_design_core_payload(
+def resolve_design_core_payload(
     core_payload: Dict[str, Any],
     core_family: str,
     inherited_core: Dict[str, Any],
@@ -173,7 +173,7 @@ def _resolve_design_core_payload(
         schedule_field, schedule = inherited_schedule
         if not core_payload.get(schedule_field):
             core_payload[schedule_field] = schedule
-    _inherit_points_min_service(core_payload, inherited_core)
+    inherit_points_min_service(core_payload, inherited_core)
     core_payload["integration_enabled"] = (
         core_payload.get("integration_enabled")
         if core_payload.get("integration_enabled") is not None
@@ -321,7 +321,7 @@ class SimulationConfig(BaseModel):
         _validate_core_points_min_service(core, dc_plan)
         validate_core_hired_on_or_after(core, dc_plan)
         validate_match_hired_on_or_after(self.employer_match, dc_plan)
-        integration_core = _core_integration_config(core, dc_plan)
+        integration_core = core_integration_config(core, dc_plan)
         if integration_core is not None:
             validate_core_integration(
                 integration_core,
@@ -399,7 +399,7 @@ class SimulationConfig(BaseModel):
             match_template = str(dc_plan.get("match_template", match_template))
         core = getattr(self, "employer_core_contribution", None)
         core = core if isinstance(core, dict) else {}
-        inherited_core = _core_integration_config(core, dc_plan) or core
+        inherited_core = core_integration_config(core, dc_plan) or core
         core_family = str(inherited_core.get("status", "flat"))
         if core_family == "none":
             core_family = "flat"
@@ -413,7 +413,7 @@ class SimulationConfig(BaseModel):
                 match_payload["match_template"] = (
                     match_payload.get("match_template") or match_template
                 )
-            _resolve_design_core_payload(
+            resolve_design_core_payload(
                 design_payload["employer_core"],
                 core_family,
                 inherited_core,

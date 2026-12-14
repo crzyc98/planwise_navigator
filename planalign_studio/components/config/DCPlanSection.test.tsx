@@ -1036,6 +1036,7 @@ describe('grandfathered plan design panel', () => {
     const html = render();
     expect(html).toContain('id="dcplan-grandfather-panel"');
     expect(html).toContain('Off. Everyone uses the plan on this page.');
+    expect(html).not.toContain('Employees hired before the cutoff keep the plan on this page.');
     expect(html).toContain('Not the same as Cost Comparison.');
     expect(html).not.toContain('dcplan-newhire-match-mode');
     expect(html).not.toContain('Who gets which design');
@@ -1049,6 +1050,12 @@ describe('grandfathered plan design panel', () => {
 
   it('shows the cutoff, both match editors and the cohort preview when on', () => {
     enable();
+    const initialHtml = render();
+    expect(initialHtml).toContain('Make the existing-employee and new-hire designs differ');
+    state.formData.dcGrandfather!.newHireFormula = {
+      ...state.formData.dcGrandfather!.newHireFormula,
+      dcMatchTiers: [{ deferralMin: 0, deferralMax: 6, matchRate: 50 }],
+    };
     const html = render();
     expect(html).toContain('id="dcplan-grandfather-cutoff"');
     expect(html).toContain('value="2015-01-01"');
@@ -1110,6 +1117,72 @@ describe('grandfathered plan design panel', () => {
     expect(html).toContain('Hired on or after 2026-01-01');
     expect(html).toContain('No core contribution');
     expect(html).toContain('No employer match');
+  });
+
+  it('offers none for either design and hides rate/tier/integration inputs when set to none', () => {
+    enable();
+    state.formData.dcGrandfather = {
+      ...state.formData.dcGrandfather!,
+      existingNoCore: true,
+      changeMatch: true,
+      changeCore: true,
+      newHireFormula: {
+        ...state.formData.dcGrandfather!.newHireFormula,
+        dcMatchMode: 'none',
+        dcCoreStatus: 'none',
+      },
+    };
+    const html = render();
+    expect(html).toContain('id="dcplan-grandfather-existing-no-match"');
+    expect(html).toContain('id="dcplan-grandfather-existing-no-core"');
+    expect(html).toMatch(/employees hired before .* receive no core contribution\. The core contribution for employees hired on or after .* is set under Grandfathered plan design below\./);
+    expect(html).toContain('<option value="none" selected="">No match</option>');
+    expect(html).toContain('<option value="none" selected="">No core contribution</option>');
+    // New-hire match/core editors hide template, tiers, flat rate, and integration when set to none.
+    const grandfatherHtml = html.slice(html.indexOf('id="dcplan-grandfather-panel"'));
+    expect(grandfatherHtml).not.toContain('id="dcplan-newhire-match-template"');
+    expect(grandfatherHtml).not.toContain('Match Tiers (editable)');
+    expect(grandfatherHtml).not.toContain('Social Security Integration');
+    expect(grandfatherHtml).not.toContain('Fix these before saving or running');
+  });
+
+  it('warns inline when loaded assignment rules are out of order and stays quiet when descending', () => {
+    state.config = {
+      plan_design_assignment: {
+        default_plan_design_id: 'a',
+        rules: [
+          { cutoff: '2015-01-01', plan_design_id: 'b' },
+          { cutoff: '2020-01-01', plan_design_id: 'c' },
+        ],
+      },
+    };
+    const outOfOrder = render();
+    expect(outOfOrder).toContain('Assignment rules are out of order — this run will fail');
+    expect(outOfOrder).toContain('newest cutoff date comes first');
+    expect(outOfOrder).toContain('<details id="dcplan-grandfather-panel" open="">');
+
+    state.config = {
+      plan_design_assignment: {
+        default_plan_design_id: 'a',
+        rules: [
+          { cutoff: '2020-01-01', plan_design_id: 'c' },
+          { cutoff: '2015-01-01', plan_design_id: 'b' },
+        ],
+      },
+    };
+    const ordered = render();
+    expect(ordered).not.toContain('Assignment rules are out of order');
+  });
+
+  it('explains run-wide none in new-hire editors and cohort preview', () => {
+    enable();
+    state.formData.dcCoreStatus = 'none';
+    state.formData.dcMatchMode = 'none';
+    state.formData.dcGrandfather = { ...state.formData.dcGrandfather!, changeMatch: true, changeCore: true };
+    const html = render();
+    expect(html).toContain('No match (off for everyone)');
+    expect(html).toContain('No core contribution (off for everyone)');
+    expect(html).toContain('set to none for the whole plan');
   });
 });
 
