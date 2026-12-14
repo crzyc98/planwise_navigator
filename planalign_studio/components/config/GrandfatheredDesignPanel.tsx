@@ -7,7 +7,7 @@ import { MatchFormulaFields } from './MatchFormulaFields';
 import type { FormScope } from './formScope';
 import { hasSavedDesigns, inheritedDesignIds, mergedDesignConfig, newGrandfatheredDesign } from './grandfatheredDesign';
 import { grandfatheredCohortRows } from './grandfatheredDesignSummary';
-import { grandfatheredDesignErrors } from './grandfatheredDesignValidation';
+import { assignmentRuleOrderWarning, grandfatheredDesignErrors } from './grandfatheredDesignValidation';
 import { newHireScope } from './newHireScope';
 import type { FormData, GrandfatheredDesignForm } from './types';
 
@@ -22,10 +22,21 @@ function useDesignUpdate(): Update {
     ? { ...previous, dcGrandfather: { ...previous.dcGrandfather, ...changes } } : previous);
 }
 
+function useSavedDesignConfig(): Record<string, unknown> {
+  const { workspaceConfig, originalConfig, scenarioId } = useConfigContext();
+  return mergedDesignConfig(workspaceConfig, scenarioId ? originalConfig : undefined);
+}
+
 /** Saved designs Studio can't edit here: kept exactly as saved. */
 export function useLockedDesigns(): boolean {
-  const { formData, workspaceConfig, originalConfig, scenarioId } = useConfigContext();
-  return !formData.dcGrandfather && hasSavedDesigns(mergedDesignConfig(workspaceConfig, scenarioId ? originalConfig : undefined));
+  const { formData } = useConfigContext();
+  const savedDesigns = useSavedDesignConfig();
+  return !formData.dcGrandfather && hasSavedDesigns(savedDesigns);
+}
+
+/** Inline warning when saved assignment rules are not in descending cutoff order. */
+export function useRuleOrderWarning(): string | null {
+  return assignmentRuleOrderWarning(useSavedDesignConfig());
 }
 
 export function GrandfatheredDesignControl() {
@@ -83,6 +94,24 @@ function DesignSplitFields({ design, update }: { design: GrandfatheredDesignForm
   </>;
 }
 
+function ExistingDesignNoneChoices({ form, design, update }: { form: FormData; design: GrandfatheredDesignForm; update: Update }) {
+  const choices = [
+    ['existingNoMatch', 'No match', 'dcplan-grandfather-existing-no-match', !form.dcMatchEnabled || form.dcMatchMode === 'none'],
+    ['existingNoCore', 'No core contribution', 'dcplan-grandfather-existing-no-core', !form.dcCoreEnabled || form.dcCoreStatus === 'none'],
+  ] as const;
+  return <fieldset className="sm:col-span-6">
+    <legend className="text-sm font-medium text-ink-muted">Drop a contribution for existing employees (optional)</legend>
+    <div className="mt-2 flex flex-wrap gap-6">
+      {choices.map(([key, label, id, disabled]) => <label key={key} htmlFor={id} className="flex items-center gap-2 text-sm text-ink">
+        <input id={id} type="checkbox" checked={design[key]} disabled={disabled}
+          onChange={event => update({ [key]: event.target.checked })} className="h-4 w-4 text-brand-ink rounded disabled:opacity-50" />
+        {label}
+      </label>)}
+    </div>
+    <p className="mt-1 text-xs text-ink-muted">Leave unchecked to use the formulas set on this page. Check a box to drop that contribution for existing employees while keeping it enabled for new hires.</p>
+  </fieldset>;
+}
+
 function DesignChangeChoices({ design, update }: { design: GrandfatheredDesignForm; update: Update }) {
   const choices = [['changeMatch', 'Employer match'], ['changeCore', 'Employer core contribution']] as const;
   return <fieldset className="sm:col-span-6">
@@ -97,17 +126,20 @@ function DesignChangeChoices({ design, update }: { design: GrandfatheredDesignFo
   </fieldset>;
 }
 
-function NewHireEditor({ kind, scope, active }: { kind: 'match' | 'core'; scope: FormScope; active: boolean }) {
+function NewHireEditor({ kind, scope, enabled, runWideNone }: { kind: 'match' | 'core'; scope: FormScope; enabled: boolean; runWideNone: boolean }) {
   const title = kind === 'match' ? 'New-hire employer match' : 'New-hire employer core contribution';
+  const label = kind === 'match' ? 'match' : 'core contribution';
   return <div className="sm:col-span-6 rounded-lg border border-border p-4">
     <h5 className="text-sm font-semibold text-ink mb-4">{title}</h5>
-    {active
-      ? <div className="grid grid-cols-1 gap-y-6 gap-x-4 sm:grid-cols-6 min-w-0">
-        {kind === 'match'
-          ? <MatchFormulaFields scope={scope} idPrefix="dcplan-newhire" />
-          : <CoreFormulaFields scope={scope} idPrefix="dcplan-newhire" />}
-      </div>
-      : <p className="text-xs text-ink-muted">The employer {kind === 'match' ? 'match' : 'core contribution'} is off for this plan. Turn it on above to set one for new hires.</p>}
+    {runWideNone
+      ? <p className="text-xs text-ink-muted">The employer {label} is set to none for the whole plan, so every design gets {kind === 'match' ? 'no match' : 'no core contribution'}.</p>
+      : enabled
+        ? <div className="grid grid-cols-1 gap-y-6 gap-x-4 sm:grid-cols-6 min-w-0">
+          {kind === 'match'
+            ? <MatchFormulaFields scope={scope} idPrefix="dcplan-newhire" allowNone />
+            : <CoreFormulaFields scope={scope} idPrefix="dcplan-newhire" allowNone />}
+        </div>
+        : <p className="text-xs text-ink-muted">The employer {label} is off for this plan. Turn it on above to set one for new hires.</p>}
   </div>;
 }
 
@@ -142,6 +174,14 @@ function DesignProblems({ form }: { form: FormData }) {
   </div>;
 }
 
+function RuleOrderWarningBanner({ warning }: { warning: string | null }) {
+  if (!warning) return null;
+  return <div role="alert" className="sm:col-span-6 bg-warning-surface border border-warning-border rounded-md p-3">
+    <p className="text-xs font-medium text-warning-ink mb-1">Assignment rules are out of order — this run will fail</p>
+    <p className="text-xs text-warning-ink">{warning}</p>
+  </div>;
+}
+
 function LockedNotice() {
   return <p className="sm:col-span-6 text-sm text-ink-muted">This configuration already defines plan designs in a way this editor can’t show,
     for example more than one cutoff, or designs that differ in more than match and core. Studio keeps them exactly as saved.
@@ -152,16 +192,19 @@ export function GrandfatheredDesignFields() {
   const { formData, setFormData, handleChange, inputProps } = useConfigContext();
   const update = useDesignUpdate();
   const locked = useLockedDesigns();
+  const ruleOrderWarning = useRuleOrderWarning();
   const design = formData.dcGrandfather;
-  if (locked) return <LockedNotice />;
-  if (!design?.enabled) return <Explainer />;
+  if (locked) return <><RuleOrderWarningBanner warning={ruleOrderWarning} /><LockedNotice /></>;
+  if (!design?.enabled) return <><RuleOrderWarningBanner warning={ruleOrderWarning} /><Explainer /></>;
   const scope = newHireScope({ formData, setFormData, handleChange, inputProps });
   return <>
+    <RuleOrderWarningBanner warning={ruleOrderWarning} />
     <Explainer />
     <DesignSplitFields design={design} update={update} />
+    <ExistingDesignNoneChoices form={formData} design={design} update={update} />
     <DesignChangeChoices design={design} update={update} />
-    {design.changeMatch && <NewHireEditor kind="match" scope={scope} active={formData.dcMatchEnabled} />}
-    {design.changeCore && <NewHireEditor kind="core" scope={scope} active={formData.dcCoreEnabled} />}
+    {design.changeMatch && <NewHireEditor kind="match" scope={scope} enabled={formData.dcMatchEnabled} runWideNone={formData.dcMatchMode === 'none'} />}
+    {design.changeCore && <NewHireEditor kind="core" scope={scope} enabled={formData.dcCoreEnabled} runWideNone={formData.dcCoreStatus === 'none'} />}
     <CohortPreview form={formData} design={design} />
     <DesignProblems form={formData} />
   </>;

@@ -22,8 +22,9 @@ export function CoreFormulaControl({ scope }: { scope: FormScope }) {
          </div>;
 }
 
-export function CoreFormulaFields({ scope, idPrefix = 'dcplan', eligibility }: FormulaFieldsProps) {
+export function CoreFormulaFields({ scope, idPrefix = 'dcplan', eligibility, allowNone = false }: FormulaFieldsProps) {
   const { formData, setFormData, handleChange, inputProps } = scope;
+  const showNoneOption = allowNone || formData.dcCoreStatus === 'none';
   return <>
          <p className="sm:col-span-6 text-xs text-ink-muted -mt-4 mb-2">Automatic employer contribution regardless of employee deferral</p>
 
@@ -43,9 +44,18 @@ export function CoreFormulaFields({ scope, idPrefix = 'dcplan', eligibility }: F
                  <option value="graded_by_service">Graded by Service (increases with tenure)</option>
                  <option value="points_based">Points-Based (varies by age + tenure points)</option>
                  <option value="age_banded">Age-Banded (varies by annual age)</option>
-                 {!['flat', 'graded_by_service', 'points_based', 'age_banded'].includes(formData.dcCoreStatus) && <option value={formData.dcCoreStatus}>Saved custom mode: {formData.dcCoreStatus}</option>}
+                 {showNoneOption && <option value="none">No core contribution</option>}
+                 {!['flat', 'graded_by_service', 'points_based', 'age_banded', 'none'].includes(formData.dcCoreStatus) && <option value={formData.dcCoreStatus}>Saved custom mode: {formData.dcCoreStatus}</option>}
                </select>
              </div>
+
+             {formData.dcCoreStatus === 'none' && (
+               <p className="sm:col-span-6 text-xs text-ink-muted">
+                 {allowNone
+                   ? 'Employees in this design receive no core contribution and are recorded as not eligible (never as eligible at 0%).'
+                   : 'Employer core contribution is set to none for the whole plan. No employee receives a core contribution in any design.'}
+               </p>
+             )}
 
              {/* Flat rate input */}
              {formData.dcCoreStatus === 'flat' && (
@@ -325,8 +335,9 @@ export function CoreFormulaFields({ scope, idPrefix = 'dcplan', eligibility }: F
             )}
 
              {/* Social Security integration (permitted disparity, §401(l)).
-                 Rendered for every contribution type: it modifies whichever base
+                 Rendered for every active contribution type: it modifies whichever base
                  rate the schedule above resolved, rather than replacing it. */}
+             {formData.dcCoreStatus !== 'none' && (
              <div className="sm:col-span-6 bg-surface-subtle p-4 rounded-lg border border-border">
                <label className="flex items-center gap-2 text-sm font-medium text-ink-muted">
                  <input
@@ -407,7 +418,8 @@ export function CoreFormulaFields({ scope, idPrefix = 'dcplan', eligibility }: F
                  </div>
                )}
              </div>
-         {eligibility}
+             )}
+         {formData.dcCoreStatus !== 'none' && eligibility}
            </>
          )}
 

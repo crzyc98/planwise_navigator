@@ -66,3 +66,23 @@ def test_turned_off_payload_runs_a_single_design() -> None:
     assert "plan_design_assignment" not in dbt_vars
     assert "plan_design_parameters" not in dbt_vars
     assert dbt_vars["plan_design_id"] == "default"
+
+
+@pytest.mark.parametrize("none_target", [NEW_HIRE_DESIGN, EXISTING_DESIGN])
+def test_studio_per_design_none_payload_is_accepted_by_api_and_engine(
+    none_target: str,
+) -> None:
+    """Exact Studio payload shape ({family: 'none'}) passes StudioConfig and dbt export."""
+    payload = load_studio_payload()
+    payload["plan_design_parameters"][none_target]["match"] = {"family": "none"}
+    payload["plan_design_parameters"][none_target]["employer_core"] = {"family": "none"}
+
+    validated = StudioConfig.model_validate(payload).model_dump(exclude_unset=True)
+    assert validated == payload
+
+    dbt_vars = to_dbt_vars(_config_with(payload))
+    assert not validate_dbt_vars(dbt_vars)
+    exported = dbt_vars["plan_design_parameters"][none_target]
+    assert exported["match"]["family"] == "none"
+    assert exported["employer_core"]["family"] == "none"
+    assert exported["employer_core"]["integration_enabled"] is False

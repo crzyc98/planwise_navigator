@@ -1191,6 +1191,36 @@
         "title": "Artifact",
         "type": "object"
       },
+      "AssignedPlanDesignEvidence": {
+        "additionalProperties": false,
+        "description": "One assigned plan design in a multi-design (grandfathered) run.",
+        "properties": {
+          "cohort": {
+            "title": "Cohort",
+            "type": "string"
+          },
+          "core": {
+            "title": "Core",
+            "type": "string"
+          },
+          "match": {
+            "title": "Match",
+            "type": "string"
+          },
+          "plan_design_id": {
+            "title": "Plan Design Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_design_id",
+          "cohort",
+          "match",
+          "core"
+        ],
+        "title": "AssignedPlanDesignEvidence",
+        "type": "object"
+      },
       "AttributionShare": {
         "description": "Anchor-averaged conditional variance share for one metric and subsystem.\n\n`variance_share` is the average, across `n_anchors` independently pinned\nanchor seeds, of `1 - Var(Y | subsystem seed = anchor) / Var(Y)`. By the law\nof total variance this approximates the first-order Sobol index for the\nsubsystem: the share of outcome variance associated with that subsystem's\ndraw, averaged rather than measured at one arbitrary anchor (#543). It\ncaptures only this subsystem's main effect \u2014 pinning one subsystem's seed\nalso fixes the population later subsystems draw from, so interaction effects\nare not decomposed and shares across subsystems need not sum to 1. This is\nstill not a causal attribution or a full variance decomposition.\n\n`ci_low`/`ci_high` are a paired bootstrap interval: each replicate resamples\nthe paired (baseline, frozen) seed values within every anchor with\nreplacement, recomputes the anchor-averaged share, and the interval is the\n2.5th/97.5th percentile of those replicates. The bootstrap RNG is seeded\ndeterministically from (metric, simulation_year, subsystem), so re-running\nthe same evidence reproduces the same interval.",
         "properties": {
@@ -15082,6 +15112,20 @@
             },
             "title": "Event Counts",
             "type": "array"
+          },
+          "plan_designs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AssignedPlanDesignEvidence"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Designs"
           },
           "random_seed": {
             "anyOf": [

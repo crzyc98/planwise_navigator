@@ -28,6 +28,7 @@ import {
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 import { useChartTheme } from '../hooks/useChartTheme';
 import { PlanDesignModal, formatMatchMode } from './PlanDesignModal';
+import { describeAssignedDesigns } from './planDesignDescriptions';
 import { contributionOff, displayedHiredOnOrAfter } from './planDesignLimits';
 import { LayoutContextType } from './Layout';
 import SelectedComparisonRuns from './SelectedComparisonRuns';
@@ -238,6 +239,22 @@ function loadComparisonPrefs(
 export const derivePlanSummary = (config: Record<string, any> | null) => {
   const coreCutoff = displayedHiredOnOrAfter(config, 'core');
   const matchCutoff = displayedHiredOnOrAfter(config, 'match');
+  const assigned = describeAssignedDesigns(config);
+  if (assigned) {
+    const coreOff = contributionOff(config ?? {}, 'core');
+    const matchOff = contributionOff(config ?? {}, 'match');
+    const coreBody = coreOff
+      ? 'Disabled — this scenario pays no employer core contribution.'
+      : assigned.map(design => `${design.who} (${design.id}): ${design.core}.`).join(' ');
+    const matchBody = matchOff
+      ? 'Disabled — this scenario pays no employer match.'
+      : assigned.map(design => `${design.who} (${design.id}): ${design.match}.`).join(' ');
+    const coreSuffix = !coreOff && coreCutoff && !assigned.every(design => design.coreIsNone)
+      ? ` Applies only to employees hired on or after ${coreCutoff}.` : '';
+    const matchSuffix = !matchOff && matchCutoff && !assigned.every(design => design.matchIsNone)
+      ? ` Applies only to employees hired on or after ${matchCutoff}.` : '';
+    return { core: `${coreBody}${coreSuffix}`, match: `${matchBody}${matchSuffix}` };
+  }
   const dc = config?.dc_plan;
   if (!dc) {
     if (!coreCutoff && !matchCutoff) return null;

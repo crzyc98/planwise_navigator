@@ -25,8 +25,9 @@ export function MatchFormulaControl({ scope }: { scope: FormScope }) {
          </div>;
 }
 
-export function MatchFormulaFields({ scope, idPrefix = 'dcplan', eligibility }: FormulaFieldsProps) {
+export function MatchFormulaFields({ scope, idPrefix = 'dcplan', eligibility, allowNone = false }: FormulaFieldsProps) {
   const { formData, setFormData } = scope;
+  const showNoneOption = allowNone || formData.dcMatchMode === 'none';
   return <>
          <p className="sm:col-span-6 text-xs text-ink-muted -mt-4 mb-2">Configure employer matching contributions on employee deferrals</p>
 
@@ -44,13 +45,17 @@ export function MatchFormulaFields({ scope, idPrefix = 'dcplan', eligibility }: 
              <option value="graded_by_service">Graded by Service (existing service tiers)</option>
              <option value="tenure_graded">Tenure-Graded (multi-tier schedule by years of service)</option>
              <option value="points_based">Points-Based (match varies by age + tenure points)</option>
-             {!['deferral_based', 'graded_by_service', 'tenure_graded', 'points_based'].includes(formData.dcMatchMode) && <option value={formData.dcMatchMode}>Saved custom mode: {formData.dcMatchMode}</option>}
+             {showNoneOption && <option value="none">No match</option>}
+             {!['deferral_based', 'graded_by_service', 'tenure_graded', 'points_based', 'none'].includes(formData.dcMatchMode) && <option value={formData.dcMatchMode}>Saved custom mode: {formData.dcMatchMode}</option>}
            </select>
            <p className="mt-1 text-xs text-ink-muted">
              {formData.dcMatchMode === 'tenure_graded' && 'Each tenure band has its own multi-tier deferral schedule (e.g. 100% on first 2%, 50% on next 6%)'}
              {formData.dcMatchMode === 'points_based' && 'Points = FLOOR(age) + FLOOR(tenure). Higher points = higher match'}
              {formData.dcMatchMode === 'deferral_based' && 'Traditional: match rate varies by employee deferral percentage'}
              {formData.dcMatchMode === 'graded_by_service' && 'Uses existing graded-by-service schedule'}
+             {formData.dcMatchMode === 'none' && (allowNone
+               ? 'Employees in this design receive no match, are recorded as not eligible (never as eligible at 0%), and have no match-seeking or match-response deferral changes.'
+               : 'Employer match is set to none for the whole plan. No employee receives a match in any design.')}
            </p>
          </div>
 
@@ -295,7 +300,7 @@ export function MatchFormulaFields({ scope, idPrefix = 'dcplan', eligibility }: 
            </div>
          )}
          </>)}
-         {eligibility}
+         {formData.dcMatchMode !== 'none' && eligibility}
          </>)}
 
   </>;

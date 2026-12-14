@@ -3433,6 +3433,20 @@ export interface components {
             type: "excel" | "yaml" | "duckdb" | "json" | "text" | "other";
         };
         /**
+         * AssignedPlanDesignEvidence
+         * @description One assigned plan design in a multi-design (grandfathered) run.
+         */
+        AssignedPlanDesignEvidence: {
+            /** Cohort */
+            cohort: string;
+            /** Core */
+            core: string;
+            /** Match */
+            match: string;
+            /** Plan Design Id */
+            plan_design_id: string;
+        };
+        /**
          * AttributionShare
          * @description Anchor-averaged conditional variance share for one metric and subsystem.
          *
@@ -9763,6 +9777,8 @@ export interface components {
             configuration: components["schemas"]["ConfigurationEvidence"];
             /** Event Counts */
             event_counts: components["schemas"]["AnnualEventCount"][];
+            /** Plan Designs */
+            plan_designs?: components["schemas"]["AssignedPlanDesignEvidence"][] | null;
             /** Random Seed */
             random_seed: number | null;
             run: components["schemas"]["RunIdentityEvidence"];

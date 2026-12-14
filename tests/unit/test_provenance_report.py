@@ -157,3 +157,130 @@ def test_archive_normalization_and_match_response_event_are_not_integrity_failur
         or finding.field_path.endswith("event_type")
         for finding in report.missing_evidence
     )
+
+
+def test_single_design_provenance_report_omits_plan_designs_and_stays_byte_identical(
+    tmp_path: Path,
+):
+    build_archive(tmp_path)
+    report = build_provenance_report(tmp_path, RUN_ID)
+    assert report.evidence.plan_designs is None
+    rendered_json = render_json(report)
+    rendered_md = render_markdown(report)
+    assert '"plan_designs"' not in rendered_json
+    assert b'"plan_designs"' not in canonical_payload(report)
+    assert "Assigned plan designs" not in rendered_md
+    assert "- Plan design: plan-a\n- Simulation years: 2025–2025" in rendered_md
+
+
+def test_grandfathered_provenance_report_describes_each_design_and_verifies(
+    tmp_path: Path,
+):
+    run_dir = build_archive(tmp_path)
+    recorder = ProvenanceRecorder(run_dir)
+    manifest = recorder.read()
+    effective = {
+        "simulation": {"start_year": 2025, "end_year": 2025, "random_seed": 7},
+        "plan_design_id": "plan-a",
+        "dc_plan": {"match_enabled": True, "core_enabled": True},
+        "plan_design_assignment": {
+            "default_plan_design_id": "existing_employees",
+            "rules": [
+                {
+                    "type": "hire_date_cutoff",
+                    "cutoff": "2018-01-01",
+                    "plan_design_id": "new_hires",
+                }
+            ],
+        },
+        "plan_design_parameters": {
+            "existing_employees": {
+                "match": {
+                    "family": "deferral_based",
+                    "cap_percent": 0.04,
+                    "tiers": [
+                        {"employee_min": 0.0, "employee_max": 0.04, "match_rate": 1.0}
+                    ],
+                },
+                "employer_core": {
+                    "family": "flat",
+                    "contribution_rate": 0.03,
+                    "integration_enabled": False,
+                },
+            },
+            "new_hires": {
+                "match": {"family": "none"},
+                "employer_core": {"family": "none"},
+            },
+        },
+    }
+    manifest.configuration.effective = effective
+    recorder.write(manifest)
+
+    report = build_provenance_report(tmp_path, RUN_ID)
+    assert report.verification_disposition == "fully_verified"
+    assert report.evidence.plan_designs is not None
+    assert [item.model_dump() for item in report.evidence.plan_designs] == [
+        {
+            "plan_design_id": "existing_employees",
+            "cohort": "Hired before 2018-01-01",
+            "match": "100% of the first 4% deferred (up to 4% of pay).",
+            "core": "3% of pay, whether or not the employee defers.",
+        },
+        {
+            "plan_design_id": "new_hires",
+            "cohort": "Hired on or after 2018-01-01",
+            "match": "No match.",
+            "core": "No core contribution.",
+        },
+    ]
+    assert hashlib.sha256(canonical_payload(report)).hexdigest() == report.digest.value
+    markdown = render_markdown(report)
+    assert "- Assigned plan designs:" in markdown
+    assert (
+        "  - `existing_employees` (Hired before 2018-01-01) — "
+        "Match: 100% of the first 4% deferred (up to 4% of pay). "
+        "Core: 3% of pay, whether or not the employee defers."
+    ) in markdown
+    assert (
+        "  - `new_hires` (Hired on or after 2018-01-01) — "
+        "Match: No match. Core: No core contribution."
+    ) in markdown
+
+
+def test_grandfathered_provenance_report_respects_run_wide_off_switches(tmp_path: Path):
+    run_dir = build_archive(tmp_path)
+    recorder = ProvenanceRecorder(run_dir)
+    manifest = recorder.read()
+    manifest.configuration.effective = {
+        "simulation": {"start_year": 2025, "end_year": 2025, "random_seed": 7},
+        "plan_design_id": "plan-a",
+        "dc_plan": {"core_status": "none", "match_status": "none"},
+        "plan_design_assignment": {
+            "default_plan_design_id": "existing",
+            "rules": [{"cutoff": "2018-01-01", "plan_design_id": "new_hires"}],
+        },
+        "plan_design_parameters": {
+            "existing": {
+                "match": {
+                    "family": "deferral_based",
+                    "cap_percent": 0.04,
+                    "tiers": [
+                        {"employee_min": 0.0, "employee_max": 0.04, "match_rate": 1.0}
+                    ],
+                },
+                "employer_core": {"family": "flat", "contribution_rate": 0.03},
+            },
+            "new_hires": {
+                "match": {"family": "none"},
+                "employer_core": {"family": "flat", "contribution_rate": 0.05},
+            },
+        },
+    }
+    recorder.write(manifest)
+
+    report = build_provenance_report(tmp_path, RUN_ID)
+    assert report.evidence.plan_designs is not None
+    for item in report.evidence.plan_designs:
+        assert item.match == "No match (off for everyone)."
+        assert item.core == "No core contribution (off for everyone)."

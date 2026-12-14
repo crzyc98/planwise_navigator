@@ -1,5 +1,5 @@
 // Plain-language descriptions of a grandfathered design for the panel summary and cohort preview.
-import { newHireFormula } from './grandfatheredDesign';
+import { existingFormula, newHireFormula } from './grandfatheredDesign';
 import type { DesignFormula, FormData, GrandfatheredDesignForm } from './types';
 
 export interface GrandfatheredCohortRow {
@@ -22,6 +22,7 @@ const range = (min: number, max: number | null, unit: string) => `${min}–${max
 
 export function matchFormulaSummary(formula: DesignFormula): string {
   switch (formula.dcMatchMode) {
+    case 'none': return 'No match';
     case 'deferral_based': return formula.dcMatchTiers.map(tier => tier.deferralMin === 0
       ? `${tier.matchRate}% on the first ${tier.deferralMax}%`
       : `${tier.matchRate}% on the next ${Number((tier.deferralMax - tier.deferralMin).toFixed(2))}%`).join(', ') || 'No tiers';
@@ -34,6 +35,7 @@ export function matchFormulaSummary(formula: DesignFormula): string {
 }
 
 export function coreFormulaSummary(formula: DesignFormula): string {
+  if (formula.dcCoreStatus === 'none') return 'No core contribution';
   const integration = formula.dcCoreIntegrationEnabled ? `, plus ${formula.dcCoreIntegrationDisparityRate}% above the integration level` : '';
   switch (formula.dcCoreStatus) {
     case 'flat': return `${formula.dcCoreContributionRate}% of pay${integration}`;
@@ -49,21 +51,29 @@ const changes = (design: GrandfatheredDesignForm): string =>
 
 interface Benefit {
   enabled: boolean;
+  runWideNone: boolean;
+  runWideOff: string;
   limit: string;
   changed: boolean;
   none: string;
+  designNone: string;
+  isNone: (formula: DesignFormula) => boolean;
   summary: (formula: DesignFormula) => string;
 }
 
 function benefitCell(benefit: Benefit, formula: DesignFormula, start: string | null, isNewHire: boolean): string {
+  if (benefit.runWideNone) return benefit.runWideOff;
   if (!benefit.enabled) return 'Off';
   if (benefit.limit && (start === null || start < benefit.limit)) return benefit.none;
+  if (benefit.isNone(formula)) return benefit.designNone;
   if (isNewHire && !benefit.changed && !benefit.limit) return 'Same as existing employees';
   return benefit.summary(formula);
 }
 
 // The new-hire design before its cutoff is entered: where it falls among the hire-date limits is not known yet.
 function pendingCell(benefit: Benefit, newHire: DesignFormula): string {
+  if (benefit.runWideNone) return benefit.runWideOff;
+  if (benefit.enabled && benefit.isNone(newHire)) return benefit.designNone;
   const text = benefitCell({ ...benefit, limit: '' }, newHire, null, true);
   return benefit.enabled && benefit.limit ? `${text}, if hired on or after ${benefit.limit}` : text;
 }
@@ -72,18 +82,39 @@ export function grandfatheredCohortRows(
   form: FormData,
   design: GrandfatheredDesignForm,
 ): GrandfatheredCohortRow[] {
+  const existing = existingFormula(form, design);
   const newHire = newHireFormula(form, design);
   const cutoff = validDate(design.cutoff);
-  const match: Benefit = { enabled: form.dcMatchEnabled, limit: form.dcMatchEnabled ? validDate(form.dcMatchHiredOnOrAfter) : '',
-    changed: design.changeMatch, none: 'No employer match', summary: matchFormulaSummary };
-  const core: Benefit = { enabled: form.dcCoreEnabled, limit: form.dcCoreEnabled ? validDate(form.dcCoreHiredOnOrAfter) : '',
-    changed: design.changeCore, none: 'No core contribution', summary: coreFormulaSummary };
+  const matchRunWideNone = form.dcMatchMode === 'none';
+  const coreRunWideNone = form.dcCoreStatus === 'none';
+  const match: Benefit = {
+    enabled: form.dcMatchEnabled,
+    runWideNone: matchRunWideNone,
+    runWideOff: 'No match (off for everyone)',
+    limit: form.dcMatchEnabled && !matchRunWideNone ? validDate(form.dcMatchHiredOnOrAfter) : '',
+    changed: design.changeMatch,
+    none: 'No employer match',
+    designNone: 'No match',
+    isNone: formula => formula.dcMatchMode === 'none',
+    summary: matchFormulaSummary,
+  };
+  const core: Benefit = {
+    enabled: form.dcCoreEnabled,
+    runWideNone: coreRunWideNone,
+    runWideOff: 'No core contribution (off for everyone)',
+    limit: form.dcCoreEnabled && !coreRunWideNone ? validDate(form.dcCoreHiredOnOrAfter) : '',
+    changed: design.changeCore,
+    none: 'No core contribution',
+    designNone: 'No core contribution',
+    isNone: formula => formula.dcCoreStatus === 'none',
+    summary: coreFormulaSummary,
+  };
   const boundaries = [...new Set([cutoff, match.limit, core.limit].filter(Boolean))].sort();
 
   const rows = Array.from({ length: boundaries.length + 1 }, (_, index) => {
     const start = index > 0 ? boundaries[index - 1] : null;
     const isNewHire = Boolean(cutoff && start !== null && start >= cutoff);
-    const formula = isNewHire ? newHire : form;
+    const formula = isNewHire ? newHire : existing;
     return {
       who: boundaries.length ? intervalLabel(boundaries, index) : 'Hired before the cutoff',
       id: isNewHire ? design.newHireDesignId : design.existingDesignId,
@@ -96,9 +127,12 @@ export function grandfatheredCohortRows(
     match: pendingCell(match, newHire), core: pendingCell(core, newHire) }];
 }
 
-export function grandfatheredDesignSummary(form: FormData, locked: boolean): string {
+export function grandfatheredDesignSummary(form: FormData, locked: boolean, ruleOrderWarning: string | null = null): string {
   const design = form.dcGrandfather;
-  if (locked) return 'Plan designs were set up outside this editor. Studio keeps them unchanged when you save.';
+  if (locked) {
+    const base = 'Plan designs were set up outside this editor. Studio keeps them unchanged when you save.';
+    return ruleOrderWarning ? `${base} Assignment rules are out of order; this run will fail until reordered newest cutoff first.` : base;
+  }
   if (!design?.enabled) {
     return design?.savedActive
       ? 'Off. Saving removes the new-hire design; everyone will use the plan on this page.'

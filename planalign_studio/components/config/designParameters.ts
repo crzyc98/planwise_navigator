@@ -16,8 +16,8 @@ const upper = (value: unknown): number | null => (typeof value === 'number' ? va
 const asJson = (value: unknown): Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Json : {};
 
-export const MATCH_FAMILIES = ['deferral_based', 'graded_by_service', 'tenure_graded', 'points_based'] as const;
-export const CORE_FAMILIES = ['flat', 'graded_by_service', 'points_based', 'age_banded'] as const;
+export const MATCH_FAMILIES = ['deferral_based', 'graded_by_service', 'tenure_graded', 'points_based', 'none'] as const;
+export const CORE_FAMILIES = ['flat', 'graded_by_service', 'points_based', 'age_banded', 'none'] as const;
 const matchFamily = (mode: string): string => (mode === 'tenure_based' ? 'tenure_graded' : mode);
 
 export function pickFormula(form: DesignFormula): DesignFormula {
@@ -46,6 +46,7 @@ const MATCH_SCHEDULES: Record<string, (formula: DesignFormula) => Json> = {
 
 function matchParameters(formula: DesignFormula): Json {
   const family = matchFamily(formula.dcMatchMode);
+  if (family === 'none') return { family: 'none' };
   return {
     family,
     match_template: formula.dcMatchTemplate,
@@ -74,6 +75,7 @@ const CORE_SCHEDULES: Record<string, (formula: DesignFormula) => Json> = {
 };
 
 function coreParameters(formula: DesignFormula): Json {
+  if (formula.dcCoreStatus === 'none') return { family: 'none' };
   const levelMode = formula.dcCoreIntegrationLevelMode;
   return {
     family: formula.dcCoreStatus,
@@ -126,6 +128,7 @@ const readBands = (value: unknown) => rows(value).map(band => ({
 function readMatch(match: Json): Partial<DesignFormula> | null {
   const family = matchFamily(String(match.family ?? ''));
   if (!(MATCH_FAMILIES as readonly string[]).includes(family)) return null;
+  if (family === 'none') return { dcMatchMode: 'none' };
   const read: Partial<DesignFormula> = { dcMatchMode: family };
   if (typeof match.match_template === 'string') read.dcMatchTemplate = match.match_template;
   if (family === 'deferral_based') read.dcMatchTiers = readTiers(match.tiers);
@@ -163,6 +166,7 @@ function readCoreSchedule(core: Json, family: string): Partial<DesignFormula> {
 function readCore(core: Json): Partial<DesignFormula> | null {
   const family = String(core.family ?? '');
   if (!(CORE_FAMILIES as readonly string[]).includes(family)) return null;
+  if (family === 'none') return { dcCoreStatus: 'none' };
   const mode = core.integration_level_mode;
   return {
     dcCoreStatus: family,
@@ -198,4 +202,10 @@ export function sameSettings(left: unknown, right: unknown): boolean {
   const a = left as Json;
   const b = right as Json;
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(key => sameSettings(a[key], b[key]));
+}
+
+/** Compare one design's match or core block; any two `family: "none"` blocks are equivalent. */
+export function sameBenefit(left: unknown, right: unknown): boolean {
+  if (asJson(left).family === 'none' && asJson(right).family === 'none') return true;
+  return sameSettings(left, right);
 }

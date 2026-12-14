@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { PlanDesignModal } from './PlanDesignModal';
 import { derivePlanSummary } from './ScenarioCostComparison';
+import { describeAssignedDesigns } from './planDesignDescriptions';
 import { displayedHiredOnOrAfter, effectiveHiredOnOrAfter } from './planDesignLimits';
 
 describe('effectiveHiredOnOrAfter', () => {
@@ -197,5 +198,129 @@ describe('PlanDesignModal hire-date limits', () => {
       },
     });
     expect(cleared).not.toContain('Hire Date Limit');
+  });
+});
+
+describe('grandfathered plan summaries in Cost Comparison and PlanDesignModal (#1430)', () => {
+  const renderModal = (config: Record<string, unknown> | null) =>
+    renderToStaticMarkup(React.createElement(PlanDesignModal, { config, onClose: () => {} }));
+
+  const grandfatheredConfig = {
+    dc_plan: {
+      core_enabled: true,
+      core_status: 'flat',
+      core_contribution_rate_percent: 3,
+      match_enabled: true,
+      match_status: 'deferral_based',
+      match_tiers: [{ employee_min: 0, employee_max: 0.06, match_rate: 0.5 }],
+      match_cap_percent: 0.03,
+    },
+    plan_design_assignment: {
+      default_plan_design_id: 'existing_employees',
+      rules: [{ type: 'hire_date_cutoff', cutoff: '2018-01-01', plan_design_id: 'new_hires' }],
+    },
+    plan_design_parameters: {
+      existing_employees: {
+        match: {
+          family: 'deferral_based',
+          cap_percent: 0.04,
+          tiers: [
+            { employee_min: 0, employee_max: 0.03, match_rate: 1 },
+            { employee_min: 0.03, employee_max: 0.05, match_rate: 0.5 },
+          ],
+        },
+        employer_core: { family: 'flat', contribution_rate: 0.03, integration_enabled: false },
+      },
+      new_hires: {
+        match: { family: 'none' },
+        employer_core: { family: 'none' },
+      },
+    },
+  };
+
+  it('returns null from describeAssignedDesigns for single-design configs', () => {
+    expect(describeAssignedDesigns(null)).toBeNull();
+    expect(describeAssignedDesigns({ dc_plan: grandfatheredConfig.dc_plan })).toBeNull();
+    expect(describeAssignedDesigns({
+      plan_design_assignment: { default_plan_design_id: 'only', rules: [] },
+    })).toBeNull();
+    expect(describeAssignedDesigns({
+      plan_design_assignment: {
+        default_plan_design_id: 'only',
+        rules: [{ cutoff: '2018-01-01', plan_design_id: 'only' }],
+      },
+    })).toBeNull();
+  });
+
+  it('describes each design with who it covers and uses "No match" / "No core contribution" for none', () => {
+    const summary = derivePlanSummary(grandfatheredConfig);
+    expect(summary?.match).toBe(
+      'Hired before 2018-01-01 (existing_employees): 100% of the first 3%, then 50% of the next 2% deferred (up to 4% of pay). ' +
+      'Hired on or after 2018-01-01 (new_hires): No match.',
+    );
+    expect(summary?.core).toBe(
+      'Hired before 2018-01-01 (existing_employees): 3% of pay. ' +
+      'Hired on or after 2018-01-01 (new_hires): No core contribution.',
+    );
+    expect(summary?.match).not.toMatch(/(?<![\d.])0%/);
+    expect(summary?.core).not.toMatch(/(?<![\d.])0%/);
+
+    const html = renderModal(grandfatheredConfig);
+    expect(html).toContain('Plan Designs (Grandfathered)');
+    expect(html).toContain('Hired before 2018-01-01');
+    expect(html).toContain('Hired on or after 2018-01-01');
+    expect(html).toContain('existing_employees');
+    expect(html).toContain('new_hires');
+    expect(html).toContain('No match');
+    expect(html).toContain('No core contribution');
+  });
+
+  it('respects run-wide off switches over per-design formulas', () => {
+    const runWideOff = {
+      ...grandfatheredConfig,
+      dc_plan: {
+        ...grandfatheredConfig.dc_plan,
+        core_status: 'none',
+        match_enabled: false,
+      },
+    };
+    const summary = derivePlanSummary(runWideOff);
+    expect(summary?.core).toBe('Disabled — this scenario pays no employer core contribution.');
+    expect(summary?.match).toBe('Disabled — this scenario pays no employer match.');
+
+    const html = renderModal(runWideOff);
+    expect(html).toContain('No core contribution (off for everyone)');
+    expect(html).toContain('No match (off for everyone)');
+  });
+
+  it('supports three-cohort grandfathered assignments with middle date ranges', () => {
+    const threeDesigns = {
+      plan_design_assignment: {
+        default_plan_design_id: 'legacy',
+        rules: [
+          { cutoff: '2022-01-01', plan_design_id: 'newest' },
+          { cutoff: '2018-01-01', plan_design_id: 'mid' },
+        ],
+      },
+      plan_design_parameters: {
+        legacy: {
+          match: { family: 'none' },
+          employer_core: { family: 'graded_by_service', graded_schedule: [{ min_years: 0, max_years: null, rate: 0.025 }] },
+        },
+        mid: {
+          match: { family: 'deferral_based', cap_percent: 0.03, tiers: [{ employee_min: 0, employee_max: 0.06, match_rate: 0.5 }] },
+          employer_core: { family: 'age_banded', age_schedule: [{ min_age: 0, max_age: 40, rate: 2 }, { min_age: 40, max_age: null, rate: 4 }] },
+        },
+        newest: {
+          match: { family: 'deferral_based', cap_percent: 0.04, tiers: [{ employee_min: 0, employee_max: 0.04, match_rate: 1 }] },
+          employer_core: { family: 'none' },
+        },
+      },
+    };
+    const summary = derivePlanSummary(threeDesigns);
+    expect(summary?.core).toContain('Hired before 2018-01-01 (legacy): By years of service: 2.5% (0+ years).');
+    expect(summary?.core).toContain('Hired 2018-01-01 to before 2022-01-01 (mid): By age: 2% (0–40 age), 4% (40+ age).');
+    expect(summary?.core).toContain('Hired on or after 2022-01-01 (newest): No core contribution.');
+    expect(summary?.match).toContain('Hired before 2018-01-01 (legacy): No match.');
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { previewConfiguration, type ConfigPreview } from '../../services/api';
+import { extractAssignedCohorts, formatDesignCore, formatDesignMatch } from '../planDesignDescriptions';
 import { ELIGIBILITY_DEFAULTS, MATCH_TEMPLATES } from './constants';
 
 type Config = Record<string, unknown>;
@@ -23,19 +24,31 @@ export function redactReviewValue(value: unknown, key = ''): unknown {
   return value;
 }
 
+const DESIGN_BENEFIT_PATH = /^plan_design_parameters\.[^.]+\.(match|employer_core)$/;
+
 function flatten(config: Config, prefix = ''): Config {
   return Object.fromEntries(Object.entries(config).flatMap(([key, value]) => {
     const path = prefix ? `${prefix}.${key}` : key;
+    if (DESIGN_BENEFIT_PATH.test(path) && value && typeof value === 'object' && !Array.isArray(value)) {
+      return [[path, value]];
+    }
     return value && typeof value === 'object' && !Array.isArray(value)
       ? Object.entries(flatten(asConfig(value), path)) : [[path, value]];
   }));
+}
+
+function sameReviewLeaf(key: string, left: unknown, right: unknown): boolean {
+  if (DESIGN_BENEFIT_PATH.test(key) && asConfig(left).family === 'none' && asConfig(right).family === 'none') {
+    return true;
+  }
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 export function reviewChanges(saved: Config, draft: Config) {
   const before = flatten(saved);
   const after = flatten(draft);
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
-    .filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+    .filter(key => !sameReviewLeaf(key, before[key], after[key]))
     .map(key => ({ key, before: redactReviewValue(before[key], key), after: redactReviewValue(after[key], key) }));
 }
 
@@ -169,9 +182,24 @@ const summaryVariables = ['opt_out_rate_target', 'opt_out_multipliers_age', 'opt
   'deferral_escalation_mode', 'deferral_escalation_participant_elected_signup_probability', 'enrollment_match_magnet_downward_enabled', 'below_default_share_tiers', 'below_default_steps',
   ...Object.keys(behaviorLabels).filter(key => key.startsWith('deferral_rate_changes_')),
   'easy_enroll_enabled', 'easy_enroll_channel_share_with_auto_enrollment', 'easy_enroll_channel_share_without_auto_enrollment', 'easy_enroll_packages', 'easy_enroll_escalation_cap'];
+function formatDesignBenefit(key: string, value: unknown): string | undefined {
+  if (DESIGN_BENEFIT_PATH.test(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+    return key.endsWith('.match') ? formatDesignMatch(value) : formatDesignCore(value);
+  }
+  if ((key === 'employer_core_status' || key === 'dc_plan.core_status' || key.endsWith('.employer_core.family')) && value === 'none') {
+    return 'No core contribution';
+  }
+  if ((key === 'employer_match_status' || key === 'dc_plan.match_status' || key.endsWith('.match.family')) && value === 'none') {
+    return 'No match';
+  }
+  return undefined;
+}
+
 const formatVariable = (key: string, value: unknown) => {
   if (key.replace(/^dc_plan\./, '') === 'reenrollment_sweep_method') return value === 'into_aip' ? 'Sweep into automatic increases' : 'Enroll at the default rate';
   if (key.replace(/^dc_plan\./, '') === 'reenrollment_sweep_first_year' && value === null) return 'Start year + sweep interval';
+  const designBenefit = formatDesignBenefit(key, value);
+  if (designBenefit !== undefined) return designBenefit;
   const behavior = formatBehaviorSetting(key, value);
   if (behavior !== undefined) return behavior;
   const eligibility = formatEligibilityValue(key, value);
@@ -200,6 +228,8 @@ const decimalRatePaths = new Set([
 export function formatDraftValue(key: string, value: unknown) {
   if (key.replace(/^dc_plan\./, '') === 'reenrollment_sweep_method') return value === 'into_aip' ? 'Sweep into automatic increases' : 'Enroll at the default rate';
   if (key.replace(/^dc_plan\./, '') === 'reenrollment_sweep_first_year' && value === null) return 'Start year + sweep interval';
+  const designBenefit = formatDesignBenefit(key, value);
+  if (designBenefit !== undefined) return designBenefit;
   const behavior = formatBehaviorSetting(key, value);
   if (behavior !== undefined) return behavior;
   const eligibility = formatEligibilityValue(key, value);
@@ -288,6 +318,7 @@ function formatActiveSetting(key: string, value: unknown): string {
 }
 
 export function matchRuleSummary(variables: Config): string | null {
+  if (variables.employer_match_status === 'none') return 'No match — employer match is off for everyone, regardless of individual plan designs.';
   if (variables.employer_match_enabled === false) return 'Employer match is off; the saved formula and schedules are retained.';
   if (typeof variables.employer_match_status === 'string' && variables.employer_match_status !== 'deferral_based') return `Match varies by ${labelFor(variables.employer_match_status)}. Review the resolved schedule below.`;
   if (Object.keys(asConfig(variables.plan_design_parameters)).length) return 'Match rules vary by assigned plan design. Review the resolved plan-design parameters below.';
@@ -303,14 +334,80 @@ export function matchRuleSummary(variables: Config): string | null {
   return `${tiers.map(tier => `${pct(tier.match_rate)} match on employee contributions from ${pct(tier.employee_min)} to ${pct(tier.employee_max)}`).join('; ')}. Employee contribution at the top matching tier: ${pct(threshold)} of compensation. Maximum formula match: ${pct(maximum)} of compensation, before eligibility and IRS limits.`;
 }
 
+export function coreRuleSummary(variables: Config): string | null {
+  if (variables.employer_core_status === 'none') {
+    return 'No core contribution — employer core contribution is off for everyone, regardless of individual plan designs.';
+  }
+  return null;
+}
+
+export interface ReviewPlanDesignRow {
+  id: string;
+  who: string;
+  match: string;
+  core: string;
+}
+
+/** Plain-language summary of per-design match and core rules for EffectiveConfigReview. */
+export function summarizePlanDesigns(variables: Config, configuration: Config): ReviewPlanDesignRow[] {
+  const params = asConfig(variables.plan_design_parameters ?? configuration.plan_design_parameters);
+  const assignment = variables.plan_design_assignment ?? configuration.plan_design_assignment;
+  const cohorts = extractAssignedCohorts({ plan_design_assignment: assignment });
+  const ids = cohorts ? cohorts.map(cohort => cohort.id) : Object.keys(params);
+  if (!ids.length) return [];
+
+  const entries = cohorts ?? ids.map(id => ({ id, who: 'Assigned design' }));
+  const matchNoneWide = variables.employer_match_status === 'none';
+  const matchOffWide = variables.employer_match_enabled === false;
+  const coreNoneWide = variables.employer_core_status === 'none';
+  const coreOffWide = variables.employer_core_enabled === false;
+
+  return entries.map(({ id, who }) => {
+    const design = asConfig(params[id]);
+    const match = matchNoneWide ? 'No match (off for everyone)'
+      : matchOffWide ? 'Off for everyone'
+        : design.match ? formatDesignMatch(design.match) : 'Uses plan-wide match';
+    const core = coreNoneWide ? 'No core contribution (off for everyone)'
+      : coreOffWide ? 'Off for everyone'
+        : design.employer_core ? formatDesignCore(design.employer_core) : 'Uses plan-wide core contribution';
+    return { id, who, match, core };
+  });
+}
+
 function ActiveSettings({ variables, configuration }: { variables: Config; configuration: Config }) {
+  const matchKeys = variables.employer_match_status === 'none'
+    ? ['employer_match_enabled', 'employer_match_status']
+    : ['employer_match_enabled', 'employer_match_status', 'active_match_formula', 'match_cap_percent', 'employer_match_max_deferral_rate', 'match_tiers', 'tenure_match_tiers', 'tenure_graded_bands', 'employer_match_graded_schedule', 'points_match_tiers', 'employer_match'];
+  const coreKeys = variables.employer_core_status === 'none'
+    ? ['employer_core_enabled', 'employer_core_status']
+    : Object.keys(variables).filter(key => /^(employer_core|core_(minimum|require|allow))/.test(key));
   const groups = [
-    { title: 'Match formula, schedules and eligibility', keys: ['employer_match_enabled', 'active_match_formula', 'match_cap_percent', 'employer_match_max_deferral_rate', 'match_tiers', 'tenure_match_tiers', 'tenure_graded_bands', 'employer_match_graded_schedule', 'points_match_tiers', 'employer_match'] },
-    { title: 'Core formula, schedules and eligibility', keys: Object.keys(variables).filter(key => /^(employer_core|core_(minimum|require|allow))/.test(key)) },
+    { title: 'Match formula, schedules and eligibility', keys: matchKeys },
+    { title: 'Core formula, schedules and eligibility', keys: coreKeys },
     { title: 'Enrollment, response parameters and caps', keys: Object.keys(variables).filter(key => /deferral_match_response|deferral_escalation|enrollment.*(cutoff|window)|^(eligibility_waiting_period_days|minimum_age|new_hire_ineligible_pct)$/.test(key)) },
   ];
+  const designs = summarizePlanDesigns(variables, configuration);
+  const matchNotice = matchRuleSummary(variables);
+  const coreNotice = coreRuleSummary(variables);
   return <div className="space-y-3">
-    {matchRuleSummary(variables) && <p className="text-sm border border-info-border bg-info-surface p-3 rounded">{matchRuleSummary(variables)}</p>}
+    {matchNotice && <p className="text-sm border border-info-border bg-info-surface p-3 rounded">{matchNotice}</p>}
+    {coreNotice && <p className="text-sm border border-info-border bg-info-surface p-3 rounded">{coreNotice}</p>}
+    {designs.length > 0 && (
+      <div className="border border-border rounded p-3 text-sm">
+        <h4 className="font-medium">Plan designs</h4>
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-ink-muted">
+              <tr><th className="p-1.5">Employees</th><th className="p-1.5">Design</th><th className="p-1.5">Employer match</th><th className="p-1.5">Core contribution</th></tr>
+            </thead>
+            <tbody>{designs.map(design => <tr key={`${design.who}-${design.id}`} className="border-t border-border align-top">
+              <td className="p-1.5">{design.who}</td><td className="p-1.5">{design.id}</td>
+              <td className="p-1.5">{design.match}</td><td className="p-1.5">{design.core}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </div>
+    )}
     {groups.map(group => <div key={group.title} className="border border-border rounded p-3"><h4 className="font-medium text-sm">{group.title}</h4><dl className="space-y-1 mt-2 text-sm">{group.keys.filter(key => key in variables).map(key => <div key={key}><dt className="inline text-ink-muted capitalize">{key === 'employer_match' ? 'Match eligibility' : labelFor(key)}: </dt><dd className="inline break-words">{formatActiveSetting(key, variables[key])}</dd></div>)}</dl></div>)}
     {['promotion_hazard', 'promotion_hazards', 'bands', 'plan_designs', 'plan_design_assignment'].filter(key => key in configuration).map(key => <div key={key} className="border border-border rounded p-3 text-sm"><h4 className="font-medium capitalize">{labelFor(key)}</h4><p className="mt-2 break-words">{describeSettings(redactReviewValue(configuration[key], key))}</p></div>)}
   </div>;

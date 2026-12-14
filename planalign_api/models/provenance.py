@@ -324,6 +324,19 @@ class RunProvenanceManifest(StrictModel):
         return self
 
 
+class AssignedPlanDesignEvidence(StrictModel):
+    """One assigned plan design in a multi-design (grandfathered) run."""
+
+    plan_design_id: str
+    cohort: str
+    match: str
+    core: str
+
+    _text_safe = field_validator("plan_design_id", "cohort", "match", "core")(
+        _safe_text
+    )
+
+
 class ReportEvidence(StrictModel):
     run: RunIdentityEvidence
     timing: ExecutionTimingEvidence
@@ -338,6 +351,11 @@ class ReportEvidence(StrictModel):
     )
     validation_results: list[CapturedValidationResult] = Field(default_factory=list)
     validation_disposition: str
+    # #1430: populated only when plan_design_assignment selects >1 design so
+    # single-design provenance reports and their digests remain byte-identical.
+    plan_designs: list[AssignedPlanDesignEvidence] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ReportDigest(StrictModel):

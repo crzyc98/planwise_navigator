@@ -5,8 +5,8 @@ import { buildConfigPayload } from './buildConfigPayload';
 import { DEFAULT_FORM_DATA } from './constants';
 import { designParameters } from './designParameters';
 import { grandfatheredDesignFromConfig, grandfatheredDesignPayload, inheritedDesignIds, mergedDesignConfig, newGrandfatheredDesign } from './grandfatheredDesign';
-import { grandfatheredCohortRows } from './grandfatheredDesignSummary';
-import { grandfatheredDesignErrors } from './grandfatheredDesignValidation';
+import { coreFormulaSummary, grandfatheredCohortRows, grandfatheredDesignSummary, matchFormulaSummary } from './grandfatheredDesignSummary';
+import { assignmentRuleOrderWarning, grandfatheredDesignErrors } from './grandfatheredDesignValidation';
 import { newHireScope } from './newHireScope';
 import type { FormData, GrandfatheredDesignForm } from './types';
 
@@ -509,5 +509,222 @@ describe('grandfathered cohort preview with hire-date limits', () => {
     const resaved = save(saved, loaded, edited);
     expect((resaved.dc_plan as Json).core_hired_on_or_after).toBe('2014-01-01');
     expect(resaved.plan_design_assignment).toEqual(saved.plan_design_assignment);
+  });
+});
+
+describe('per-design none in grandfathered designs (#1430)', () => {
+  it('emits exact { family: "none" } payloads for new hires and round-trips cleanly', () => {
+    const form = withDesign({ changeMatch: true, changeCore: true });
+    form.dcGrandfather!.newHireFormula = {
+      ...form.dcGrandfather!.newHireFormula,
+      dcMatchMode: 'none',
+      dcCoreStatus: 'none',
+    };
+    expect(grandfatheredDesignErrors(form)).toEqual([]);
+
+    const saved = json(payload(form));
+    const designs = saved.plan_design_parameters as Record<string, Json>;
+    expect(designs.new_hires.match).toEqual({ family: 'none' });
+    expect(designs.new_hires.employer_core).toEqual({ family: 'none' });
+    expect(designs.existing_employees.match).toMatchObject({ family: 'deferral_based' });
+    expect(designs.existing_employees.employer_core).toMatchObject({ family: 'flat' });
+
+    const loaded = load(saved);
+    expect(loaded.dcGrandfather).not.toBeNull();
+    expect(loaded.dcGrandfather).toMatchObject({
+      enabled: true,
+      savedActive: true,
+      existingNoMatch: false,
+      existingNoCore: false,
+      changeMatch: true,
+      changeCore: true,
+    });
+    expect(loaded.dcGrandfather!.newHireFormula.dcMatchMode).toBe('none');
+    expect(loaded.dcGrandfather!.newHireFormula.dcCoreStatus).toBe('none');
+    // Switching back from none retains valid numeric defaults instead of NaN.
+    expect(Number.isFinite(loaded.dcGrandfather!.newHireFormula.dcCoreContributionRate)).toBe(true);
+    expect(save(saved, loaded, loaded)).toEqual(saved);
+  });
+
+  it('lets existing employees drop match or core while new hires receive them, and round-trips', () => {
+    const form = withDesign({
+      existingNoMatch: true,
+      existingNoCore: true,
+      changeMatch: true,
+      changeCore: true,
+    });
+    expect(grandfatheredDesignErrors(form)).toEqual([]);
+
+    const saved = json(payload(form));
+    const dcPlan = saved.dc_plan as Json;
+    expect(dcPlan.match_enabled).toBe(true);
+    expect(dcPlan.match_status).toBe('deferral_based');
+    expect(dcPlan.core_enabled).toBe(true);
+    expect(dcPlan.core_status).toBe('flat');
+
+    const designs = saved.plan_design_parameters as Record<string, Json>;
+    expect(designs.existing_employees.match).toEqual({ family: 'none' });
+    expect(designs.existing_employees.employer_core).toEqual({ family: 'none' });
+    expect(designs.new_hires.match).toMatchObject({ family: 'deferral_based', cap_percent: 0.03 });
+    expect(designs.new_hires.employer_core).toMatchObject({ family: 'flat', contribution_rate: 0.03 });
+
+    const loaded = load(saved);
+    expect(loaded.dcGrandfather).toMatchObject({
+      enabled: true,
+      savedActive: true,
+      existingNoMatch: true,
+      existingNoCore: true,
+      changeMatch: true,
+      changeCore: true,
+    });
+    expect(loaded.dcGrandfather!.newHireFormula.dcMatchMode).toBe('deferral_based');
+    expect(loaded.dcGrandfather!.newHireFormula.dcCoreStatus).toBe('flat');
+    expect(save(saved, loaded, loaded)).toEqual(saved);
+  });
+
+  it('loads engine-expanded none blocks (with zeroed cap/rate) as editable rather than unsupported', () => {
+    const form = withDesign({ existingNoCore: true, changeMatch: true, changeCore: true });
+    form.dcGrandfather!.newHireFormula.dcMatchMode = 'none';
+    const saved = json(payload(form));
+    const designs = saved.plan_design_parameters as Record<string, Json>;
+    designs.existing_employees.employer_core = {
+      family: 'none',
+      contribution_rate: 0,
+      integration_enabled: false,
+      integration_level_mode: 'ss_wage_base',
+      integration_level_value: null,
+      integration_disparity_rate: 0,
+    };
+    designs.new_hires.match = { family: 'none', cap_percent: 0, tiers: [] };
+
+    const loaded = load(saved);
+    expect(loaded.dcGrandfather).toMatchObject({
+      existingNoMatch: false,
+      existingNoCore: true,
+      changeMatch: true,
+      changeCore: true,
+    });
+    expect(loaded.dcGrandfather!.newHireFormula.dcMatchMode).toBe('none');
+  });
+
+  it('accepts none in validation even when page-level integration or schedules are incomplete', () => {
+    const form = withDesign({ changeMatch: true, changeCore: true });
+    form.dcGrandfather!.newHireFormula = {
+      ...form.dcGrandfather!.newHireFormula,
+      dcMatchMode: 'none',
+      dcMatchTiers: [],
+      dcCoreStatus: 'none',
+      dcCoreIntegrationEnabled: true,
+      dcCoreIntegrationLevelMode: 'fixed_dollar',
+      dcCoreIntegrationLevelValue: null,
+    };
+    expect(grandfatheredDesignErrors(form)).toEqual([]);
+    expect(grandfatheredDesignErrors({ ...form, dcCoreStatus: 'none', dcMatchMode: 'none' })).toEqual([]);
+  });
+
+  it('shows "No match" and "No core contribution" (never 0%) in summaries and cohort preview', () => {
+    const form = withDesign({ existingNoCore: true, changeMatch: true, changeCore: true });
+    form.dcGrandfather!.newHireFormula.dcMatchMode = 'none';
+    form.dcGrandfather!.newHireFormula.dcCoreIntegrationEnabled = true;
+
+    expect(matchFormulaSummary(form.dcGrandfather!.newHireFormula)).toBe('No match');
+    expect(coreFormulaSummary({ ...form.dcGrandfather!.newHireFormula, dcCoreStatus: 'none' })).toBe('No core contribution');
+
+    const rows = grandfatheredCohortRows(form, form.dcGrandfather!);
+    expect(rows).toEqual([
+      {
+        who: 'Hired before 2015-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired on or after 2015-01-01',
+        id: 'new_hires',
+        match: 'No match',
+        core: '3% of pay, plus 0% above the integration level',
+      },
+    ]);
+    for (const row of rows) {
+      if (row.match.includes('No match')) expect(row.match).not.toContain('0%');
+      if (row.core.includes('No core')) expect(row.core).not.toContain('0%');
+    }
+  });
+
+  it('says off for everyone when page-level status is none, regardless of designs or hire-date limits', () => {
+    const form = withDesign(
+      { changeMatch: true, changeCore: true, cutoff: '2018-01-01' },
+      {
+        ...DEFAULT_FORM_DATA,
+        dcCoreStatus: 'none',
+        dcMatchMode: 'none',
+        dcCoreHiredOnOrAfter: '2013-01-01',
+        dcMatchHiredOnOrAfter: '2015-01-01',
+      },
+    );
+    expect(grandfatheredCohortRows(form, form.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2018-01-01',
+        id: 'existing_employees',
+        match: 'No match (off for everyone)',
+        core: 'No core contribution (off for everyone)',
+      },
+      {
+        who: 'Hired on or after 2018-01-01',
+        id: 'new_hires',
+        match: 'No match (off for everyone)',
+        core: 'No core contribution (off for everyone)',
+      },
+    ]);
+  });
+});
+
+describe('assignment rule order warning (#1430)', () => {
+  it('returns null for absent, single, or descending cutoff rules', () => {
+    expect(assignmentRuleOrderWarning({})).toBeNull();
+    expect(assignmentRuleOrderWarning({
+      plan_design_assignment: {
+        default_plan_design_id: 'a',
+        rules: [{ cutoff: '2020-01-01', plan_design_id: 'b' }],
+      },
+    })).toBeNull();
+    expect(assignmentRuleOrderWarning({
+      plan_design_assignment: {
+        default_plan_design_id: 'a',
+        rules: [
+          { cutoff: '2020-01-01', plan_design_id: 'c' },
+          { cutoff: '2015-01-01', plan_design_id: 'b' },
+        ],
+      },
+    })).toBeNull();
+  });
+
+  it('warns without blocking save when rules are ascending or duplicate', () => {
+    const ascending = assignmentRuleOrderWarning({
+      plan_design_assignment: {
+        default_plan_design_id: 'a',
+        rules: [
+          { cutoff: '2015-01-01', plan_design_id: 'b' },
+          { cutoff: '2020-01-01', plan_design_id: 'c' },
+        ],
+      },
+    });
+    expect(ascending).toContain('2015-01-01');
+    expect(ascending).toContain('2020-01-01');
+    expect(ascending).toContain('fail');
+    expect(ascending).toContain('newest cutoff date comes first');
+
+    const duplicate = assignmentRuleOrderWarning({
+      plan_design_assignment: {
+        default_plan_design_id: 'a',
+        rules: [
+          { cutoff: '2020-01-01', plan_design_id: 'b' },
+          { cutoff: '2020-01-01', plan_design_id: 'c' },
+        ],
+      },
+    });
+    expect(duplicate).toContain('2020-01-01');
+    expect(duplicate).toContain('fail');
+    expect(grandfatheredDesignSummary(DEFAULT_FORM_DATA, true, ascending)).toContain('out of order');
   });
 });

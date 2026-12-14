@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { EffectiveConfigReview, eligibilityReviewChanges, formatDraftValue, formatPreviewError, matchEligibilityReview, matchRuleSummary, redactReviewValue, reviewChanges, type ConfigurationReviewDraft } from './EffectiveConfigReview';
+import { EffectiveConfigReview, coreRuleSummary, eligibilityReviewChanges, formatDraftValue, formatPreviewError, matchEligibilityReview, matchRuleSummary, redactReviewValue, reviewChanges, summarizePlanDesigns, type ConfigurationReviewDraft } from './EffectiveConfigReview';
 import { previewConfiguration, type ConfigPreview } from '../../services/api';
 
 const hooks = vi.hoisted(() => ({ slot: 0, cells: [] as unknown[], cleanups: [] as (() => void)[] }));
@@ -400,4 +400,72 @@ it('retains gaps, custom details and inherited values in match review', () => {
     { employee_min: 0.02, employee_max: 0.04, match_rate: 0.5, note: 'retain', file: '/private/x' },
   ])).toBe('50% on employee contributions from 2% to 4% (additional row settings: {"note":"retain","file":"[hidden]"})');
   expect(formatDraftValue('dc_plan.match_tiers', [{ unsupported: true }])).toContain('unsupported');
+});
+
+it('shows plain "No match" / "No core contribution" for per-design and run-wide none without printing 0%', async () => {
+  expect(matchRuleSummary({ employer_match_status: 'none', plan_design_parameters: { a: {} } }))
+    .toBe('No match — employer match is off for everyone, regardless of individual plan designs.');
+  expect(coreRuleSummary({ employer_core_status: 'none' }))
+    .toBe('No core contribution — employer core contribution is off for everyone, regardless of individual plan designs.');
+
+  expect(formatDraftValue('plan_design_parameters.new_hires.match', { family: 'none' })).toBe('No match');
+  expect(formatDraftValue('plan_design_parameters.new_hires.employer_core', { family: 'none' })).toBe('No core contribution');
+  expect(formatDraftValue('dc_plan.core_status', 'none')).toBe('No core contribution');
+  expect(formatDraftValue('dc_plan.match_status', 'none')).toBe('No match');
+
+  const assignment = {
+    default_plan_design_id: 'existing_employees',
+    rules: [{ type: 'hire_date_cutoff', cutoff: '2018-01-01', plan_design_id: 'new_hires' }],
+  };
+  const params = {
+    existing_employees: {
+      match: { family: 'deferral_based', cap_percent: 0.04, tiers: [{ employee_min: 0, employee_max: 0.04, match_rate: 1 }] },
+      employer_core: { family: 'flat', contribution_rate: 0.03, integration_enabled: false },
+    },
+    new_hires: {
+      match: { family: 'none', cap_percent: 0 },
+      employer_core: { family: 'none', contribution_rate: 0 },
+    },
+  };
+  const rows = summarizePlanDesigns({ plan_design_assignment: assignment, plan_design_parameters: params }, {});
+  expect(rows).toEqual([
+    {
+      id: 'existing_employees',
+      who: 'Hired before 2018-01-01',
+      match: '100% of the first 4% deferred (up to 4% of pay)',
+      core: '3% of pay',
+    },
+    {
+      id: 'new_hires',
+      who: 'Hired on or after 2018-01-01',
+      match: 'No match',
+      core: 'No core contribution',
+    },
+  ]);
+
+  const runWideOffRows = summarizePlanDesigns(
+    {
+      employer_match_status: 'none',
+      employer_core_status: 'none',
+      plan_design_assignment: assignment,
+      plan_design_parameters: params,
+    },
+    {},
+  );
+  expect(runWideOffRows.every(row => row.match === 'No match (off for everyone)')).toBe(true);
+  expect(runWideOffRows.every(row => row.core === 'No core contribution (off for everyone)')).toBe(true);
+
+  const changes = reviewChanges(
+    { plan_design_parameters: { new_hires: { employer_core: { family: 'flat', contribution_rate: 0.03 } } } },
+    { plan_design_parameters: { new_hires: { employer_core: { family: 'none' } } } },
+  );
+  expect(changes).toEqual([
+    {
+      key: 'plan_design_parameters.new_hires.employer_core',
+      before: { family: 'flat', contribution_rate: 0.03 },
+      after: { family: 'none' },
+    },
+  ]);
+  expect(formatDraftValue(changes[0].key, changes[0].before)).toBe('3% of pay');
+  expect(formatDraftValue(changes[0].key, changes[0].after)).toBe('No core contribution');
 });

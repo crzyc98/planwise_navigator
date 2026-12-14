@@ -42,14 +42,22 @@ off by default and adds nothing to the saved configuration until you use it.
 - **Design names.** The plan design IDs shown in results (defaults
   `existing_employees` and `new_hires`).
 - **What is different for new hires.** The employer match, the core
-  contribution, or both. Each uses the same editor as the plan-wide formula.
+  contribution, or both. Each uses the same editor as the plan-wide formula and
+  can choose **No match** (`match.family: none`) or **No core contribution**
+  (`employer_core.family: none`); existing employees can also drop match or core
+  while keeping the contribution enabled on the page for new hires.
   Eligibility rules, automatic enrollment, automatic increases and employee
   behavior stay the same for both designs.
 - **Who gets which design** previews every hire-date cohort and its formulas
-  before a run, including any core or match hire-date limits set on the page.
+  before a run, including any core or match hire-date limits set on the page,
+  showing **No match** / **No core contribution** for `none` designs and noting
+  when a run-wide `none` status turns a contribution off for everyone.
   Problems that would stop a run (a missing or invalid cutoff or name,
   identical designs, empty or overlapping tiers, match rates above 100%, a
-  missing integration level) block saving with a message.
+  missing integration level) block saving with a message. If a loaded scenario
+  has out-of-order `plan_design_assignment.rules`, Studio shows an inline
+  warning in the panel explaining that the run will fail until the rules are
+  reordered newest cutoff first (without blocking opening or saving).
 
 Studio saves `plan_design_assignment` with one `hire_date_cutoff` rule and two
 complete `plan_design_parameters` entries. Turning the panel off asks first if
