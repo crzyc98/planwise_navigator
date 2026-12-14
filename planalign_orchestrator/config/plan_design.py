@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import date
 from typing import Annotated, Literal
 
@@ -18,10 +19,12 @@ from pydantic import (
 from .workforce import ReenrollmentSweepSettings
 
 MatchFormulaFamily = Literal[
-    "deferral_based", "graded_by_service", "tenure_graded", "points_based"
+    "deferral_based", "graded_by_service", "tenure_graded", "points_based", "none"
 ]
 MatchTemplate = Literal["simple", "tiered", "stretch", "safe_harbor", "qaca"]
-CoreFormulaFamily = Literal["flat", "graded_by_service", "points_based", "age_banded"]
+CoreFormulaFamily = Literal[
+    "flat", "graded_by_service", "points_based", "age_banded", "none"
+]
 
 # Scenario and plan-design ids are written into dbt SQL as string literals, so
 # they are limited to characters that need no quoting or escaping.
@@ -49,6 +52,22 @@ class HireDateCutoffRule(BaseModel):
     plan_design_id: ConfigIdentifier
 
 
+def validate_cutoff_rule_order(cutoffs: list[date]) -> None:
+    """Reject duplicate or non-descending hire-date cutoff rules."""
+    if len(cutoffs) != len(set(cutoffs)):
+        raise ValueError("hire-date cutoff rules must use distinct cutoff dates")
+    for previous, current in zip(cutoffs, cutoffs[1:]):
+        if current > previous:
+            raise ValueError(
+                "plan_design_assignment.rules must be in descending cutoff "
+                f"order (newest first): {previous.isoformat()} precedes "
+                f"{current.isoformat()}, which would silently disable the "
+                "later rule because rules match the first hire_date >= cutoff. "
+                "Configs with out-of-order rules were accepted before and "
+                "now fail at load."
+            )
+
+
 class PlanDesignAssignmentSettings(BaseModel):
     """Ordered assignment rules plus the fallback design."""
 
@@ -57,7 +76,7 @@ class PlanDesignAssignmentSettings(BaseModel):
 
     @model_validator(mode="after")
     def validate_design_ids(self) -> "PlanDesignAssignmentSettings":
-        """Reject whitespace identifiers and ambiguous duplicate cutoffs."""
+        """Reject whitespace identifiers, duplicate cutoffs, and out-of-order cutoffs."""
         design_ids = [
             self.default_plan_design_id,
             *(r.plan_design_id for r in self.rules),
@@ -66,9 +85,7 @@ class PlanDesignAssignmentSettings(BaseModel):
             raise ValueError(
                 "plan design ids must not have leading or trailing whitespace"
             )
-        cutoffs = [rule.cutoff for rule in self.rules]
-        if len(cutoffs) != len(set(cutoffs)):
-            raise ValueError("hire-date cutoff rules must use distinct cutoff dates")
+        validate_cutoff_rule_order([rule.cutoff for rule in self.rules])
         return self
 
     def design_set(self) -> list[str]:
@@ -132,6 +149,18 @@ class MatchParameterSet(BaseModel):
     graded_schedule: list[ServiceMatchBand] = Field(default_factory=list)
     tenure_graded_bands: list[TenureGradedBand] = Field(default_factory=list)
     points_tiers: list[ServiceMatchBand] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_none_family_cap(cls, data: object) -> object:
+        """Allow a ``family: none`` match block to omit ``cap_percent``."""
+        if (
+            isinstance(data, Mapping)
+            and data.get("family") == "none"
+            and data.get("cap_percent") is None
+        ):
+            return {**data, "cap_percent": 0.0}
+        return data
 
     @field_validator("family", mode="before")
     @classmethod
@@ -208,10 +237,23 @@ class CoreParameterSet(BaseModel):
     integration_level_value: int | None = Field(default=None, ge=0)
     integration_disparity_rate: float | None = Field(default=None, ge=0.0, le=1.0)
 
+    @model_validator(mode="before")
+    @classmethod
+    def default_none_family_rate(cls, data: object) -> object:
+        """Allow a ``family: none`` core block to omit ``contribution_rate``."""
+        if (
+            isinstance(data, Mapping)
+            and data.get("family") == "none"
+            and data.get("contribution_rate") is None
+        ):
+            return {**data, "contribution_rate": 0.0}
+        return data
+
     @model_validator(mode="after")
     def validate_schedule(self) -> "CoreParameterSet":
         if (
-            self.integration_level_mode
+            self.family != "none"
+            and self.integration_level_mode
             in {"explicit", "percent_of_ss_wage_base", "fixed_dollar"}
             and self.integration_level_value is None
         ):

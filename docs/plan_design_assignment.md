@@ -16,7 +16,15 @@ plan_design_assignment:
 ```
 
 Employees hired on or after the cutoff receive `current_design`; all others
-receive `legacy_design`. Existing employees are never reevaluated in later
+receive `legacy_design`. When multiple rules are configured, they are evaluated
+as a first-match `CASE` on `hire_date >= cutoff` and must be listed in strictly
+descending cutoff order (newest cutoff first). Out-of-order rules are rejected
+when a run starts (such configs were accepted before). Studio still opens a
+saved scenario that has them so the rules can be corrected, but until they are,
+its configuration preview is unavailable and settings filled from engine values
+show as unresolved because an earlier cutoff
+listed first would silently disable later rules; duplicate cutoff dates are also
+rejected. Existing employees are never reevaluated in later
 years. If the block is omitted, the legacy scalar `plan_design_id` is used and
 the generated results retain the prior single-design behavior.
 
@@ -66,13 +74,50 @@ for every assignable design; an assignment rule by itself does not change a
 formula. The typed fields and units are defined in
 [`plan_design.py`](../planalign_orchestrator/config/plan_design.py).
 
-Supported match families are deferral-based, service-graded, tenure-graded, and
-age-plus-service points-based. Core families are flat, service-graded,
-age-banded, and points-based. Match rates and flat/service core rates are
-fractions; age/points core schedule rates are percentages. Bands use lower
-inclusive, upper exclusive bounds. Per-design auto-enrollment controls the
-default deferral, window, and scope; eligibility controls waiting days;
-escalation controls increment and cap. Other global rules still apply.
+Supported match families are `deferral_based`, `graded_by_service`,
+`tenure_graded`, `points_based`, and `none`. Core families are `flat`,
+`graded_by_service`, `age_banded`, `points_based`, and `none`. Match rates and
+flat/service core rates are fractions; age/points core schedule rates are
+percentages. Bands use lower inclusive, upper exclusive bounds. Per-design
+auto-enrollment controls the default deferral, window, and scope; eligibility
+controls waiting days; escalation controls increment and cap. Other global rules
+still apply.
+
+### Dropping core or match (`none`) and run-wide precedence
+
+A plan design can omit the employer match (`match.family: none`), the employer
+core contribution (`employer_core.family: none`), or both. When `family: none`
+is set, `cap_percent` / `contribution_rate` and schedules may be omitted and
+default to `0.0` (and core integration is off for that design).
+
+- **Precedence:** a run-wide `none` wins. With a run-wide core status of `none`
+  every design gets no core contribution, and with a run-wide match status of
+  `none` every design gets no match. The run-wide status is `dc_plan.core_status`
+  / `dc_plan.match_status` when set; only when `dc_plan` leaves it unset does
+  `employer_core_contribution.status` / `employer_match.employer_match_status`
+  apply. Otherwise any design with `family: none` gets no contribution and all
+  other designs are unaffected.
+- **A design never inherits `none`.** A design that leaves out its family takes
+  the engine-section formula (`employer_match.employer_match_status` /
+  `employer_core_contribution.status`), not the `dc_plan` status, except that
+  an engine-section `none` falls back to deferral-based match / flat core. Such a design must still carry its own tiers
+  or rate, or say `family: none` itself.
+- **Eligibility and audit trail:** employees excluded by a run-wide `none` or by
+  their assigned design are recorded as not eligible
+  (`eligible_for_core = FALSE` / `eligible_for_match = FALSE` in
+  `int_employer_eligibility` and `fct_workforce_snapshot`) with reason
+  `design_excluded` in `core_eligibility_reason` / `match_eligibility_reason`,
+  and `$0` contribution — never as eligible at 0%.
+- **No match means no match magnet or match response:** employees in a
+  `match.family: none` design (or under a run-wide `match_status: none`) have a
+  voluntary match-magnet ceiling of `0` (magnet inactive in both directions) and
+  generate no `deferral_match_response` events (neither upward nor downward).
+  They keep deferring and keep any employer core contribution they qualify for.
+- **The older off switches are unchanged.** `dc_plan.core_enabled: false`,
+  `employer_core_contribution.enabled: false` and `dc_plan.match_enabled: false`
+  still pay nothing to every design, but behave as they always have: the
+  eligibility flags and reasons are not changed, and with the match switched
+  off this way the match magnet and match-response events still run.
 
 Employee-level `fct_yearly_events` and `fct_workforce_snapshot` facts expose the
 assigned design ID. Review contributions and participation by this ID when
@@ -128,11 +173,21 @@ employer_match:
   cutoff: no core or match; hired from the cutoff to the design rule: default
   design's benefit; hired on or after the design rule: new-hire design's
   benefit).
-- **Audit columns:** `int_employer_eligibility` records `core_eligibility_reason`
-  and `match_eligibility_reason` (adding `hired_before_cutoff` and
-  `missing_hire_date` ahead of other reasons in both match eligibility modes),
-  plus `core_hired_on_or_after` and `match_hired_on_or_after`.
+- **Audit columns and reason precedence:** `int_employer_eligibility` records
+  `core_eligibility_reason` and `match_eligibility_reason` plus
+  `core_hired_on_or_after` and `match_hired_on_or_after`, and
   `fct_workforce_snapshot` exposes `eligible_for_core` and `eligible_for_match`.
+  When multiple exclusions apply to the same employee in a year, reasons are
+  evaluated in this fixed order (in both match eligibility modes):
+  1. `design_excluded` (the run-wide status is `none` or the employee's assigned
+     plan design has `family: none`)
+  2. `missing_hire_date` (hire-date cutoff is set and `employee_hire_date` is
+     missing)
+  3. `hired_before_cutoff` (hire-date cutoff is set and `employee_hire_date` is
+     earlier than `hired_on_or_after`)
+  4. Annual eligibility rules (`backward_compatibility_simple_rule` when
+     `employer_match.apply_eligibility` is `false`, or `insufficient_hours`,
+     `insufficient_tenure`, `inactive_eoy`, and finally `eligible`).
 - **Edge cases and warnings:** a census with missing hire dates stops at staging
   by default. With `setup.enforce_contracts: false`, a missing hire date fails
   closed (`eligible_for_core = FALSE` / `eligible_for_match = FALSE`, reason

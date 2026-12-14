@@ -5,6 +5,7 @@ const money = (value: number | null) => value == null ? '—' : value.toLocaleSt
 const percent = (value: number | null) => value == null ? '—' : `${(value * 100).toFixed(1)}%`;
 
 const ELIGIBILITY_REASON_LABELS: Record<string, string> = {
+  design_excluded: 'Plan design has no contribution',
   hired_before_cutoff: 'Hired before cutoff',
   missing_hire_date: 'Missing hire date',
   insufficient_hours: 'Under hours requirement',
