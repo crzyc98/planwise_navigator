@@ -63,10 +63,11 @@ export function GrandfatheredDesignControl() {
 
 function Explainer() {
   return <div className="sm:col-span-6 space-y-3 text-xs text-ink-muted">
-    <p>Runs two plan designs in one simulation. Employees hired before the cutoff keep the plan on this page.
-      Employees hired on or after it get a different employer match, core contribution, or both. Each employee
-      keeps their design in every year. Eligibility rules, automatic enrollment, automatic increases and
-      employee behavior assumptions are the same for both designs.</p>
+    <p>Runs two plan designs in one simulation, split by hire date. By default, both designs start from the plan on
+      this page; you can drop the employer match or core contribution for employees hired before the cutoff, give
+      employees hired on or after it a different match or core contribution, or both. Each employee keeps their design
+      in every year. Eligibility rules, automatic enrollment, automatic increases and employee behavior assumptions are
+      the same for both designs.</p>
     <div className="bg-info-surface border border-info-border p-3 rounded-lg flex items-start gap-2">
       <Info size={16} className="text-info-ink mt-0.5 flex-shrink-0" />
       <p className="text-info-ink"><strong>Not the same as Cost Comparison.</strong> Its “Grandfather existing employees” option
@@ -122,7 +123,7 @@ function DesignChangeChoices({ design, update }: { design: GrandfatheredDesignFo
         {label}
       </label>)}
     </div>
-    <p className="mt-1 text-xs text-ink-muted">Anything not checked stays the same as for existing employees.</p>
+    <p className="mt-1 text-xs text-ink-muted">Anything not checked uses the formula set on this page.</p>
   </fieldset>;
 }
 

@@ -9735,6 +9735,8 @@ export interface components {
             evidence: components["schemas"]["ReportEvidence"];
             /** Missing Evidence */
             missing_evidence: components["schemas"]["EvidenceFinding"][];
+            /** Plan Designs */
+            plan_designs?: components["schemas"]["AssignedPlanDesignEvidence"][] | null;
             /**
              * Report Schema Version
              * @default 1.0
@@ -9777,8 +9779,6 @@ export interface components {
             configuration: components["schemas"]["ConfigurationEvidence"];
             /** Event Counts */
             event_counts: components["schemas"]["AnnualEventCount"][];
-            /** Plan Designs */
-            plan_designs?: components["schemas"]["AssignedPlanDesignEvidence"][] | null;
             /** Random Seed */
             random_seed: number | null;
             run: components["schemas"]["RunIdentityEvidence"];

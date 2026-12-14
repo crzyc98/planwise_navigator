@@ -241,7 +241,7 @@ export default function RunProvenanceReport() {
           <EvidenceValue label="Duration" value={formatDuration(evidence.timing.duration_seconds)} />
           <EvidenceValue label="Terminal stage" value={evidence.timing.terminal_stage} />
         </dl>
-        {evidence.plan_designs && evidence.plan_designs.length > 0 && (
+        {report.plan_designs && report.plan_designs.length > 0 && (
           <div className="mt-5 overflow-x-auto">
             <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">Assigned plan designs</h3>
             <table className="min-w-full text-sm">
@@ -254,7 +254,7 @@ export default function RunProvenanceReport() {
                 </tr>
               </thead>
               <tbody>
-                {evidence.plan_designs.map(item => (
+                {report.plan_designs.map(item => (
                   <tr key={`${item.cohort}-${item.plan_design_id}`} className="border-t border-border align-top">
                     <td className="px-3 py-2">{item.cohort}</td>
                     <td className="px-3 py-2 font-mono text-xs">{item.plan_design_id}</td>

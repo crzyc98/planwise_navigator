@@ -40,10 +40,10 @@ export function existingFormula(form: FormData, design: GrandfatheredDesignForm)
   };
 }
 
-/** The new-hire formula: existing-employee formulas with only the chosen parts replaced. */
+/** The new-hire formula: plan-wide formulas with only the chosen parts replaced. */
 export function newHireFormula(form: FormData, design: GrandfatheredDesignForm): DesignFormula {
   return {
-    ...existingFormula(form, design),
+    ...pickFormula(form),
     ...(design.changeMatch ? pick(design.newHireFormula, MATCH_FORMULA_KEYS) : {}),
     ...(design.changeCore ? pick(design.newHireFormula, CORE_FORMULA_KEYS) : {}),
   };
@@ -136,6 +136,7 @@ export function grandfatheredDesignFromConfig(config: Json, form: FormData): Gra
   const newHire = asJson(parameters[split.newHireId]);
   const formula = formulaFromDesign(newHire, form);
   if (!formula) return null;
+  const page = designParameters(form);
   const existingNoMatch = form.dcMatchMode !== 'none' && asJson(existing.match).family === 'none';
   const existingNoCore = form.dcCoreStatus !== 'none' && asJson(existing.employer_core).family === 'none';
   const draft: GrandfatheredDesignForm = {
@@ -145,8 +146,8 @@ export function grandfatheredDesignFromConfig(config: Json, form: FormData): Gra
     newHireDesignId: split.newHireId,
     existingNoMatch,
     existingNoCore,
-    changeMatch: !sameBenefit(newHire.match, existing.match),
-    changeCore: !sameBenefit(newHire.employer_core, existing.employer_core),
+    changeMatch: !sameBenefit(newHire.match, page.match),
+    changeCore: !sameBenefit(newHire.employer_core, page.employer_core),
     newHireFormula: formula,
     savedActive: true,
   };

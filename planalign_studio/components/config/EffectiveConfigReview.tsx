@@ -26,14 +26,29 @@ export function redactReviewValue(value: unknown, key = ''): unknown {
 
 const DESIGN_BENEFIT_PATH = /^plan_design_parameters\.[^.]+\.(match|employer_core)$/;
 
-function flatten(config: Config, prefix = ''): Config {
+function noneBenefitPaths(saved: Config, draft: Config): Set<string> {
+  const paths = new Set<string>();
+  for (const root of [saved, draft]) {
+    for (const [designId, design] of Object.entries(asConfig(root.plan_design_parameters))) {
+      const record = asConfig(design);
+      for (const part of ['match', 'employer_core'] as const) {
+        if (asConfig(record[part]).family === 'none') {
+          paths.add(`plan_design_parameters.${designId}.${part}`);
+        }
+      }
+    }
+  }
+  return paths;
+}
+
+function flatten(config: Config, leafPaths: ReadonlySet<string>, prefix = ''): Config {
   return Object.fromEntries(Object.entries(config).flatMap(([key, value]) => {
     const path = prefix ? `${prefix}.${key}` : key;
-    if (DESIGN_BENEFIT_PATH.test(path) && value && typeof value === 'object' && !Array.isArray(value)) {
+    if (leafPaths.has(path) && value && typeof value === 'object' && !Array.isArray(value)) {
       return [[path, value]];
     }
     return value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.entries(flatten(asConfig(value), path)) : [[path, value]];
+      ? Object.entries(flatten(asConfig(value), leafPaths, path)) : [[path, value]];
   }));
 }
 
@@ -45,8 +60,9 @@ function sameReviewLeaf(key: string, left: unknown, right: unknown): boolean {
 }
 
 export function reviewChanges(saved: Config, draft: Config) {
-  const before = flatten(saved);
-  const after = flatten(draft);
+  const leafPaths = noneBenefitPaths(saved, draft);
+  const before = flatten(saved, leafPaths);
+  const after = flatten(draft, leafPaths);
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
     .filter(key => !sameReviewLeaf(key, before[key], after[key]))
     .map(key => ({ key, before: redactReviewValue(before[key], key), after: redactReviewValue(after[key], key) }));
@@ -350,9 +366,14 @@ export interface ReviewPlanDesignRow {
 
 /** Plain-language summary of per-design match and core rules for EffectiveConfigReview. */
 export function summarizePlanDesigns(variables: Config, configuration: Config): ReviewPlanDesignRow[] {
-  const params = asConfig(variables.plan_design_parameters ?? configuration.plan_design_parameters);
+  const rawParams = variables.plan_design_parameters ?? configuration.plan_design_parameters;
+  const params = asConfig(rawParams);
   const assignment = variables.plan_design_assignment ?? configuration.plan_design_assignment;
-  const cohorts = extractAssignedCohorts({ plan_design_assignment: assignment });
+  const cohorts = extractAssignedCohorts({
+    plan_design_assignment: assignment,
+    plan_design_parameters: rawParams,
+    plan_design_id: variables.plan_design_id ?? configuration.plan_design_id,
+  });
   const ids = cohorts ? cohorts.map(cohort => cohort.id) : Object.keys(params);
   if (!ids.length) return [];
 
@@ -361,15 +382,19 @@ export function summarizePlanDesigns(variables: Config, configuration: Config): 
   const matchOffWide = variables.employer_match_enabled === false;
   const coreNoneWide = variables.employer_core_status === 'none';
   const coreOffWide = variables.employer_core_enabled === false;
+  const hasParams = rawParams !== undefined && rawParams !== null;
 
   return entries.map(({ id, who }) => {
-    const design = asConfig(params[id]);
+    const missing = hasParams && (!(id in params) || !params[id] || typeof params[id] !== 'object' || Array.isArray(params[id]));
+    const design = missing ? {} : asConfig(params[id]);
     const match = matchNoneWide ? 'No match (off for everyone)'
       : matchOffWide ? 'Off for everyone'
-        : design.match ? formatDesignMatch(design.match) : 'Uses plan-wide match';
+        : missing ? 'Not recorded'
+          : design.match ? formatDesignMatch(design.match, configuration) : 'Uses plan-wide match';
     const core = coreNoneWide ? 'No core contribution (off for everyone)'
       : coreOffWide ? 'Off for everyone'
-        : design.employer_core ? formatDesignCore(design.employer_core) : 'Uses plan-wide core contribution';
+        : missing ? 'Not recorded'
+          : design.employer_core ? formatDesignCore(design.employer_core, configuration) : 'Uses plan-wide core contribution';
     return { id, who, match, core };
   });
 }

@@ -1,0 +1,404 @@
+[
+  {
+    "name": "flat core omitting integration_enabled inherits dc_plan Social Security integration",
+    "config": {
+      "dc_plan": {
+        "match_enabled": true,
+        "core_enabled": true,
+        "core_status": "flat",
+        "core_contribution_rate_percent": 2.0,
+        "core_integration_enabled": true,
+        "core_integration_level_mode": "ss_wage_base",
+        "core_integration_disparity_rate_percent": 5.7
+      },
+      "plan_design_assignment": {
+        "default_plan_design_id": "existing",
+        "rules": [
+          {
+            "type": "hire_date_cutoff",
+            "cutoff": "2020-01-01",
+            "plan_design_id": "new_hires"
+          }
+        ]
+      },
+      "plan_design_parameters": {
+        "existing": {
+          "match": {
+            "family": "deferral_based",
+            "cap_percent": 0.04,
+            "tiers": [
+              { "employee_min": 0.0, "employee_max": 0.04, "match_rate": 1.0 }
+            ]
+          },
+          "employer_core": {
+            "family": "flat",
+            "contribution_rate": 0.03
+          }
+        },
+        "new_hires": {
+          "match": { "family": "none" },
+          "employer_core": {
+            "family": "flat",
+            "contribution_rate": 0.03,
+            "integration_enabled": false
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "id": "existing",
+        "who": "Hired before 2020-01-01",
+        "match": "100% of the first 4% deferred (up to 4% of pay)",
+        "core": "3% of pay, plus 5.7% of pay above the Social Security wage base",
+        "match_is_none": false,
+        "core_is_none": false
+      },
+      {
+        "id": "new_hires",
+        "who": "Hired on or after 2020-01-01",
+        "match": "No match",
+        "core": "3% of pay",
+        "match_is_none": true,
+        "core_is_none": false
+      }
+    ]
+  },
+  {
+    "name": "partial integration override inherits missing fields field by field from engine section",
+    "config": {
+      "employer_core_contribution": {
+        "enabled": true,
+        "status": "flat",
+        "contribution_rate": 0.03,
+        "integration": {
+          "enabled": true,
+          "level_mode": "fixed_dollar",
+          "level_value": 100000,
+          "disparity_rate": 0.043
+        }
+      },
+      "plan_design_assignment": {
+        "default_plan_design_id": "legacy",
+        "rules": [
+          {
+            "type": "hire_date_cutoff",
+            "cutoff": "2022-01-01",
+            "plan_design_id": "modern"
+          }
+        ]
+      },
+      "plan_design_parameters": {
+        "legacy": {
+          "match": {
+            "family": "deferral_based",
+            "cap_percent": 0.03,
+            "tiers": [
+              { "employee_min": 0.0, "employee_max": 0.06, "match_rate": 0.5 }
+            ]
+          },
+          "employer_core": {
+            "family": "flat",
+            "contribution_rate": 0.05,
+            "integration_enabled": true,
+            "integration_disparity_rate": 0.05
+          }
+        },
+        "modern": {
+          "match": { "family": "none" },
+          "employer_core": {
+            "family": "flat",
+            "contribution_rate": 0.04,
+            "integration_level_mode": "percent_of_ss_wage_base",
+            "integration_level_value": 80
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "id": "legacy",
+        "who": "Hired before 2022-01-01",
+        "match": "50% of the first 6% deferred (up to 3% of pay)",
+        "core": "5% of pay, plus 5% of pay above $100,000",
+        "match_is_none": false,
+        "core_is_none": false
+      },
+      {
+        "id": "modern",
+        "who": "Hired on or after 2022-01-01",
+        "match": "No match",
+        "core": "4% of pay, plus 4.3% of pay above 80% of the Social Security wage base",
+        "match_is_none": true,
+        "core_is_none": false
+      }
+    ]
+  },
+  {
+    "name": "points core inherits min-service rule and translated schedule from dc_plan",
+    "config": {
+      "dc_plan": {
+        "match_enabled": true,
+        "core_enabled": true,
+        "core_integration_enabled": false,
+        "core_status": "points_based",
+        "core_points_min_service_years": 3,
+        "core_points_pre_service_rate": 1.5,
+        "core_points_schedule": [
+          { "min_points": 0, "max_points": 50, "contribution_rate": 0.03 },
+          { "min_points": 50, "max_points": null, "contribution_rate": 0.05 }
+        ]
+      },
+      "plan_design_assignment": {
+        "default_plan_design_id": "existing",
+        "rules": [
+          {
+            "type": "hire_date_cutoff",
+            "cutoff": "2024-01-01",
+            "plan_design_id": "new_hires"
+          }
+        ]
+      },
+      "plan_design_parameters": {
+        "existing": {
+          "match": { "family": "none" },
+          "employer_core": {
+            "family": "points_based"
+          }
+        },
+        "new_hires": {
+          "match": {
+            "family": "graded_by_service",
+            "graded_schedule": [
+              {
+                "min_value": 0,
+                "max_value": null,
+                "match_rate": 0.5,
+                "max_deferral_pct": 0.06
+              }
+            ]
+          },
+          "employer_core": {
+            "family": "points_based",
+            "points_schedule": [
+              { "min_points": 0, "max_points": null, "rate": 4.0 }
+            ]
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "id": "existing",
+        "who": "Hired before 2024-01-01",
+        "match": "No match",
+        "core": "By points (age plus years of service): 1.5% until 3 years of service, then 3% (0–50 points), 5% (50+ points)",
+        "match_is_none": true,
+        "core_is_none": false
+      },
+      {
+        "id": "new_hires",
+        "who": "Hired on or after 2024-01-01",
+        "match": "By years of service. 0+ years: 50% of up to 6% deferred",
+        "core": "By points (age plus years of service): 1.5% until 3 years of service, then 4% (0+ points)",
+        "match_is_none": false,
+        "core_is_none": false
+      }
+    ]
+  },
+  {
+    "name": "graded and age-banded core inherit schedules and family from engine section, while none drops integration",
+    "config": {
+      "employer_core_contribution": {
+        "enabled": true,
+        "status": "age_banded",
+        "age_schedule": [
+          { "min_age": 0, "max_age": 40, "contribution_rate": 0.02 },
+          { "min_age": 40, "max_age": null, "contribution_rate": 0.04 }
+        ],
+        "graded_schedule": [
+          { "service_years_min": 0, "service_years_max": 5, "contribution_rate": 0.025 },
+          { "service_years_min": 5, "service_years_max": null, "contribution_rate": 0.05 }
+        ],
+        "integration": {
+          "enabled": true,
+          "level_mode": "ss_wage_base",
+          "disparity_rate": 0.02
+        }
+      },
+      "plan_design_assignment": {
+        "default_plan_design_id": "tier_a",
+        "rules": [
+          { "cutoff": "2025-01-01", "plan_design_id": "tier_c" },
+          { "cutoff": "2020-01-01", "plan_design_id": "tier_b" }
+        ]
+      },
+      "plan_design_parameters": {
+        "tier_a": {
+          "match": { "family": "none" },
+          "employer_core": {}
+        },
+        "tier_b": {
+          "match": { "family": "none" },
+          "employer_core": { "family": "graded_by_service", "integration_enabled": false }
+        },
+        "tier_c": {
+          "match": { "family": "none" },
+          "employer_core": { "family": "none" }
+        }
+      }
+    },
+    "expected": [
+      {
+        "id": "tier_a",
+        "who": "Hired before 2020-01-01",
+        "match": "No match",
+        "core": "By age: 2% (0–40 age), 4% (40+ age), plus 2% of pay above the Social Security wage base",
+        "match_is_none": true,
+        "core_is_none": false
+      },
+      {
+        "id": "tier_b",
+        "who": "Hired 2020-01-01 to before 2025-01-01",
+        "match": "No match",
+        "core": "By years of service: 2.5% (0–5 years), 5% (5+ years)",
+        "match_is_none": true,
+        "core_is_none": false
+      },
+      {
+        "id": "tier_c",
+        "who": "Hired on or after 2025-01-01",
+        "match": "No match",
+        "core": "No core contribution",
+        "match_is_none": true,
+        "core_is_none": true
+      }
+    ]
+  },
+  {
+    "name": "single assigned design with empty rules and plan_design_parameters uses resolved block",
+    "config": {
+      "dc_plan": {
+        "match_enabled": true,
+        "match_status": "deferral_based",
+        "match_tiers": [
+          { "employee_min": 0.0, "employee_max": 0.06, "match_rate": 0.5 }
+        ],
+        "match_cap_percent": 0.03,
+        "core_enabled": true,
+        "core_status": "flat",
+        "core_contribution_rate_percent": 2.0,
+        "core_integration_enabled": true,
+        "core_integration_level_mode": "ss_wage_base",
+        "core_integration_disparity_rate_percent": 3.0
+      },
+      "plan_design_assignment": {
+        "default_plan_design_id": "only",
+        "rules": []
+      },
+      "plan_design_parameters": {
+        "only": {
+          "match": { "family": "none" },
+          "employer_core": { "family": "flat", "contribution_rate": 0.04 }
+        }
+      }
+    },
+    "expected": [
+      {
+        "id": "only",
+        "who": "All employees",
+        "match": "No match",
+        "core": "4% of pay, plus 3% of pay above the Social Security wage base",
+        "match_is_none": true,
+        "core_is_none": false
+      }
+    ]
+  },
+  {
+    "name": "single design via plan_design_id with plan_design_parameters uses resolved block",
+    "config": {
+      "plan_design_id": "custom_only",
+      "dc_plan": {
+        "match_enabled": true,
+        "match_status": "deferral_based",
+        "match_tiers": [
+          { "employee_min": 0.0, "employee_max": 0.06, "match_rate": 0.5 }
+        ],
+        "match_cap_percent": 0.03,
+        "core_enabled": true,
+        "core_status": "flat",
+        "core_contribution_rate_percent": 2.0
+      },
+      "plan_design_parameters": {
+        "custom_only": {
+          "match": {
+            "family": "deferral_based",
+            "cap_percent": 0.04,
+            "tiers": [
+              { "employee_min": 0.0, "employee_max": 0.04, "match_rate": 1.0 }
+            ]
+          },
+          "employer_core": { "family": "none" }
+        }
+      }
+    },
+    "expected": [
+      {
+        "id": "custom_only",
+        "who": "All employees",
+        "match": "100% of the first 4% deferred (up to 4% of pay)",
+        "core": "No core contribution",
+        "match_is_none": false,
+        "core_is_none": true
+      }
+    ]
+  },
+  {
+    "name": "malformed match tiers, string rates, and missing design return Not recorded without throwing",
+    "config": {
+      "plan_design_assignment": {
+        "default_plan_design_id": "bad_tiers",
+        "rules": [
+          { "cutoff": "2022-01-01", "plan_design_id": "missing_design" },
+          { "cutoff": "2018-01-01", "plan_design_id": "bad_rate" }
+        ]
+      },
+      "plan_design_parameters": {
+        "bad_tiers": {
+          "match": { "family": "deferral_based", "tiers": [null] },
+          "employer_core": { "family": "graded_by_service", "graded_schedule": 1 }
+        },
+        "bad_rate": {
+          "match": { "family": "deferral_based", "tiers": 1 },
+          "employer_core": { "family": "flat", "contribution_rate": "5%" }
+        }
+      }
+    },
+    "expected": [
+      {
+        "id": "bad_tiers",
+        "who": "Hired before 2018-01-01",
+        "match": "Not recorded",
+        "core": "Not recorded",
+        "match_is_none": false,
+        "core_is_none": false
+      },
+      {
+        "id": "bad_rate",
+        "who": "Hired 2018-01-01 to before 2022-01-01",
+        "match": "Not recorded",
+        "core": "Not recorded",
+        "match_is_none": false,
+        "core_is_none": false
+      },
+      {
+        "id": "missing_design",
+        "who": "Hired on or after 2022-01-01",
+        "match": "Not recorded",
+        "core": "Not recorded",
+        "match_is_none": false,
+        "core_is_none": false
+      }
+    ]
+  }
+]

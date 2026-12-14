@@ -12,10 +12,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+import math
+import re
 from typing import Any
 
 from planalign_api.models.report import ReportPlanDesign
+from planalign_orchestrator.config.loader import (
+    core_integration_config,
+    resolve_design_core_payload,
+)
 from planalign_orchestrator.config.permitted_disparity import (
     normalize_dc_plan_integration,
 )
@@ -79,11 +85,43 @@ def describe_plan_design(config: Config | None) -> ReportPlanDesign:
     )
 
 
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 def _num(value: Any) -> float | None:
-    """A recorded number, or None when the setting is absent or blank."""
+    """A recorded finite number, or None when absent, blank, or malformed."""
     if value is None or isinstance(value, bool) or value == "":
         return None
-    return float(value)
+    if not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _whole_int(value: Any) -> int | None:
+    """A recorded whole integer, rejecting booleans and non-integral floats."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    number = _num(value)
+    return int(number) if number is not None and number.is_integer() else None
+
+
+def _mapping_list(value: Any) -> list[Band] | None:
+    """Return a list of mappings, or None if not a list or any item is invalid."""
+    if not isinstance(value, list) or not all(
+        isinstance(item, Mapping) for item in value
+    ):
+        return None
+    return value
+
+
+def _non_empty_str(value: Any) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def _pct(fraction: float) -> str:
@@ -100,22 +138,33 @@ def _plural(count: int, unit: str) -> str:
     return f"{count} {unit}" if count == 1 else f"{count} {unit}s"
 
 
-def _range(low: Any, high: Any, unit: str) -> str:
+def _bound_text(value: Any) -> str | None:
+    number = _num(value)
+    if number is None:
+        return None
+    return str(int(number)) if number.is_integer() else f"{number:g}"
+
+
+def _range(low: Any, high: Any, unit: str) -> str | None:
+    low_text = _bound_text(low)
+    if low_text is None:
+        return None
     if high is None:
-        return f"{low}+ {unit}"
-    return f"{low}–{high} {unit}"
+        return f"{low_text}+ {unit}"
+    high_text = _bound_text(high)
+    return None if high_text is None else f"{low_text}–{high_text} {unit}"
 
 
 # --------------------------------------------------------------------------
 # Eligibility, auto-enrollment, escalation
 # --------------------------------------------------------------------------
 def _eligibility(dc: Config) -> str:
-    months = dc.get("eligibility_months")
+    months = _whole_int(dc.get("eligibility_months"))
     if months is None:
         return NOT_RECORDED
-    if int(months) == 0:
+    if months == 0:
         return "Eligible to defer immediately on hire."
-    return f"Eligible to defer after {_plural(int(months), 'month')} of service."
+    return f"Eligible to defer after {_plural(months, 'month')} of service."
 
 
 def _auto_settings(config: Config) -> Config:
@@ -187,7 +236,7 @@ def _escalation(dc: Config) -> str:
         text += "; the yearly increase is not recorded"
     if dc.get("escalation_mode") == "participant_elected":
         text = "Opt-in: participants who sign up " + text[len("Deferrals ") :]
-    delay = int(dc.get("escalation_delay_years") or 0)
+    delay = _whole_int(dc.get("escalation_delay_years")) or 0
     if delay > 0:
         text += f", starting {_plural(delay, 'year')} after enrollment"
     return text + "."
@@ -210,22 +259,31 @@ def _deferral_tiers(tiers: list[Band]) -> str | None:
             return None
         word = "the first" if index == 0 else "the next"
         parts.append(f"{_pct(rate)} of {word} {_pct(high - low)}")
-    return ", then ".join(parts) + " deferred"
+    return ", then ".join(parts) + " deferred" if parts else None
+
+
+def _tiers_total_match(tiers: list[Band]) -> float:
+    total = 0.0
+    for tier in tiers:
+        low = _num(tier.get("employee_min")) or 0.0
+        high = _num(tier.get("employee_max")) or 0.0
+        rate = _num(tier.get("match_rate")) or 0.0
+        total += rate * (high - low)
+    return total
 
 
 def _deferral_match(dc: Config) -> str:
-    tiers = list(dc.get("match_tiers") or [])
+    tiers = _mapping_list(dc.get("match_tiers"))
     text = _deferral_tiers(tiers) if tiers else None
-    if text is None:
+    if not tiers or text is None:
         return NOT_RECORDED
-    cap = _num(dc.get("match_cap_percent"))
+    raw_cap = dc.get("match_cap_percent")
+    cap = _num(raw_cap)
+    if raw_cap is not None and raw_cap != "" and cap is None:
+        return NOT_RECORDED
     if cap is None:
         return f"{text}; the cap on the match is not recorded."
-    total = sum(
-        float(t["match_rate"]) * (float(t["employee_max"]) - float(t["employee_min"]))
-        for t in tiers
-    )
-    return f"{text} (up to {_pct(min(total, cap))} of pay)."
+    return f"{text} (up to {_pct(min(_tiers_total_match(tiers), cap))} of pay)."
 
 
 def _band_percents(band: Band) -> tuple[float, float] | None:
@@ -247,7 +305,9 @@ def _band_percents(band: Band) -> tuple[float, float] | None:
     return rate, (limit * 100 if limit <= 1 else limit)
 
 
-def _banded_match(bands: list[Band], low: str, high: str, unit: str) -> str:
+def _banded_match(bands: list[Band] | None, low: str, high: str, unit: str) -> str:
+    if not bands:
+        return NOT_RECORDED
     parts = []
     for band in bands:
         percents = _band_percents(band)
@@ -256,24 +316,27 @@ def _banded_match(bands: list[Band], low: str, high: str, unit: str) -> str:
         rate, limit = percents
         lo = band.get(low, band.get(f"min_{unit}"))
         hi = band.get(high, band.get(f"max_{unit}"))
+        span = _range(lo, hi, unit)
+        if span is None:
+            return NOT_RECORDED
         parts.append(
-            f"{_range(lo, hi, unit)}: {_pct_points(rate)} "
-            f"of up to {_pct_points(limit)} deferred"
+            f"{span}: {_pct_points(rate)} of up to {_pct_points(limit)} deferred"
         )
     return "; ".join(parts) + "." if parts else NOT_RECORDED
 
 
 def _tenure_graded_match(dc: Config) -> str:
-    bands = list(dc.get("tenure_graded_bands") or [])
+    bands = _mapping_list(dc.get("tenure_graded_bands"))
+    if not bands:
+        return NOT_RECORDED
     parts = []
     for band in bands:
-        tiers = _deferral_tiers(list(band.get("tiers") or []))
-        if tiers is None:
-            return NOT_RECORDED
+        tier_rows = _mapping_list(band.get("tiers"))
+        tiers = _deferral_tiers(tier_rows) if tier_rows else None
         years = _range(band.get("min_years"), band.get("max_years"), "years")
+        if tiers is None or years is None:
+            return NOT_RECORDED
         parts.append(f"{years}: {tiers}")
-    if not parts:
-        return NOT_RECORDED
     return "By years of service. " + "; ".join(parts) + "."
 
 
@@ -290,7 +353,10 @@ _MATCH_MODES: dict[str, Callable[[Config], str]] = {
     "tenure_based": _by(
         "By years of service. ",
         lambda dc: _banded_match(
-            list(dc.get("tenure_match_tiers") or []), "min_years", "max_years", "years"
+            _mapping_list(dc.get("tenure_match_tiers")),
+            "min_years",
+            "max_years",
+            "years",
         ),
     ),
     # Only dc_plan.match_graded_schedule reaches the engine; a legacy
@@ -298,7 +364,7 @@ _MATCH_MODES: dict[str, Callable[[Config], str]] = {
     "graded_by_service": _by(
         "By years of service. ",
         lambda dc: _banded_match(
-            list(dc.get("match_graded_schedule") or []),
+            _mapping_list(dc.get("match_graded_schedule")),
             "service_years_min",
             "service_years_max",
             "years",
@@ -307,7 +373,7 @@ _MATCH_MODES: dict[str, Callable[[Config], str]] = {
     "points_based": _by(
         "By points (age plus years of service). ",
         lambda dc: _banded_match(
-            list(dc.get("points_match_tiers") or []),
+            _mapping_list(dc.get("points_match_tiers")),
             "min_points",
             "max_points",
             "points",
@@ -317,17 +383,25 @@ _MATCH_MODES: dict[str, Callable[[Config], str]] = {
 }
 
 
+def _match_formula(dc: Config) -> tuple[str, bool]:
+    """Match formula sentence without hire-date cutoff or conditions.
+
+    Returns ``(text, known_mode)``.
+    """
+    mode = str(dc.get("match_status") or "deferral_based")
+    describe = _MATCH_MODES.get(mode)
+    if describe is None:
+        return f"{mode.replace('_', ' ').capitalize()} match.", False
+    return describe(dc), True
+
+
 def _match(dc: Config, config: Config) -> str:
     if dc.get("match_enabled") is False or _status_is_none(config, dc, "match"):
         return "No employer match."
     cutoff = _hire_cutoff(config, dc, "match")
-    mode = str(dc.get("match_status") or "deferral_based")
-    describe = _MATCH_MODES.get(mode)
-    if describe is None:
-        return f"{mode.replace('_', ' ').capitalize()} match." + _hire_date_sentence(
-            cutoff
-        )
-    text = describe(dc)
+    text, known_mode = _match_formula(dc)
+    if not known_mode:
+        return text + _hire_date_sentence(cutoff)
     if text == NOT_RECORDED:
         return _formula_not_recorded_with_cutoff(cutoff)
     return text + _hire_date_sentence(cutoff) + _conditions(dc, "match")
@@ -347,15 +421,18 @@ def _core_rate(band: Band) -> float | None:
     return _num(band.get("rate"))
 
 
-def _core_bands(bands: list[Band], low: str, high: str, unit: str) -> str:
+def _core_bands(bands: list[Band] | None, low: str, high: str, unit: str) -> str:
+    if not bands:
+        return NOT_RECORDED
     parts = []
     for band in bands:
         rate = _core_rate(band)
-        if rate is None:
-            return NOT_RECORDED
         lo = band.get(low, band.get(f"min_{unit}"))
         hi = band.get(high, band.get(f"max_{unit}"))
-        parts.append(f"{_pct_points(rate)} ({_range(lo, hi, unit)})")
+        span = _range(lo, hi, unit)
+        if rate is None or span is None:
+            return NOT_RECORDED
+        parts.append(f"{_pct_points(rate)} ({span})")
     return ", ".join(parts) if parts else NOT_RECORDED
 
 
@@ -363,7 +440,7 @@ _CORE_MODES: dict[str, Callable[[Config], str]] = {
     "graded_by_service": _by(
         "By years of service: ",
         lambda dc: _core_bands(
-            list(dc.get("core_graded_schedule") or []),
+            _mapping_list(dc.get("core_graded_schedule")),
             "service_years_min",
             "service_years_max",
             "years",
@@ -372,7 +449,7 @@ _CORE_MODES: dict[str, Callable[[Config], str]] = {
     "points_based": _by(
         "By points (age plus years of service): ",
         lambda dc: _core_bands(
-            list(dc.get("core_points_schedule") or []),
+            _mapping_list(dc.get("core_points_schedule")),
             "min_points",
             "max_points",
             "points",
@@ -381,16 +458,14 @@ _CORE_MODES: dict[str, Callable[[Config], str]] = {
     "age_banded": _by(
         "By age: ",
         lambda dc: _core_bands(
-            list(dc.get("core_age_schedule") or []), "min_age", "max_age", "age"
+            _mapping_list(dc.get("core_age_schedule")), "min_age", "max_age", "age"
         ),
     ),
 }
 
 
-def _core(dc: Config, config: Config) -> str:
-    if dc.get("core_enabled") is False or _status_is_none(config, dc, "core"):
-        return "No core contribution."
-    cutoff = _hire_cutoff(config, dc, "core")
+def _core_formula(dc: Config, config: Config) -> str:
+    """Core formula sentence without hire-date cutoff or conditions."""
     status = str(dc.get("core_status") or "flat")
     describe = _CORE_MODES.get(status)
     if describe is not None:
@@ -399,18 +474,40 @@ def _core(dc: Config, config: Config) -> str:
         rate = _num(dc.get("core_contribution_rate_percent"))
         base = NOT_RECORDED if rate is None else f"{_pct_points(rate)} of pay"
     if base == NOT_RECORDED:
-        return _formula_not_recorded_with_cutoff(cutoff)
+        return NOT_RECORDED
     text = base.rstrip(".") + _integration(dc, config)
-    return (
-        f"{text}, whether or not the employee defers."
-        + _hire_date_sentence(cutoff)
-        + _conditions(dc, "core")
-    )
+    return f"{text}, whether or not the employee defers."
+
+
+def _core(dc: Config, config: Config) -> str:
+    if dc.get("core_enabled") is False or _status_is_none(config, dc, "core"):
+        return "No core contribution."
+    cutoff = _hire_cutoff(config, dc, "core")
+    formula = _core_formula(dc, config)
+    if formula == NOT_RECORDED:
+        return _formula_not_recorded_with_cutoff(cutoff)
+    return formula + _hire_date_sentence(cutoff) + _conditions(dc, "core")
+
+
+def _dc_integration_fields_valid(dc: Config) -> bool:
+    enabled = dc.get("core_integration_enabled")
+    if enabled is not None and not isinstance(enabled, bool):
+        return False
+    if "core_integration_disparity_rate_percent" in dc:
+        if _num(dc.get("core_integration_disparity_rate_percent")) is None:
+            return False
+    elif dc.get("core_integration_disparity_rate") not in (None, ""):
+        if _num(dc.get("core_integration_disparity_rate")) is None:
+            return False
+    level = dc.get("core_integration_level_value")
+    return level is None or _num(level) is not None
 
 
 def _integration_settings(dc: Config, config: Config) -> dict[str, Any]:
     """Integration in the engine's decimal shape, or {} when not recorded."""
     if "core_integration_enabled" in dc:
+        if not _dc_integration_fields_valid(dc):
+            return {}
         has_rate = (
             "core_integration_disparity_rate_percent" in dc
             or "core_integration_disparity_rate" in dc
@@ -419,7 +516,10 @@ def _integration_settings(dc: Config, config: Config) -> dict[str, Any]:
         if not has_rate:
             settings["disparity_rate"] = None
         return settings
-    raw = (config.get("employer_core_contribution") or {}).get("integration") or {}
+    section = config.get("employer_core_contribution")
+    raw = section.get("integration") if isinstance(section, Mapping) else None
+    if not isinstance(raw, Mapping):
+        return {}
     return {
         "enabled": raw.get("enabled"),
         "level_mode": raw.get("level_mode"),
@@ -522,10 +622,10 @@ def _hire_cutoff(config: Config, dc: Config, kind: str) -> str | None:
 def _conditions(dc: Config, prefix: str) -> str:
     """' Requires 1,000 hours and employment on the last day of the year.'"""
     needs = []
-    hours = int(dc.get(f"{prefix}_min_hours_annual") or 0)
+    hours = _whole_int(dc.get(f"{prefix}_min_hours_annual")) or 0
     if hours > 0:
         needs.append(f"{hours:,} hours in the year")
-    tenure = int(dc.get(f"{prefix}_min_tenure_years") or 0)
+    tenure = _whole_int(dc.get(f"{prefix}_min_tenure_years")) or 0
     if tenure > 0:
         needs.append(f"{_plural(tenure, 'year')} of service")
     if dc.get(f"{prefix}_require_year_end_active"):
@@ -538,39 +638,140 @@ def _conditions(dc: Config, prefix: str) -> str:
 # --------------------------------------------------------------------------
 # Multi-design (grandfathered) plan assignment descriptions (#1430)
 # --------------------------------------------------------------------------
+PlanDesignIssue = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class _CoreInheritanceContext:
+    inherited_core: dict[str, Any]
+    core_family: str
+    integration: dict[str, Any]
+    integration_malformed: bool
+    bad_schedules: frozenset[str]
+
+
 def _iso_cutoff(value: Any) -> str | None:
-    if isinstance(value, date):
+    if isinstance(value, date) and not isinstance(value, datetime):
         return value.isoformat()
-    if isinstance(value, str) and value.strip():
-        return value.strip()
+    if isinstance(value, str):
+        text = value.strip()
+        if _ISO_DATE.fullmatch(text):
+            try:
+                return date.fromisoformat(text).isoformat()
+            except ValueError:
+                return None
     return None
 
 
-def _assigned_cohorts(config: Config) -> list[tuple[str, str]] | None:
-    """Return ``[(plan_design_id, cohort_label), ...]`` for multi-design runs only."""
-    assignment = config.get("plan_design_assignment")
-    if not isinstance(assignment, Mapping):
-        return None
-    default_id = assignment.get("default_plan_design_id")
-    raw_rules = assignment.get("rules")
-    if (
-        not isinstance(default_id, str)
-        or not default_id.strip()
-        or not isinstance(raw_rules, list)
-        or not raw_rules
-    ):
-        return None
+def _parse_assignment_rules(
+    raw_rules: Any, issues: list[PlanDesignIssue]
+) -> list[tuple[str, str]]:
+    if raw_rules is None:
+        return []
+    if not isinstance(raw_rules, list):
+        issues.append(
+            (
+                "evidence.configuration.effective.plan_design_assignment.rules",
+                "plan_design_assignment.rules must be a list",
+            )
+        )
+        return []
     rules: list[tuple[str, str]] = []
-    for item in raw_rules:
+    for index, item in enumerate(raw_rules):
+        base = f"evidence.configuration.effective.plan_design_assignment.rules[{index}]"
         if not isinstance(item, Mapping):
+            issues.append((base, "assignment rule must be a mapping"))
             continue
         cutoff = _iso_cutoff(item.get("cutoff"))
-        design_id = item.get("plan_design_id")
-        if cutoff and isinstance(design_id, str) and design_id.strip():
-            rules.append((cutoff, design_id.strip()))
-    if not rules or len({default_id.strip(), *(d for _, d in rules)}) <= 1:
-        return None
-    return _format_rule_cohorts(default_id.strip(), rules)
+        design_id = _non_empty_str(item.get("plan_design_id"))
+        if cutoff is None:
+            issues.append(
+                (f"{base}.cutoff", "assignment rule cutoff is not a valid ISO date")
+            )
+        if design_id is None:
+            issues.append(
+                (f"{base}.plan_design_id", "assignment rule plan_design_id is invalid")
+            )
+        if cutoff is not None and design_id is not None:
+            rules.append((cutoff, design_id))
+    return rules
+
+
+def _validate_assignment(
+    config: Config,
+) -> tuple[str | None, list[tuple[str, str]], list[PlanDesignIssue]]:
+    if (
+        "plan_design_assignment" not in config
+        or config.get("plan_design_assignment") is None
+    ):
+        return None, [], []
+    assignment = config.get("plan_design_assignment")
+    if not isinstance(assignment, Mapping):
+        return (
+            None,
+            [],
+            [
+                (
+                    "evidence.configuration.effective.plan_design_assignment",
+                    "plan_design_assignment must be a mapping",
+                )
+            ],
+        )
+    issues: list[PlanDesignIssue] = []
+    default_id = _non_empty_str(assignment.get("default_plan_design_id"))
+    if default_id is None:
+        issues.append(
+            (
+                "evidence.configuration.effective.plan_design_assignment.default_plan_design_id",
+                "default_plan_design_id must be a non-empty string",
+            )
+        )
+    rules = _parse_assignment_rules(assignment.get("rules"), issues)
+    return default_id, rules, issues
+
+
+def _single_design_cohort(
+    config: Config, default_id: str | None, params: Any
+) -> list[tuple[str, str]] | None:
+    single_id = default_id or _non_empty_str(config.get("plan_design_id")) or "default"
+    if not isinstance(params, Mapping):
+        return [(single_id, "All employees")]
+    if single_id in params or len(params) > 0 or default_id is not None:
+        return [(single_id, "All employees")]
+    return None
+
+
+def _cohorts_and_assignment_issues(
+    config: Config,
+) -> tuple[list[tuple[str, str]] | None, list[PlanDesignIssue]]:
+    default_id, rules, issues = _validate_assignment(config)
+    has_params = (
+        "plan_design_parameters" in config
+        and config.get("plan_design_parameters") is not None
+    )
+    params = config.get("plan_design_parameters")
+    if has_params and not isinstance(params, Mapping):
+        issues.append(
+            (
+                "evidence.configuration.effective.plan_design_parameters",
+                "plan_design_parameters must be a mapping",
+            )
+        )
+    if (
+        default_id is not None
+        and rules
+        and len({default_id, *(d for _, d in rules)}) > 1
+    ):
+        return _format_rule_cohorts(default_id, rules), issues
+    if has_params:
+        return _single_design_cohort(config, default_id, params), issues
+    return None, issues
+
+
+def _assigned_cohorts(config: Config) -> list[tuple[str, str]] | None:
+    """Return ``[(plan_design_id, cohort_label), ...]`` for multi-design or parameterized runs."""
+    cohorts, _ = _cohorts_and_assignment_issues(config)
+    return cohorts
 
 
 def _format_rule_cohorts(
@@ -620,103 +821,212 @@ def _inherited_design_match_family(config: Config) -> str:
     return "tenure_graded" if raw == "tenure_based" else raw
 
 
-def _inherited_design_core_family(config: Config, dc: Config) -> str:
-    if "core_integration_enabled" in dc:
-        raw = dc.get("core_status")
-    else:
-        section = config.get("employer_core_contribution")
-        raw = section.get("status") if isinstance(section, Mapping) else None
-    if not isinstance(raw, str) or not raw or raw == "none":
-        return "flat"
-    return raw
-
-
-def _design_service_match_bands(bands: list[Band], unit: str) -> str:
+def _design_service_match_bands(bands: list[Band] | None, unit: str) -> str:
+    if not bands:
+        return NOT_RECORDED
     parts = []
     for band in bands:
         rate = _num(band.get("match_rate"))
         limit = _num(band.get("max_deferral_pct"))
-        lo = band.get("min_value")
-        if rate is None or limit is None or lo is None:
+        span = _range(band.get("min_value"), band.get("max_value"), unit)
+        if rate is None or limit is None or span is None:
             return NOT_RECORDED
-        parts.append(
-            f"{_range(lo, band.get('max_value'), unit)}: {_pct(rate)} "
-            f"of up to {_pct(limit)} deferred"
-        )
+        parts.append(f"{span}: {_pct(rate)} of up to {_pct(limit)} deferred")
     return "; ".join(parts) + "." if parts else NOT_RECORDED
 
 
 def _design_deferral_match(match: Config) -> str:
-    tiers = list(match.get("tiers") or [])
+    tiers = _mapping_list(match.get("tiers"))
     text = _deferral_tiers(tiers) if tiers else None
-    if text is None:
+    if not tiers or text is None:
         return NOT_RECORDED
-    cap = _num(match.get("cap_percent"))
+    raw_cap = match.get("cap_percent")
+    cap = _num(raw_cap)
+    if raw_cap is not None and raw_cap != "" and cap is None:
+        return NOT_RECORDED
     if cap is None:
         return f"{text}."
-    total = sum(
-        float(t["match_rate"]) * (float(t["employee_max"]) - float(t["employee_min"]))
-        for t in tiers
+    return f"{text} (up to {_pct(min(_tiers_total_match(tiers), cap))} of pay)."
+
+
+def _describe_design_match(match: Config, config: Config) -> tuple[str, bool, bool]:
+    """Return ``(description, is_none, is_malformed)`` for one design's match block."""
+    raw_family = match.get("family")
+    if raw_family is not None and _non_empty_str(raw_family) is None:
+        return NOT_RECORDED, False, True
+    resolved_family = _non_empty_str(raw_family) or _inherited_design_match_family(
+        config
     )
-    return f"{text} (up to {_pct(min(total, cap))} of pay)."
-
-
-def _describe_design_match(match: Config, config: Config) -> tuple[str, bool]:
-    raw_family = match.get("family") or _inherited_design_match_family(config)
-    family = "tenure_graded" if raw_family == "tenure_based" else str(raw_family)
+    family = "tenure_graded" if resolved_family == "tenure_based" else resolved_family
     if family == "none":
-        return "No match.", True
+        return "No match.", True, False
     if family == "deferral_based":
-        return _design_deferral_match(match), False
+        text = _design_deferral_match(match)
+        return text, False, text == NOT_RECORDED
     if family == "graded_by_service":
         body = _design_service_match_bands(
-            list(match.get("graded_schedule") or []), "years"
-        )
-        return (body if body == NOT_RECORDED else f"By years of service. {body}"), False
-    if family == "points_based":
-        body = _design_service_match_bands(
-            list(match.get("points_tiers") or []), "points"
+            _mapping_list(match.get("graded_schedule")), "years"
         )
         return (
-            body
-            if body == NOT_RECORDED
-            else f"By points (age plus years of service). {body}"
-        ), False
+            (body if body == NOT_RECORDED else f"By years of service. {body}"),
+            False,
+            body == NOT_RECORDED,
+        )
+    if family == "points_based":
+        body = _design_service_match_bands(
+            _mapping_list(match.get("points_tiers")), "points"
+        )
+        return (
+            (
+                body
+                if body == NOT_RECORDED
+                else f"By points (age plus years of service). {body}"
+            ),
+            False,
+            body == NOT_RECORDED,
+        )
     if family == "tenure_graded":
-        return _tenure_graded_match(match), False
-    return f"{family.replace('_', ' ').capitalize()} match.", False
+        text = _tenure_graded_match(match)
+        return text, False, text == NOT_RECORDED
+    return f"{family.replace('_', ' ').capitalize()} match.", False, False
+
+
+def _valid_inherited_schedule(raw: Any) -> bool:
+    rows = _mapping_list(raw)
+    if rows is None:
+        return False
+    return all(
+        row.get("contribution_rate") is None
+        or _num(row.get("contribution_rate")) is not None
+        for row in rows
+    )
+
+
+def _clean_engine_integration(raw: Any) -> tuple[dict[str, Any], bool]:
+    if raw is None:
+        return {}, False
+    if not isinstance(raw, Mapping):
+        return {}, True
+    enabled = raw.get("enabled")
+    mode = raw.get("level_mode")
+    level = raw.get("level_value")
+    disparity = raw.get("disparity_rate")
+    invalid = (
+        (enabled is not None and not isinstance(enabled, bool))
+        or (mode is not None and not isinstance(mode, str))
+        or (level is not None and _num(level) is None)
+        or (disparity is not None and _num(disparity) is None)
+    )
+    if invalid:
+        return {}, True
+    cleaned = dict(raw)
+    if cleaned.get("disparity_rate") is None:
+        cleaned.pop("disparity_rate", None)
+    return cleaned, False
+
+
+def _inherited_core_from_dc(dc: Config) -> tuple[dict[str, Any], bool]:
+    dc_dict = dict(dc)
+    if (
+        "core_contribution_rate_percent" in dc_dict
+        and _num(dc_dict.get("core_contribution_rate_percent")) is None
+    ):
+        dc_dict.pop("core_contribution_rate_percent", None)
+    if _dc_integration_fields_valid(dc_dict):
+        return core_integration_config({}, dc_dict) or {}, False
+    return (
+        {
+            "status": dc_dict.get("core_status", "flat"),
+            "graded_schedule": dc_dict.get("core_graded_schedule", []),
+            "points_schedule": dc_dict.get("core_points_schedule", []),
+            "age_schedule": dc_dict.get("core_age_schedule", []),
+            "points_min_service_years": dc_dict.get("core_points_min_service_years"),
+            "points_pre_service_rate": dc_dict.get("core_points_pre_service_rate"),
+            "integration": {},
+        },
+        True,
+    )
+
+
+def _core_inheritance_context(dc: Config, config: Config) -> _CoreInheritanceContext:
+    """Build a loader-compatible inherited core source without crashing on bad shapes."""
+    if "core_integration_enabled" in dc:
+        inherited, integration_malformed = _inherited_core_from_dc(dc)
+    else:
+        raw_core = config.get("employer_core_contribution")
+        core_dict = dict(raw_core) if isinstance(raw_core, Mapping) else {}
+        clean_integ, integration_malformed = _clean_engine_integration(
+            core_dict.get("integration")
+        )
+        if "integration" in core_dict:
+            core_dict["integration"] = clean_integ
+        inherited = dict(core_integration_config(core_dict, None) or core_dict)
+
+    bad_schedules: set[str] = set()
+    for field in ("graded_schedule", "points_schedule", "age_schedule"):
+        if inherited.get(field) is not None and not _valid_inherited_schedule(
+            inherited[field]
+        ):
+            bad_schedules.add(field)
+            inherited.pop(field, None)
+    raw_status = _non_empty_str(inherited.get("status"))
+    core_family = "flat" if not raw_status or raw_status == "none" else raw_status
+    integ = inherited.get("integration")
+    return _CoreInheritanceContext(
+        inherited_core=inherited,
+        core_family=core_family,
+        integration=dict(integ) if isinstance(integ, Mapping) else {},
+        integration_malformed=integration_malformed,
+        bad_schedules=frozenset(bad_schedules),
+    )
+
+
+def _design_core_fields_valid(core: Config) -> bool:
+    enabled = core.get("integration_enabled")
+    if enabled is not None and not isinstance(enabled, bool):
+        return False
+    mode = core.get("integration_level_mode")
+    if mode is not None and not isinstance(mode, str):
+        return False
+    level = core.get("integration_level_value")
+    if level is not None and _num(level) is None:
+        return False
+    disparity = core.get("integration_disparity_rate")
+    if disparity is not None and _num(disparity) is None:
+        return False
+    min_years = core.get("points_min_service_years")
+    if min_years is not None:
+        whole = _whole_int(min_years)
+        if whole is None or whole < 1:
+            return False
+    pre_rate = core.get("points_pre_service_rate")
+    return pre_rate is None or _num(pre_rate) is not None
 
 
 def _design_core_bands(
-    bands: list[Band], low: str, high: str, unit: str, *, rate_is_fraction: bool
+    bands: list[Band] | None,
+    low: str,
+    high: str,
+    unit: str,
+    *,
+    rate_is_fraction: bool,
 ) -> str:
+    if not bands:
+        return NOT_RECORDED
     parts = []
     for band in bands:
         rate = _num(band.get("rate"))
-        lo = band.get(low)
-        if rate is None or lo is None:
+        span = _range(band.get(low), band.get(high), unit)
+        if rate is None or span is None:
             return NOT_RECORDED
         shown = _pct(rate) if rate_is_fraction else _pct_points(rate)
-        parts.append(f"{shown} ({_range(lo, band.get(high), unit)})")
+        parts.append(f"{shown} ({span})")
     return ", ".join(parts) if parts else NOT_RECORDED
-
-
-def _design_core_integration(core: Config, dc: Config, config: Config) -> str:
-    enabled = core.get("integration_enabled")
-    if enabled is False:
-        return ""
-    if enabled is None:
-        return _integration(dc, config)
-    return _format_integration_suffix(
-        core.get("integration_level_mode"),
-        _num(core.get("integration_level_value")),
-        _num(core.get("integration_disparity_rate")),
-    )
 
 
 def _design_points_core(core: Config) -> str:
     body = _design_core_bands(
-        list(core.get("points_schedule") or []),
+        _mapping_list(core.get("points_schedule")),
         "min_points",
         "max_points",
         "points",
@@ -724,13 +1034,16 @@ def _design_points_core(core: Config) -> str:
     )
     if body == NOT_RECORDED:
         return NOT_RECORDED
-    min_years = core.get("points_min_service_years")
-    pre_rate = _num(core.get("points_pre_service_rate"))
+    raw_years = core.get("points_min_service_years")
+    raw_pre = core.get("points_pre_service_rate")
+    if raw_years is None and raw_pre is None:
+        return f"By points (age plus years of service): {body}"
+    min_years = _whole_int(raw_years)
+    pre_rate = _num(raw_pre)
+    if min_years is None or min_years < 1 or pre_rate is None:
+        return NOT_RECORDED
     prefix = (
-        f"{_pct_points(pre_rate)} until {_plural(int(min_years), 'year')} "
-        "of service, then "
-        if isinstance(min_years, int) and pre_rate is not None
-        else ""
+        f"{_pct_points(pre_rate)} until {_plural(min_years, 'year')} of service, then "
     )
     return f"By points (age plus years of service): {prefix}{body}"
 
@@ -741,7 +1054,7 @@ def _design_core_base(core: Config, family: str) -> str:
         return NOT_RECORDED if rate is None else f"{_pct(rate)} of pay"
     if family == "graded_by_service":
         body = _design_core_bands(
-            list(core.get("graded_schedule") or []),
+            _mapping_list(core.get("graded_schedule")),
             "min_years",
             "max_years",
             "years",
@@ -750,7 +1063,7 @@ def _design_core_base(core: Config, family: str) -> str:
         return body if body == NOT_RECORDED else f"By years of service: {body}"
     if family == "age_banded":
         body = _design_core_bands(
-            list(core.get("age_schedule") or []),
+            _mapping_list(core.get("age_schedule")),
             "min_age",
             "max_age",
             "age",
@@ -762,15 +1075,61 @@ def _design_core_base(core: Config, family: str) -> str:
     return f"{family.replace('_', ' ').capitalize()} core"
 
 
-def _describe_design_core(core: Config, dc: Config, config: Config) -> tuple[str, bool]:
-    family = str(core.get("family") or _inherited_design_core_family(config, dc))
+def _design_core_integration(resolved_core: Config) -> str:
+    if resolved_core.get("integration_enabled") is not True:
+        return ""
+    return _format_integration_suffix(
+        resolved_core.get("integration_level_mode"),
+        _num(resolved_core.get("integration_level_value")),
+        _num(resolved_core.get("integration_disparity_rate")),
+    )
+
+
+_CORE_SCHEDULE_KEYS = {
+    "graded_by_service": "graded_schedule",
+    "points_based": "points_schedule",
+    "age_banded": "age_schedule",
+}
+_PARAMS_PATH = "evidence.configuration.effective.plan_design_parameters"
+
+
+def _describe_design_core(
+    core: Config, dc: Config, config: Config
+) -> tuple[str, bool, bool]:
+    """Return ``(description, is_none, is_malformed)`` for one resolved design core."""
+    raw_family = core.get("family")
+    if raw_family is not None and _non_empty_str(raw_family) is None:
+        return NOT_RECORDED, False, True
+    if raw_family == "none":
+        return "No core contribution.", True, False
+    if not _design_core_fields_valid(core):
+        return NOT_RECORDED, False, True
+
+    ctx = _core_inheritance_context(dc, config)
+    resolved = dict(core)
+    resolve_design_core_payload(
+        resolved, ctx.core_family, ctx.inherited_core, ctx.integration
+    )
+    family = str(resolved["family"])
     if family == "none":
-        return "No core contribution.", True
-    base = _design_core_base(core, family)
+        return "No core contribution.", True, False
+    schedule_key = _CORE_SCHEDULE_KEYS.get(family)
+    if (
+        schedule_key is not None
+        and not core.get(schedule_key)
+        and schedule_key in ctx.bad_schedules
+    ) or (ctx.integration_malformed and core.get("integration_enabled") is not False):
+        return NOT_RECORDED, False, True
+
+    base = _design_core_base(resolved, family)
     if base == NOT_RECORDED:
-        return NOT_RECORDED, False
-    suffix = _design_core_integration(core, dc, config)
-    return f"{base.rstrip('.')}{suffix}, whether or not the employee defers.", False
+        return NOT_RECORDED, False, True
+    suffix = _design_core_integration(resolved)
+    return (
+        f"{base.rstrip('.')}{suffix}, whether or not the employee defers.",
+        False,
+        False,
+    )
 
 
 def _run_wide_off(config: Config, dc: Config) -> tuple[bool, bool]:
@@ -783,31 +1142,106 @@ def _run_wide_off(config: Config, dc: Config) -> tuple[bool, bool]:
     return match_off, core_off
 
 
+def _design_params_entry(
+    design_id: str, params: Any, has_params: bool, issues: list[PlanDesignIssue]
+) -> tuple[Mapping[str, Any], bool]:
+    """Return ``(design_map, missing_or_invalid)`` for one assigned design id."""
+    if not has_params:
+        return {}, False
+    if not isinstance(params, Mapping):
+        return {}, True
+    if design_id not in params:
+        issues.append(
+            (
+                f"{_PARAMS_PATH}.{design_id}",
+                f"assigned plan design '{design_id}' is missing from plan_design_parameters",
+            )
+        )
+        return {}, True
+    entry = params[design_id]
+    if not isinstance(entry, Mapping):
+        issues.append(
+            (
+                f"{_PARAMS_PATH}.{design_id}",
+                f"plan design '{design_id}' parameters must be a mapping",
+            )
+        )
+        return {}, True
+    return entry, False
+
+
+def _describe_design_benefit(
+    block: Any,
+    *,
+    kind: str,
+    design_id: str,
+    off: bool,
+    missing_design: bool,
+    dc: Config,
+    config: Config,
+    issues: list[PlanDesignIssue],
+) -> tuple[str, bool]:
+    if off:
+        label = (
+            "No match (off for everyone)."
+            if kind == "match"
+            else "No core contribution (off for everyone)."
+        )
+        return label, True
+    if missing_design:
+        return NOT_RECORDED, False
+    if block is None:
+        if not dc:
+            return NOT_RECORDED, False
+        text = _match_formula(dc)[0] if kind == "match" else _core_formula(dc, config)
+        return text, False
+    path = f"{_PARAMS_PATH}.{design_id}.{kind}"
+    if not isinstance(block, Mapping):
+        issues.append((path, f"plan design {kind} parameters must be a mapping"))
+        return NOT_RECORDED, False
+    text, is_none, malformed = (
+        _describe_design_match(block, config)
+        if kind == "match"
+        else _describe_design_core(block, dc, config)
+    )
+    if malformed:
+        issues.append((path, f"plan design {kind} parameters are malformed"))
+    return text, is_none
+
+
 def _describe_one_assigned_design(
     design_id: str,
     cohort: str,
-    design_params: Any,
+    params: Any,
+    has_params: bool,
     dc: Config,
     config: Config,
     *,
     match_off: bool,
     core_off: bool,
+    issues: list[PlanDesignIssue],
 ) -> AssignedDesignDescription:
-    design_map = design_params if isinstance(design_params, Mapping) else {}
-    match_block = design_map.get("match")
-    core_block = design_map.get("employer_core")
-    if match_off:
-        match_text, match_none = "No match (off for everyone).", True
-    elif isinstance(match_block, Mapping):
-        match_text, match_none = _describe_design_match(match_block, config)
-    else:
-        match_text, match_none = (_match(dc, config) if dc else NOT_RECORDED), False
-    if core_off:
-        core_text, core_none = "No core contribution (off for everyone).", True
-    elif isinstance(core_block, Mapping):
-        core_text, core_none = _describe_design_core(core_block, dc, config)
-    else:
-        core_text, core_none = (_core(dc, config) if dc else NOT_RECORDED), False
+    design_map, missing = _design_params_entry(design_id, params, has_params, issues)
+    match_text, match_none = _describe_design_benefit(
+        design_map.get("match"),
+        kind="match",
+        design_id=design_id,
+        off=match_off,
+        missing_design=missing,
+        dc=dc,
+        config=config,
+        issues=issues,
+    )
+    core_text, core_none = _describe_design_benefit(
+        design_map.get("employer_core"),
+        kind="employer_core",
+        design_id=design_id,
+        off=core_off,
+        missing_design=missing,
+        dc=dc,
+        config=config,
+        issues=issues,
+    )
     return AssignedDesignDescription(
         plan_design_id=design_id,
         cohort=cohort,
@@ -818,64 +1252,96 @@ def _describe_one_assigned_design(
     )
 
 
-def describe_assigned_designs(
+def describe_assigned_designs_with_issues(
     config: Config | None,
-) -> list[AssignedDesignDescription] | None:
-    """Describe each assigned design when ``plan_design_assignment`` selects >1 design.
+) -> tuple[list[AssignedDesignDescription] | None, list[PlanDesignIssue]]:
+    """Describe assigned designs and collect any malformed config issues.
 
-    Returns ``None`` for single-design configs so their reports stay unchanged.
+    Returns ``(None, issues)`` for single-design configs without
+    ``plan_design_parameters`` so their reports stay unchanged.
     """
-    cfg = config or {}
-    cohorts = _assigned_cohorts(cfg)
+    cfg = config if isinstance(config, Mapping) else {}
+    cohorts, issues = _cohorts_and_assignment_issues(cfg)
     if cohorts is None:
-        return None
+        return None, issues
     dc = cfg.get("dc_plan")
     dc_map = dc if isinstance(dc, Mapping) else {}
+    has_params = (
+        "plan_design_parameters" in cfg
+        and cfg.get("plan_design_parameters") is not None
+    )
     params = cfg.get("plan_design_parameters")
-    params_map = params if isinstance(params, Mapping) else {}
     match_off, core_off = _run_wide_off(cfg, dc_map)
-    return [
+    descriptions = [
         _describe_one_assigned_design(
             design_id,
             cohort,
-            params_map.get(design_id),
+            params,
+            has_params,
             dc_map,
             cfg,
             match_off=match_off,
             core_off=core_off,
+            issues=issues,
         )
         for design_id, cohort in cohorts
     ]
+    return descriptions, issues
+
+
+def describe_assigned_designs(
+    config: Config | None,
+) -> list[AssignedDesignDescription] | None:
+    """Describe each assigned design for multi-design or parameterized runs.
+
+    Returns ``None`` for single-design configs without ``plan_design_parameters``
+    so their reports stay unchanged.
+    """
+    descriptions, _ = describe_assigned_designs_with_issues(config)
+    return descriptions
+
+
+def _format_assigned_summary(
+    assigned: list[AssignedDesignDescription],
+    *,
+    kind: str,
+    off: bool,
+    dc: Config,
+    config: Config,
+) -> str:
+    if off:
+        return "No employer match." if kind == "match" else "No core contribution."
+    text_attr = "match" if kind == "match" else "core"
+    none_attr = "match_is_none" if kind == "match" else "core_is_none"
+    summary = (
+        getattr(assigned[0], text_attr)
+        if len(assigned) == 1
+        else " ".join(
+            f"{d.cohort} ({d.plan_design_id}): {getattr(d, text_attr)}"
+            for d in assigned
+        )
+    )
+    if not all(
+        getattr(d, none_attr) or getattr(d, text_attr) == NOT_RECORDED for d in assigned
+    ):
+        summary += _hire_date_sentence(_hire_cutoff(config, dc, kind)) + _conditions(
+            dc, kind
+        )
+    return summary
 
 
 def _describe_grandfathered_plan_design(
     dc: Config, config: Config, assigned: list[AssignedDesignDescription]
 ) -> ReportPlanDesign:
     match_off, core_off = _run_wide_off(config, dc)
-    if match_off:
-        match_summary = "No employer match."
-    else:
-        match_summary = " ".join(
-            f"{d.cohort} ({d.plan_design_id}): {d.match}" for d in assigned
-        )
-        if not all(d.match_is_none for d in assigned):
-            match_summary += _hire_date_sentence(
-                _hire_cutoff(config, dc, "match")
-            ) + _conditions(dc, "match")
-    if core_off:
-        core_summary = "No core contribution."
-    else:
-        core_summary = " ".join(
-            f"{d.cohort} ({d.plan_design_id}): {d.core}" for d in assigned
-        )
-        if not all(d.core_is_none for d in assigned):
-            core_summary += _hire_date_sentence(
-                _hire_cutoff(config, dc, "core")
-            ) + _conditions(dc, "core")
     return ReportPlanDesign(
         eligibility=_eligibility(dc) if dc else NOT_RECORDED,
         auto_enrollment=_auto_enrollment(dc, config) if dc else NOT_RECORDED,
         escalation=_escalation(dc) if dc else NOT_RECORDED,
-        match=match_summary,
-        core=core_summary,
+        match=_format_assigned_summary(
+            assigned, kind="match", off=match_off, dc=dc, config=config
+        ),
+        core=_format_assigned_summary(
+            assigned, kind="core", off=core_off, dc=dc, config=config
+        ),
     )

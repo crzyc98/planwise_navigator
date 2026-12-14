@@ -201,8 +201,8 @@ describe('grandfathered design validation', () => {
     ]);
   });
 
-  it('requires something to differ for new hires', () => {
-    expect(errors({ changeMatch: false })).toEqual(['Choose what is different for new hires: the employer match, the core contribution, or both.']);
+  it('requires something to differ between the two designs', () => {
+    expect(errors({ changeMatch: false })).toEqual(['Make the existing-employee and new-hire designs differ in employer match, core contribution, or both.']);
   });
 
   it.each([
@@ -619,7 +619,15 @@ describe('per-design none in grandfathered designs (#1430)', () => {
       dcCoreIntegrationLevelValue: null,
     };
     expect(grandfatheredDesignErrors(form)).toEqual([]);
-    expect(grandfatheredDesignErrors({ ...form, dcCoreStatus: 'none', dcMatchMode: 'none' })).toEqual([]);
+    expect(grandfatheredDesignErrors({
+      ...form,
+      dcCoreStatus: 'none',
+      dcCoreIntegrationEnabled: true,
+      dcCoreIntegrationLevelMode: 'fixed_dollar',
+      dcCoreIntegrationLevelValue: null,
+    })).toEqual([]);
+    expect(grandfatheredDesignErrors({ ...form, dcCoreStatus: 'none', dcMatchMode: 'none', dcMatchTiers: [] }))
+      .toEqual(['Make the existing-employee and new-hire designs differ in employer match, core contribution, or both.']);
   });
 
   it('shows "No match" and "No core contribution" (never 0%) in summaries and cohort preview', () => {
@@ -676,6 +684,129 @@ describe('per-design none in grandfathered designs (#1430)', () => {
         core: 'No core contribution (off for everyone)',
       },
     ]);
+  });
+
+  it('dropping match or core for existing employees keeps the page formula for new hires', () => {
+    const coreOnly = withDesign({ existingNoCore: true, changeMatch: false, changeCore: false });
+    expect(grandfatheredDesignErrors(coreOnly)).toEqual([]);
+    const savedCore = json(payload(coreOnly));
+    const coreDesigns = savedCore.plan_design_parameters as Record<string, Json>;
+    expect(coreDesigns.existing_employees.employer_core).toEqual({ family: 'none' });
+    expect(coreDesigns.new_hires.employer_core).toEqual(designParameters(DEFAULT_FORM_DATA).employer_core);
+    expect(grandfatheredCohortRows(coreOnly, coreOnly.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2015-01-01',
+        id: 'existing_employees',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: 'No core contribution',
+      },
+      {
+        who: 'Hired on or after 2015-01-01',
+        id: 'new_hires',
+        match: 'Same as existing employees',
+        core: '1% of pay',
+      },
+    ]);
+    const loadedCore = load(savedCore);
+    expect(loadedCore.dcGrandfather).toMatchObject({
+      existingNoMatch: false,
+      existingNoCore: true,
+      changeMatch: false,
+      changeCore: false,
+    });
+    expect(grandfatheredDesignErrors(loadedCore)).toEqual([]);
+    expect(save(savedCore, loadedCore, loadedCore)).toEqual(savedCore);
+
+    const matchOnly = withDesign({ existingNoMatch: true, changeMatch: false, changeCore: false });
+    expect(grandfatheredDesignErrors(matchOnly)).toEqual([]);
+    const savedMatch = json(payload(matchOnly));
+    const matchDesigns = savedMatch.plan_design_parameters as Record<string, Json>;
+    expect(matchDesigns.existing_employees.match).toEqual({ family: 'none' });
+    expect(matchDesigns.new_hires.match).toEqual(designParameters(DEFAULT_FORM_DATA).match);
+    expect(grandfatheredCohortRows(matchOnly, matchOnly.dcGrandfather!)).toEqual([
+      {
+        who: 'Hired before 2015-01-01',
+        id: 'existing_employees',
+        match: 'No match',
+        core: '1% of pay',
+      },
+      {
+        who: 'Hired on or after 2015-01-01',
+        id: 'new_hires',
+        match: '100% on the first 3%, 50% on the next 2%',
+        core: 'Same as existing employees',
+      },
+    ]);
+    const loadedMatch = load(savedMatch);
+    expect(loadedMatch.dcGrandfather).toMatchObject({
+      existingNoMatch: true,
+      existingNoCore: false,
+      changeMatch: false,
+      changeCore: false,
+    });
+    expect(grandfatheredDesignErrors(loadedMatch)).toEqual([]);
+    expect(save(savedMatch, loadedMatch, loadedMatch)).toEqual(savedMatch);
+  });
+
+  it('blocks identical effective designs on the first save (e.g. no match on both designs)', () => {
+    const bothNoMatch = withDesign({ existingNoMatch: true, changeMatch: true, changeCore: false });
+    bothNoMatch.dcGrandfather!.newHireFormula.dcMatchMode = 'none';
+    const errors = grandfatheredDesignErrors(bothNoMatch);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/differ/i);
+
+    const untouchedNewHire = {
+      ...DEFAULT_FORM_DATA,
+      dcGrandfather: { ...newGrandfatheredDesign(DEFAULT_FORM_DATA), cutoff: '2015-01-01' },
+    };
+    expect(grandfatheredDesignErrors(untouchedNewHire)).toHaveLength(1);
+    expect(grandfatheredDesignErrors(untouchedNewHire)[0]).toMatch(/differ/i);
+  });
+
+  it('round-trips every existing × new-hire combination with identical payload and validity', () => {
+    const existingCases = [
+      ['page', { existingNoMatch: false, existingNoCore: false }],
+      ['no_core', { existingNoMatch: false, existingNoCore: true }],
+      ['no_match', { existingNoMatch: true, existingNoCore: false }],
+      ['neither', { existingNoMatch: true, existingNoCore: true }],
+    ] as const;
+    const newHireCases = [
+      ['unchanged', { changeMatch: false, changeCore: false }, {}],
+      ['changed_formula', { changeMatch: true, changeCore: true }, {}],
+      ['no_core', { changeMatch: false, changeCore: true }, { dcCoreStatus: 'none' }],
+      ['no_match', { changeMatch: true, changeCore: false }, { dcMatchMode: 'none' }],
+      ['neither', { changeMatch: true, changeCore: true }, { dcMatchMode: 'none', dcCoreStatus: 'none' }],
+    ] as const;
+    const identicalPairs = new Set(['page:unchanged', 'no_core:no_core', 'no_match:no_match', 'neither:neither']);
+
+    for (const [existingName, existingFlags] of existingCases) {
+      for (const [newHireName, changeFlags, formulaOverrides] of newHireCases) {
+        const form = withDesign({ ...existingFlags, ...changeFlags });
+        form.dcGrandfather!.newHireFormula = {
+          ...form.dcGrandfather!.newHireFormula,
+          ...formulaOverrides,
+        };
+        const errorsBefore = grandfatheredDesignErrors(form);
+        const expectedValid = !identicalPairs.has(`${existingName}:${newHireName}`);
+        expect(errorsBefore.length === 0, `${existingName} × ${newHireName} before`).toBe(expectedValid);
+
+        const saved = json(payload(form));
+        const loaded = load(saved);
+        expect(loaded.dcGrandfather, `${existingName} × ${newHireName} loaded`).not.toBeNull();
+        const errorsAfter = grandfatheredDesignErrors(loaded);
+        expect(errorsAfter.length === 0, `${existingName} × ${newHireName} after`).toBe(expectedValid);
+        expect(json(payload(loaded)), `${existingName} × ${newHireName} payload`).toEqual(saved);
+        expect(save(saved, loaded, loaded), `${existingName} × ${newHireName} save`).toEqual(saved);
+      }
+    }
+  });
+
+  it('validates the page formula for new hires when existing employees drop that benefit', () => {
+    const form = withDesign(
+      { existingNoMatch: true, changeMatch: false, changeCore: false },
+      { ...DEFAULT_FORM_DATA, dcMatchTiers: [{ deferralMin: 0, deferralMax: 3, matchRate: 200 }] },
+    );
+    expect(grandfatheredDesignErrors(form)).toContain('New hires’ match: rates must be between 0% and 100%.');
   });
 });
 

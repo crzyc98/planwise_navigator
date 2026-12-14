@@ -245,13 +245,17 @@ export const derivePlanSummary = (config: Record<string, any> | null) => {
     const matchOff = contributionOff(config ?? {}, 'match');
     const coreBody = coreOff
       ? 'Disabled — this scenario pays no employer core contribution.'
-      : assigned.map(design => `${design.who} (${design.id}): ${design.core}.`).join(' ');
+      : assigned.length === 1
+        ? `${assigned[0].core}.`
+        : assigned.map(design => `${design.who} (${design.id}): ${design.core}.`).join(' ');
     const matchBody = matchOff
       ? 'Disabled — this scenario pays no employer match.'
-      : assigned.map(design => `${design.who} (${design.id}): ${design.match}.`).join(' ');
-    const coreSuffix = !coreOff && coreCutoff && !assigned.every(design => design.coreIsNone)
+      : assigned.length === 1
+        ? `${assigned[0].match}.`
+        : assigned.map(design => `${design.who} (${design.id}): ${design.match}.`).join(' ');
+    const coreSuffix = !coreOff && coreCutoff && !assigned.every(design => design.coreIsNone || design.core === 'Not recorded')
       ? ` Applies only to employees hired on or after ${coreCutoff}.` : '';
-    const matchSuffix = !matchOff && matchCutoff && !assigned.every(design => design.matchIsNone)
+    const matchSuffix = !matchOff && matchCutoff && !assigned.every(design => design.matchIsNone || design.match === 'Not recorded')
       ? ` Applies only to employees hired on or after ${matchCutoff}.` : '';
     return { core: `${coreBody}${coreSuffix}`, match: `${matchBody}${matchSuffix}` };
   }

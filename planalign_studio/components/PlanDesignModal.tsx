@@ -155,7 +155,7 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
           {/* Grandfathered / Multi-Design Assignment */}
           {assignedDesigns && (
             <section>
-              <SectionHeader icon={Users} title="Plan Designs (Grandfathered)" />
+              <SectionHeader icon={Users} title={assignedDesigns.length > 1 ? 'Plan Designs (Grandfathered)' : 'Assigned Plan Design'} />
               <div className="overflow-x-auto rounded-lg border border-border">
                 <table className="min-w-full text-xs">
                   <thead className="bg-surface-subtle text-left text-ink-muted">

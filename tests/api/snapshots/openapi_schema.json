@@ -15014,6 +15014,20 @@
             "title": "Missing Evidence",
             "type": "array"
           },
+          "plan_designs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AssignedPlanDesignEvidence"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Designs"
+          },
           "report_schema_version": {
             "const": "1.0",
             "default": "1.0",
@@ -15112,20 +15126,6 @@
             },
             "title": "Event Counts",
             "type": "array"
-          },
-          "plan_designs": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/AssignedPlanDesignEvidence"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Plan Designs"
           },
           "random_seed": {
             "anyOf": [

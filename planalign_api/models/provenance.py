@@ -351,11 +351,6 @@ class ReportEvidence(StrictModel):
     )
     validation_results: list[CapturedValidationResult] = Field(default_factory=list)
     validation_disposition: str
-    # #1430: populated only when plan_design_assignment selects >1 design so
-    # single-design provenance reports and their digests remain byte-identical.
-    plan_designs: list[AssignedPlanDesignEvidence] | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
 
 
 class ReportDigest(StrictModel):
@@ -383,6 +378,11 @@ class ProvenanceReport(StrictModel):
     evidence: ReportEvidence
     missing_evidence: list[EvidenceFinding] = Field(default_factory=list)
     verification_disposition: Literal["fully_verified", "incomplete", "unverifiable"]
+    # #1430: rendered alongside hashed evidence (not inside ReportEvidence) so
+    # prose wording never perturbs the canonical digest; omitted for single-design runs.
+    plan_designs: list[AssignedPlanDesignEvidence] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     digest: ReportDigest
     sign_off: ReviewSignOff
 

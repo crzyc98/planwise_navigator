@@ -1036,6 +1036,7 @@ describe('grandfathered plan design panel', () => {
     const html = render();
     expect(html).toContain('id="dcplan-grandfather-panel"');
     expect(html).toContain('Off. Everyone uses the plan on this page.');
+    expect(html).not.toContain('Employees hired before the cutoff keep the plan on this page.');
     expect(html).toContain('Not the same as Cost Comparison.');
     expect(html).not.toContain('dcplan-newhire-match-mode');
     expect(html).not.toContain('Who gets which design');
@@ -1049,6 +1050,12 @@ describe('grandfathered plan design panel', () => {
 
   it('shows the cutoff, both match editors and the cohort preview when on', () => {
     enable();
+    const initialHtml = render();
+    expect(initialHtml).toContain('Make the existing-employee and new-hire designs differ');
+    state.formData.dcGrandfather!.newHireFormula = {
+      ...state.formData.dcGrandfather!.newHireFormula,
+      dcMatchTiers: [{ deferralMin: 0, deferralMax: 6, matchRate: 50 }],
+    };
     const html = render();
     expect(html).toContain('id="dcplan-grandfather-cutoff"');
     expect(html).toContain('value="2015-01-01"');

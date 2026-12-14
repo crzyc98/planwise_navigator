@@ -235,7 +235,7 @@ def render_markdown(report: ProvenanceReport) -> str:
 
 - Workspace: {e.run.workspace_id}
 - Scenario design: {e.run.scenario_id}
-- Plan design: {e.run.plan_design_id}{_plan_designs_markdown(e.plan_designs)}
+- Plan design: {e.run.plan_design_id}{_plan_designs_markdown(report.plan_designs)}
 - Simulation years: {e.run.intended_start_year}–{e.run.intended_end_year}
 - Completed years: {', '.join(map(str, e.run.completed_years)) or 'None'}
 - Started: {e.timing.started_at}

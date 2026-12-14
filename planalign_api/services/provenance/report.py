@@ -21,7 +21,7 @@ from planalign_api.models.provenance import (
     RunProvenanceManifest,
     SoftwareEvidence,
 )
-from planalign_api.services.report_design import describe_assigned_designs
+from planalign_api.services.report_design import describe_assigned_designs_with_issues
 from .capture import safe_effective_config
 from .locator import LocatedArchive, locate_run_archive
 from .render import attach_digest
@@ -61,14 +61,22 @@ def _sanitize_evidence_text(text: str) -> str:
     return _CONTROL_CHARS.sub(" ", text)
 
 
-def _plan_design_evidence(
+def _plan_design_evidence_and_findings(
     effective_config: dict[str, Any] | None,
-) -> list[AssignedPlanDesignEvidence] | None:
-    """Per-design summaries for grandfathered runs; None for single-design runs."""
-    assigned = describe_assigned_designs(effective_config)
+) -> tuple[list[AssignedPlanDesignEvidence] | None, list[EvidenceFinding]]:
+    """Per-design summaries plus any malformed findings; None for single-design runs."""
+    assigned, issues = describe_assigned_designs_with_issues(effective_config)
+    findings = [
+        _finding(
+            _sanitize_evidence_text(path),
+            "malformed",
+            _sanitize_evidence_text(reason)[:300],
+        )
+        for path, reason in issues
+    ]
     if not assigned:
-        return None
-    return [
+        return None, findings
+    descriptions = [
         AssignedPlanDesignEvidence(
             plan_design_id=_sanitize_evidence_text(item.plan_design_id),
             cohort=_sanitize_evidence_text(item.cohort),
@@ -77,6 +85,7 @@ def _plan_design_evidence(
         )
         for item in assigned
     ]
+    return descriptions, findings
 
 
 def build_provenance_report(workspaces_root: Path, run_id: str):
@@ -99,6 +108,10 @@ def _from_manifest(archive: LocatedArchive):
         return _from_legacy(archive, malformed_manifest=True)
     findings = list(manifest.capture_findings)
     findings.extend(_binding_findings(archive, manifest))
+    plan_designs, design_findings = _plan_design_evidence_and_findings(
+        manifest.configuration.effective
+    )
+    findings.extend(design_findings)
     evidence = ReportEvidence(
         run=manifest.run_identity,
         timing=manifest.execution_timing,
@@ -111,11 +124,10 @@ def _from_manifest(archive: LocatedArchive):
         workforce_reconciliations=manifest.workforce_reconciliations,
         validation_results=manifest.validation_results,
         validation_disposition=manifest.validation_disposition,
-        plan_designs=_plan_design_evidence(manifest.configuration.effective),
     )
     # Retain specific capture reasons when a generic required-field check agrees.
     findings = _required_findings(evidence, manifest.capture_state) + findings
-    return _finish(evidence, findings)
+    return _finish(evidence, findings, plan_designs=plan_designs)
 
 
 def _binding_findings(
@@ -299,6 +311,10 @@ def _from_legacy(archive: LocatedArchive, malformed_manifest: bool = False):
             )
         )
         seed = None
+    plan_designs, design_findings = _plan_design_evidence_and_findings(
+        configuration.effective
+    )
+    findings.extend(design_findings)
     evidence = ReportEvidence(
         run=run,
         timing=ExecutionTimingEvidence(
@@ -315,10 +331,9 @@ def _from_legacy(archive: LocatedArchive, malformed_manifest: bool = False):
         workforce_reconciliations=[],
         validation_results=[],
         validation_disposition="unavailable",
-        plan_designs=_plan_design_evidence(configuration.effective),
     )
     findings.extend(_required_findings(evidence, "legacy"))
-    return _finish(evidence, findings)
+    return _finish(evidence, findings, plan_designs=plan_designs)
 
 
 def _required_findings(e: ReportEvidence, capture_state: str) -> list[EvidenceFinding]:
@@ -488,7 +503,12 @@ def _finding(
     return EvidenceFinding(field_path=path, code=code, reason=reason, required=required)  # type: ignore[arg-type]
 
 
-def _finish(evidence: ReportEvidence, findings: list[EvidenceFinding]):
+def _finish(
+    evidence: ReportEvidence,
+    findings: list[EvidenceFinding],
+    *,
+    plan_designs: list[AssignedPlanDesignEvidence] | None = None,
+):
     unique = {(x.field_path, x.code): x for x in findings}
     ordered = sorted(unique.values(), key=lambda x: (x.field_path, x.code, x.reason))
     if any(x.required and x.code != "incomplete_capture" for x in ordered):
@@ -501,11 +521,12 @@ def _finish(evidence: ReportEvidence, findings: list[EvidenceFinding]):
         disposition = "incomplete"
     else:
         disposition = "fully_verified"
-    return attach_digest(
-        {
-            "report_schema_version": "1.0",
-            "evidence": evidence.model_dump(mode="python"),
-            "missing_evidence": [x.model_dump() for x in ordered],
-            "verification_disposition": disposition,
-        }
-    )
+    report_data: dict[str, Any] = {
+        "report_schema_version": "1.0",
+        "evidence": evidence.model_dump(mode="python"),
+        "missing_evidence": [x.model_dump() for x in ordered],
+        "verification_disposition": disposition,
+    }
+    if plan_designs is not None:
+        report_data["plan_designs"] = [item.model_dump() for item in plan_designs]
+    return attach_digest(report_data)

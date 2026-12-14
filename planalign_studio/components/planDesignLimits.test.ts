@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -322,5 +323,101 @@ describe('grandfathered plan summaries in Cost Comparison and PlanDesignModal (#
     expect(summary?.core).toContain('Hired 2018-01-01 to before 2022-01-01 (mid): By age: 2% (0–40 age), 4% (40+ age).');
     expect(summary?.core).toContain('Hired on or after 2022-01-01 (newest): No core contribution.');
     expect(summary?.match).toContain('Hired before 2018-01-01 (legacy): No match.');
+  });
+
+  it('matches the shared Python/TypeScript plan-design description fixture', () => {
+    interface SharedCase {
+      name: string;
+      config: Record<string, unknown>;
+      expected: Array<{
+        id: string;
+        who: string;
+        match: string;
+        core: string;
+        match_is_none: boolean;
+        core_is_none: boolean;
+      }>;
+    }
+    const cases: SharedCase[] = JSON.parse(
+      readFileSync(new URL('../../tests/fixtures/plan_design_descriptions/cases.json', import.meta.url), 'utf8'),
+    );
+    for (const entry of cases) {
+      const result = describeAssignedDesigns(entry.config);
+      expect(result, entry.name).toEqual(
+        entry.expected.map(item => ({
+          id: item.id,
+          who: item.who,
+          match: item.match,
+          core: item.core,
+          matchIsNone: item.match_is_none,
+          coreIsNone: item.core_is_none,
+        })),
+      );
+    }
+  });
+
+  it('describes a single assigned design from its resolved plan_design_parameters block in Cost Comparison', () => {
+    const singleWithParams = {
+      dc_plan: {
+        match_enabled: true,
+        match_status: 'deferral_based',
+        match_tiers: [{ employee_min: 0, employee_max: 0.06, match_rate: 0.5 }],
+        match_cap_percent: 0.03,
+        core_enabled: true,
+        core_status: 'flat',
+        core_contribution_rate_percent: 2,
+      },
+      plan_design_assignment: { default_plan_design_id: 'only', rules: [] },
+      plan_design_parameters: {
+        only: {
+          match: { family: 'none' },
+          employer_core: { family: 'flat', contribution_rate: 0.04, integration_enabled: false },
+        },
+      },
+    };
+    expect(derivePlanSummary(singleWithParams)).toEqual({
+      match: 'No match.',
+      core: '4% of pay.',
+    });
+  });
+
+  it('never throws on malformed plan_design_assignment or plan_design_parameters shapes', () => {
+    const badConfigs: Array<Record<string, unknown>> = [
+      {
+        plan_design_assignment: {
+          default_plan_design_id: 'a',
+          rules: [
+            { cutoff: null, plan_design_id: 'b' },
+            { cutoff: 'not-a-date', plan_design_id: 'c' },
+          ],
+        },
+        plan_design_parameters: 'not-a-map',
+      },
+      {
+        plan_design_assignment: {
+          default_plan_design_id: 'a',
+          rules: [{ cutoff: '2020-01-01', plan_design_id: 'b' }],
+        },
+        plan_design_parameters: {
+          a: {
+            match: { family: 'deferral_based', tiers: [null, { employee_min: 0, employee_max: 0.04, match_rate: 1 }] },
+            employer_core: { family: 'flat', contribution_rate: '5%' },
+          },
+          b: {
+            match: { family: 'deferral_based', cap_percent: '4%', tiers: [{ employee_min: 0, employee_max: 0.04, match_rate: 1 }] },
+            employer_core: { family: 'points_based', points_schedule: [null] },
+          },
+        },
+      },
+    ];
+    for (const cfg of badConfigs) {
+      expect(() => describeAssignedDesigns(cfg)).not.toThrow();
+      expect(() => derivePlanSummary(cfg)).not.toThrow();
+    }
+    const second = describeAssignedDesigns(badConfigs[1]);
+    expect(second?.[0].match).toBe('Not recorded');
+    expect(second?.[0].core).toBe('Not recorded');
+    expect(second?.[1].match).toBe('Not recorded');
+    expect(second?.[1].core).toBe('Not recorded');
   });
 });

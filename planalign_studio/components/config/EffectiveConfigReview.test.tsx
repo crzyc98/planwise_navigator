@@ -469,3 +469,31 @@ it('shows plain "No match" / "No core contribution" for per-design and run-wide 
   expect(formatDraftValue(changes[0].key, changes[0].before)).toBe('3% of pay');
   expect(formatDraftValue(changes[0].key, changes[0].after)).toBe('No core contribution');
 });
+
+it('flattens active design benefit blocks field by field unless either side is family none', () => {
+  const baseMatch = {
+    family: 'deferral_based',
+    match_template: 'tiered',
+    cap_percent: 0.04,
+    tiers: [{ employee_min: 0, employee_max: 0.04, match_rate: 1 }],
+  };
+  const templateChanges = reviewChanges(
+    { plan_design_parameters: { new_hires: { match: baseMatch } } },
+    { plan_design_parameters: { new_hires: { match: { ...baseMatch, match_template: 'safe_harbor' } } } },
+  );
+  expect(templateChanges).toEqual([
+    {
+      key: 'plan_design_parameters.new_hires.match.match_template',
+      before: 'tiered',
+      after: 'safe_harbor',
+    },
+  ]);
+  expect(formatDraftValue(templateChanges[0].key, templateChanges[0].before))
+    .not.toBe(formatDraftValue(templateChanges[0].key, templateChanges[0].after));
+
+  // Two equivalent none blocks (short form vs engine-expanded) report no changes.
+  expect(reviewChanges(
+    { plan_design_parameters: { new_hires: { match: { family: 'none' } } } },
+    { plan_design_parameters: { new_hires: { match: { family: 'none', cap_percent: 0, tiers: [] } } } },
+  )).toEqual([]);
+});

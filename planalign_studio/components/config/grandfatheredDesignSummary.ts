@@ -47,7 +47,8 @@ export function coreFormulaSummary(formula: DesignFormula): string {
 }
 
 const changes = (design: GrandfatheredDesignForm): string =>
-  [design.changeMatch && 'match', design.changeCore && 'core contribution'].filter(Boolean).join(' and ');
+  [(design.changeMatch || design.existingNoMatch) && 'match', (design.changeCore || design.existingNoCore) && 'core contribution']
+    .filter(Boolean).join(' and ');
 
 interface Benefit {
   enabled: boolean;
@@ -55,6 +56,7 @@ interface Benefit {
   runWideOff: string;
   limit: string;
   changed: boolean;
+  existingNone: boolean;
   none: string;
   designNone: string;
   isNone: (formula: DesignFormula) => boolean;
@@ -66,7 +68,7 @@ function benefitCell(benefit: Benefit, formula: DesignFormula, start: string | n
   if (!benefit.enabled) return 'Off';
   if (benefit.limit && (start === null || start < benefit.limit)) return benefit.none;
   if (benefit.isNone(formula)) return benefit.designNone;
-  if (isNewHire && !benefit.changed && !benefit.limit) return 'Same as existing employees';
+  if (isNewHire && !benefit.changed && !benefit.existingNone && !benefit.limit) return 'Same as existing employees';
   return benefit.summary(formula);
 }
 
@@ -93,6 +95,7 @@ export function grandfatheredCohortRows(
     runWideOff: 'No match (off for everyone)',
     limit: form.dcMatchEnabled && !matchRunWideNone ? validDate(form.dcMatchHiredOnOrAfter) : '',
     changed: design.changeMatch,
+    existingNone: design.existingNoMatch,
     none: 'No employer match',
     designNone: 'No match',
     isNone: formula => formula.dcMatchMode === 'none',
@@ -104,6 +107,7 @@ export function grandfatheredCohortRows(
     runWideOff: 'No core contribution (off for everyone)',
     limit: form.dcCoreEnabled && !coreRunWideNone ? validDate(form.dcCoreHiredOnOrAfter) : '',
     changed: design.changeCore,
+    existingNone: design.existingNoCore,
     none: 'No core contribution',
     designNone: 'No core contribution',
     isNone: formula => formula.dcCoreStatus === 'none',

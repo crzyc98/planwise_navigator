@@ -1,6 +1,6 @@
 // Checks a grandfathered design before save, in the terms the engine enforces
 // (planalign_orchestrator/config/plan_design.py), so problems surface before a run.
-import { CORE_FAMILIES } from './designParameters';
+import { CORE_FAMILIES, designParameters, sameBenefit } from './designParameters';
 import { existingFormula, newHireFormula } from './grandfatheredDesign';
 import type { DesignFormula, FormData, GrandfatheredDesignForm } from './types';
 
@@ -92,8 +92,8 @@ function coreErrors(label: string, formula: DesignFormula): string[] {
 }
 
 function formulaErrors(label: string, formula: DesignFormula, design: GrandfatheredDesignForm, isNewHire: boolean): string[] {
-  const match = !isNewHire || design.changeMatch ? matchErrors(label, formula) : [];
-  const core = !isNewHire || design.changeCore ? coreErrors(label, formula) : [];
+  const match = !isNewHire || design.changeMatch || design.existingNoMatch ? matchErrors(label, formula) : [];
+  const core = !isNewHire || design.changeCore || design.existingNoCore ? coreErrors(label, formula) : [];
   return [...match, ...core];
 }
 
@@ -104,16 +104,22 @@ function formulaErrors(label: string, formula: DesignFormula, design: Grandfathe
 export function grandfatheredDesignErrors(form: FormData, inherited: string[] = []): string[] {
   const design = form.dcGrandfather;
   if (!design?.enabled) return [];
-  const sameDesign = design.changeMatch || design.changeCore
-    ? [] : ['Choose what is different for new hires: the employer match, the core contribution, or both.'];
+  const existing = existingFormula(form, design);
+  const newHire = newHireFormula(form, design);
+  const existingParams = designParameters(form, existing);
+  const newHireParams = designParameters(form, newHire);
+  const designsDiffer = !sameBenefit(existingParams.match, newHireParams.match)
+    || !sameBenefit(existingParams.employer_core, newHireParams.employer_core);
+  const sameDesign = designsDiffer
+    ? [] : ['Make the existing-employee and new-hire designs differ in employer match, core contribution, or both.'];
   const escalation = Number(form.dcEscalationRate) > Number(form.dcEscalationCap)
     ? ['Automatic contribution increases: the yearly increase can’t be larger than the cap.'] : [];
   return [
     ...cutoffErrors(design),
     ...idErrors(design, inherited),
     ...sameDesign,
-    ...formulaErrors('Existing employees’', existingFormula(form, design), design, false),
-    ...formulaErrors('New hires’', newHireFormula(form, design), design, true),
+    ...formulaErrors('Existing employees’', existing, design, false),
+    ...formulaErrors('New hires’', newHire, design, true),
     ...escalation,
   ];
 }
