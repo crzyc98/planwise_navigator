@@ -27,7 +27,11 @@
             "family": "deferral_based",
             "cap_percent": 0.04,
             "tiers": [
-              { "employee_min": 0.0, "employee_max": 0.04, "match_rate": 1.0 }
+              {
+                "employee_min": 0.0,
+                "employee_max": 0.04,
+                "match_rate": 1.0
+              }
             ]
           },
           "employer_core": {
@@ -36,7 +40,9 @@
           }
         },
         "new_hires": {
-          "match": { "family": "none" },
+          "match": {
+            "family": "none"
+          },
           "employer_core": {
             "family": "flat",
             "contribution_rate": 0.03,
@@ -94,7 +100,11 @@
             "family": "deferral_based",
             "cap_percent": 0.03,
             "tiers": [
-              { "employee_min": 0.0, "employee_max": 0.06, "match_rate": 0.5 }
+              {
+                "employee_min": 0.0,
+                "employee_max": 0.06,
+                "match_rate": 0.5
+              }
             ]
           },
           "employer_core": {
@@ -105,7 +115,9 @@
           }
         },
         "modern": {
-          "match": { "family": "none" },
+          "match": {
+            "family": "none"
+          },
           "employer_core": {
             "family": "flat",
             "contribution_rate": 0.04,
@@ -145,8 +157,16 @@
         "core_points_min_service_years": 3,
         "core_points_pre_service_rate": 1.5,
         "core_points_schedule": [
-          { "min_points": 0, "max_points": 50, "contribution_rate": 0.03 },
-          { "min_points": 50, "max_points": null, "contribution_rate": 0.05 }
+          {
+            "min_points": 0,
+            "max_points": 50,
+            "contribution_rate": 0.03
+          },
+          {
+            "min_points": 50,
+            "max_points": null,
+            "contribution_rate": 0.05
+          }
         ]
       },
       "plan_design_assignment": {
@@ -161,7 +181,9 @@
       },
       "plan_design_parameters": {
         "existing": {
-          "match": { "family": "none" },
+          "match": {
+            "family": "none"
+          },
           "employer_core": {
             "family": "points_based"
           }
@@ -181,7 +203,11 @@
           "employer_core": {
             "family": "points_based",
             "points_schedule": [
-              { "min_points": 0, "max_points": null, "rate": 4.0 }
+              {
+                "min_points": 0,
+                "max_points": null,
+                "rate": 4.0
+              }
             ]
           }
         }
@@ -213,12 +239,28 @@
         "enabled": true,
         "status": "age_banded",
         "age_schedule": [
-          { "min_age": 0, "max_age": 40, "contribution_rate": 0.02 },
-          { "min_age": 40, "max_age": null, "contribution_rate": 0.04 }
+          {
+            "min_age": 0,
+            "max_age": 40,
+            "contribution_rate": 0.02
+          },
+          {
+            "min_age": 40,
+            "max_age": null,
+            "contribution_rate": 0.04
+          }
         ],
         "graded_schedule": [
-          { "service_years_min": 0, "service_years_max": 5, "contribution_rate": 0.025 },
-          { "service_years_min": 5, "service_years_max": null, "contribution_rate": 0.05 }
+          {
+            "service_years_min": 0,
+            "service_years_max": 5,
+            "contribution_rate": 0.025
+          },
+          {
+            "service_years_min": 5,
+            "service_years_max": null,
+            "contribution_rate": 0.05
+          }
         ],
         "integration": {
           "enabled": true,
@@ -229,22 +271,39 @@
       "plan_design_assignment": {
         "default_plan_design_id": "tier_a",
         "rules": [
-          { "cutoff": "2025-01-01", "plan_design_id": "tier_c" },
-          { "cutoff": "2020-01-01", "plan_design_id": "tier_b" }
+          {
+            "cutoff": "2025-01-01",
+            "plan_design_id": "tier_c"
+          },
+          {
+            "cutoff": "2020-01-01",
+            "plan_design_id": "tier_b"
+          }
         ]
       },
       "plan_design_parameters": {
         "tier_a": {
-          "match": { "family": "none" },
+          "match": {
+            "family": "none"
+          },
           "employer_core": {}
         },
         "tier_b": {
-          "match": { "family": "none" },
-          "employer_core": { "family": "graded_by_service", "integration_enabled": false }
+          "match": {
+            "family": "none"
+          },
+          "employer_core": {
+            "family": "graded_by_service",
+            "integration_enabled": false
+          }
         },
         "tier_c": {
-          "match": { "family": "none" },
-          "employer_core": { "family": "none" }
+          "match": {
+            "family": "none"
+          },
+          "employer_core": {
+            "family": "none"
+          }
         }
       }
     },
@@ -282,7 +341,11 @@
         "match_enabled": true,
         "match_status": "deferral_based",
         "match_tiers": [
-          { "employee_min": 0.0, "employee_max": 0.06, "match_rate": 0.5 }
+          {
+            "employee_min": 0.0,
+            "employee_max": 0.06,
+            "match_rate": 0.5
+          }
         ],
         "match_cap_percent": 0.03,
         "core_enabled": true,
@@ -298,8 +361,13 @@
       },
       "plan_design_parameters": {
         "only": {
-          "match": { "family": "none" },
-          "employer_core": { "family": "flat", "contribution_rate": 0.04 }
+          "match": {
+            "family": "none"
+          },
+          "employer_core": {
+            "family": "flat",
+            "contribution_rate": 0.04
+          }
         }
       }
     },
@@ -322,7 +390,11 @@
         "match_enabled": true,
         "match_status": "deferral_based",
         "match_tiers": [
-          { "employee_min": 0.0, "employee_max": 0.06, "match_rate": 0.5 }
+          {
+            "employee_min": 0.0,
+            "employee_max": 0.06,
+            "match_rate": 0.5
+          }
         ],
         "match_cap_percent": 0.03,
         "core_enabled": true,
@@ -335,10 +407,16 @@
             "family": "deferral_based",
             "cap_percent": 0.04,
             "tiers": [
-              { "employee_min": 0.0, "employee_max": 0.04, "match_rate": 1.0 }
+              {
+                "employee_min": 0.0,
+                "employee_max": 0.04,
+                "match_rate": 1.0
+              }
             ]
           },
-          "employer_core": { "family": "none" }
+          "employer_core": {
+            "family": "none"
+          }
         }
       }
     },
@@ -359,18 +437,38 @@
       "plan_design_assignment": {
         "default_plan_design_id": "bad_tiers",
         "rules": [
-          { "cutoff": "2022-01-01", "plan_design_id": "missing_design" },
-          { "cutoff": "2018-01-01", "plan_design_id": "bad_rate" }
+          {
+            "cutoff": "2022-01-01",
+            "plan_design_id": "missing_design"
+          },
+          {
+            "cutoff": "2018-01-01",
+            "plan_design_id": "bad_rate"
+          }
         ]
       },
       "plan_design_parameters": {
         "bad_tiers": {
-          "match": { "family": "deferral_based", "tiers": [null] },
-          "employer_core": { "family": "graded_by_service", "graded_schedule": 1 }
+          "match": {
+            "family": "deferral_based",
+            "tiers": [
+              null
+            ]
+          },
+          "employer_core": {
+            "family": "graded_by_service",
+            "graded_schedule": 1
+          }
         },
         "bad_rate": {
-          "match": { "family": "deferral_based", "tiers": 1 },
-          "employer_core": { "family": "flat", "contribution_rate": "5%" }
+          "match": {
+            "family": "deferral_based",
+            "tiers": 1
+          },
+          "employer_core": {
+            "family": "flat",
+            "contribution_rate": "5%"
+          }
         }
       }
     },
@@ -396,6 +494,60 @@
         "who": "Hired on or after 2022-01-01",
         "match": "Not recorded",
         "core": "Not recorded",
+        "match_is_none": false,
+        "core_is_none": false
+      }
+    ]
+  },
+  {
+    "name": "tenure-graded band with no tiers reads as no match for that service range",
+    "config": {
+      "dc_plan": {
+        "match_enabled": true,
+        "core_enabled": true,
+        "core_status": "flat",
+        "core_contribution_rate_percent": 3.0
+      },
+      "plan_design_assignment": {
+        "default_plan_design_id": "only",
+        "rules": []
+      },
+      "plan_design_parameters": {
+        "only": {
+          "match": {
+            "family": "tenure_graded",
+            "cap_percent": 0.04,
+            "tenure_graded_bands": [
+              {
+                "min_years": 0,
+                "max_years": 2,
+                "tiers": []
+              },
+              {
+                "min_years": 2,
+                "tiers": [
+                  {
+                    "employee_min": 0.0,
+                    "employee_max": 0.04,
+                    "match_rate": 1.0
+                  }
+                ]
+              }
+            ]
+          },
+          "employer_core": {
+            "family": "flat",
+            "contribution_rate": 0.03
+          }
+        }
+      }
+    },
+    "expected": [
+      {
+        "id": "only",
+        "who": "All employees",
+        "match": "By years of service. 0–2 years: no match; 2+ years: 100% of the first 4% deferred",
+        "core": "3% of pay",
         "match_is_none": false,
         "core_is_none": false
       }

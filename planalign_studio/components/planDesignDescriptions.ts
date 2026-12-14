@@ -178,8 +178,9 @@ function formatTenureGradedMatch(match: RecordMap): string {
   if (!bands || bands.length === 0) return 'Not recorded';
   const parts: string[] = [];
   for (const band of bands) {
-    const tierRows = asRowList(band.tiers);
-    const tiers = tierRows ? formatDeferralTiers(tierRows) : null;
+    const tierRows = asRowList(band.tiers ?? []);
+    // The engine accepts a band with no tiers: that service range gets no match.
+    const tiers = tierRows?.length === 0 ? 'no match' : tierRows ? formatDeferralTiers(tierRows) : null;
     const span = bandRange(band.min_years, band.max_years, 'years');
     if (!tiers || span === null) return 'Not recorded';
     parts.push(`${span}: ${tiers}`);

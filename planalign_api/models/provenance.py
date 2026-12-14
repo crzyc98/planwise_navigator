@@ -379,7 +379,8 @@ class ProvenanceReport(StrictModel):
     missing_evidence: list[EvidenceFinding] = Field(default_factory=list)
     verification_disposition: Literal["fully_verified", "incomplete", "unverifiable"]
     # #1430: rendered alongside hashed evidence (not inside ReportEvidence) so
-    # prose wording never perturbs the canonical digest; omitted for single-design runs.
+    # prose wording never perturbs the canonical digest; omitted unless the run assigns
+    # designs by rule or has a `plan_design_parameters` block for its design.
     plan_designs: list[AssignedPlanDesignEvidence] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
