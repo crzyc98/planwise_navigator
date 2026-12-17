@@ -12,7 +12,7 @@ from planalign_orchestrator.config import load_simulation_config
 from planalign_orchestrator.config.dbt_var_validation import validate_dbt_vars
 from planalign_orchestrator.config.export import to_dbt_vars
 from planalign_orchestrator.config.workforce import ReenrollmentSweepSettings
-from tests.helpers.dbt_jinja import require_number
+from tests.helpers.dbt_jinja import require_number, require_optional_iso_date
 
 pytestmark = pytest.mark.fast
 DBT = Path(__file__).resolve().parents[2] / "dbt"
@@ -33,6 +33,7 @@ def render(source: str, **variables: Any) -> str:
         .from_string(macros + source)
         .render(
             require_number=require_number,
+            require_optional_iso_date=require_optional_iso_date,
             var=lambda name, default=None: variables.get(name, default),
             **{"return": lambda value: value},
             **NO_ACQUISITIONS,
@@ -234,6 +235,7 @@ def render_events(source: str, **variables: Any) -> str:
         )
         .render(
             require_number=require_number,
+            require_optional_iso_date=require_optional_iso_date,
             var=lambda name, default=None: variables.get(name, default),
             ref=lambda name: name,
             config=lambda **kwargs: "",

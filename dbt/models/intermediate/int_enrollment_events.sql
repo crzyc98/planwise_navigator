@@ -151,7 +151,7 @@ auto_enrollment_eligible_population AS (
     aw.employment_status,
     pe.was_enrolled_previously,
     -- Explicit eligibility with clear semantics using macro
-    {{ get_eligibility_reason('aw.employee_hire_date', 'aw.simulation_year', 'aw.employment_status', 'pe.was_enrolled_previously', 'aw.auto_enrollment_scope') }} as eligibility_reason,
+    {{ get_eligibility_reason('aw.employee_hire_date', 'aw.simulation_year', 'aw.employment_status', 'pe.was_enrolled_previously', 'aw.auto_enrollment_scope', 'aw.plan_eligibility_date') }} as eligibility_reason,
     -- Simplified eligibility flag
     ({{ is_ordinary_auto_enrollment_candidate('aw', 'pe') }}
       OR {{ is_reenrollment_sweep_candidate('aw', 'pe') }}) as is_auto_enrollment_eligible

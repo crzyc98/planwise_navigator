@@ -238,7 +238,8 @@ def test_designs_are_stated_in_plain_words(env):
     assert baseline.auto_enrollment == (
         "In the first plan year, eligible employees hired on or after 2020-01-01 "
         "(the engine default) who are not yet enrolled are auto-enrolled at 3% of "
-        "pay; after that, only each year's new hires are. Employees may opt out."
+        "pay; after that, the same hire date applies, but only to employees hired "
+        "or first eligible that year. Employees may opt out."
     )
     assert baseline.escalation == "Deferrals rise 1% a year, up to 10% of pay."
     assert baseline.match == (

@@ -232,8 +232,9 @@ def _auto_enrollment(dc: Config, config: Config) -> str:
         )
     return (
         f"In the first plan year, eligible employees hired on or after {cutoff} "
-        f"who are not yet enrolled are auto-enrolled{rate}; after that, only "
-        "each year's new hires are. Employees may opt out."
+        f"who are not yet enrolled are auto-enrolled{rate}; after that, the "
+        "same hire date applies, but only to employees hired or first eligible "
+        "that year. Employees may opt out."
     )
 
 

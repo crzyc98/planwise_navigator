@@ -675,7 +675,8 @@ describe('DC Plan enrollment presentation', () => {
         expect(html).toContain(`First year (${state.formData.startYear}):`);
         expect(html).toContain(`hired on or after ${cutoff || '2020-01-01 (engine default)'}`);
         expect(html).toContain('Later years:');
-        expect(html).toContain(scope === 'new_hires_only' ? 'the hire cutoff is not reapplied' : 'the cutoff still applies');
+        expect(html).toContain('the cutoff still applies');
+        expect(html.includes('who are hired, or first become plan eligible, that year')).toBe(scope === 'new_hires_only');
         expect(html).toContain('value="new_hires_only"');
         expect(html).toContain('value="all_eligible"');
         expect(html.includes('Resulting split')).toBe(autoEnroll);

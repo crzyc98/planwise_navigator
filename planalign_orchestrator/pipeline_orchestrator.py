@@ -35,6 +35,7 @@ from .census_year import census_gap_message, infer_census_year
 from .config.seed_coverage import validate_seed_coverage
 from .employer_eligibility_warnings import (
     report_missing_hire_dates_for_cutoff,
+    warn_auto_enrollment_cutoff_after_horizon,
     warn_hire_date_cutoff_after_horizon,
 )
 from .exceptions import ConfigurationError
@@ -353,6 +354,9 @@ class PipelineOrchestrator:
             end,
             kind="match",
             sink=getattr(self, "observability", None),
+        )
+        warn_auto_enrollment_cutoff_after_horizon(
+            self._dbt_vars, end, sink=getattr(self, "observability", None)
         )
         authoritative_run_id: Optional[str] = None
         # Before anything is built or cleared: staging crashes on these rates,

@@ -12,6 +12,15 @@
 {% set assignment = var('plan_design_assignment', none) %}
 {% set default_design_id = assignment['default_plan_design_id'] if assignment else legacy_design_id %}
 {% set rules = assignment['rules'] if assignment else [] %}
+{% set rule_cutoffs = [] %}
+{% for rule in rules %}
+  {% set rule_name = 'plan_design_assignment.rules[' ~ loop.index0 ~ '].cutoff' %}
+  {% set cutoff = require_optional_iso_date(rule['cutoff'], rule_name) %}
+  {% if cutoff is none %}
+    {{ exceptions.raise_compiler_error(rule_name ~ ' must be an ISO date (YYYY-MM-DD)') }}
+  {% endif %}
+  {% do rule_cutoffs.append(cutoff) %}
+{% endfor %}
 
 WITH previous_assignments AS (
 {% if is_incremental() and simulation_year > start_year %}
@@ -62,7 +71,7 @@ new_assignments AS (
 {% if rules %}
       CASE
 {% for rule in rules %}
-        WHEN candidate.employee_hire_date >= CAST('{{ (rule['cutoff'] | string) | replace("'", "''") }}' AS DATE)
+        WHEN candidate.employee_hire_date >= CAST('{{ rule_cutoffs[loop.index0] }}' AS DATE)
           THEN '{{ (rule['plan_design_id'] | string) | replace("'", "''") }}'
 {% endfor %}
         ELSE '{{ (default_design_id | string) | replace("'", "''") }}'

@@ -1,7 +1,9 @@
 {{ config(severity='error', tags=['enrollment_validation']) }}
 
--- Ordinary AE follows the plan's scope (first-year hire cutoff, then new
--- hires). A configured periodic sweep deliberately includes continuing staff.
+-- Ordinary AE follows the plan's scope: hired on or after the cutoff in every
+-- year and, after the first year, hired or first plan eligible in that year. A
+-- missing hire date is never in scope. A configured periodic sweep deliberately
+-- includes continuing staff.
 WITH parameter_rows AS (
 {% if var('plan_design_parameters', none) %}
   {{ get_plan_design_parameters(var('plan_design_parameters')) }}

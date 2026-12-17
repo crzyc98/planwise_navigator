@@ -1,4 +1,8 @@
 {{ config(severity='error', tags=['enrollment', 'easy_enroll']) }}
+{% set esc_hire_cutoff = require_optional_iso_date(
+  var('deferral_escalation_hire_date_cutoff', none),
+  'deferral_escalation_hire_date_cutoff'
+) %}
 
 WITH package_enrollments AS (
   SELECT scenario_id, employee_id, MIN(simulation_year) AS enrollment_year,
@@ -89,8 +93,9 @@ WHERE w.simulation_year = {{ var('simulation_year') }}
   {% if var('deferral_escalation_require_enrollment', true) %}
   AND w.is_enrolled_flag
   {% endif %}
-  {% if var('deferral_escalation_hire_date_cutoff', none) is not none %}
-  AND w.employee_hire_date >= '{{ var('deferral_escalation_hire_date_cutoff') }}'::DATE
+  {% if esc_hire_cutoff is not none %}
+  AND (w.employee_hire_date >= '{{ esc_hire_cutoff }}'::DATE
+    OR {{ prior_reenrollment_aip_member('w.employee_id') }})
   {% endif %}
   AND w.simulation_year - ee.effective_year >= {{ var('deferral_escalation_first_delay_years', 1) }}
   AND (p.last_escalation_date IS NULL

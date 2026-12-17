@@ -3,7 +3,11 @@
 {% endmacro %}
 
 {% macro get_hire_date_cutoff() %}
-  {{ return(var('auto_enrollment_hire_date_cutoff', '2020-01-01')) }}
+  {% set validated = require_optional_iso_date(
+    var('auto_enrollment_hire_date_cutoff', '2020-01-01'),
+    'auto_enrollment_hire_date_cutoff'
+  ) %}
+  {{ return(validated if validated is not none else '2020-01-01') }}
 {% endmacro %}
 
 {% macro is_eligible_for_auto_enrollment(hire_date_column, simulation_year_value) %}
@@ -13,32 +17,31 @@
   ) }}
 {% endmacro %}
 
+{#
+  Hire-date cutoff applies in every simulated year, for both scopes.
+  new_hires_only additionally requires, after the first simulated year, that the
+  employee was hired, or first became plan eligible, in the simulated year.
+  Always TRUE or FALSE (never NULL) for missing dates: callers negate the result.
+#}
 {% macro is_eligible_for_auto_enrollment_scope(hire_date_column, simulation_year_value, scope_expression, plan_eligibility_date_column=none) %}
   {% set cutoff = get_hire_date_cutoff() %}
   {% set start_year = var('start_year', 2025) | int %}
 
   CASE
     WHEN {{ scope_expression }} = 'new_hires_only' THEN
-      CASE
-        WHEN {{ simulation_year_value }} = {{ start_year }} THEN
-          -- First year: eligible if hired after the cutoff date
-          {{ hire_date_column }} >= '{{ cutoff }}'::DATE
-        ELSE
-          -- Subsequent years: eligible if hired in the current simulation year,
-          -- or (for deferred entry dates / waiting periods crossing Dec 31) reaching
-          -- first plan eligibility in the current simulation year.
-          EXTRACT(YEAR FROM {{ hire_date_column }}) = {{ simulation_year_value }}
-          {% if plan_eligibility_date_column is not none %}
-          OR (
-            {{ hire_date_column }} >= '{{ cutoff }}'::DATE
-            AND EXTRACT(YEAR FROM {{ plan_eligibility_date_column }}) = {{ simulation_year_value }}
-          )
-          {% endif %}
-      END
+      {{ hire_date_column }} IS NOT NULL
+      AND CAST({{ hire_date_column }} AS DATE) >= CAST('{{ cutoff }}' AS DATE)
+      AND (
+        {{ simulation_year_value }} = {{ start_year }}
+        OR EXTRACT(YEAR FROM {{ hire_date_column }}) = {{ simulation_year_value }}
+        {% if plan_eligibility_date_column is not none %}
+        OR COALESCE(EXTRACT(YEAR FROM {{ plan_eligibility_date_column }}) = {{ simulation_year_value }}, FALSE)
+        {% endif %}
+      )
     WHEN {{ scope_expression }} = 'all_eligible_employees' THEN
-      -- All eligible: hired on or after cutoff date (inclusive)
-      {{ hire_date_column }} >= '{{ cutoff }}'::DATE
-    ELSE false
+      {{ hire_date_column }} IS NOT NULL
+      AND CAST({{ hire_date_column }} AS DATE) >= CAST('{{ cutoff }}' AS DATE)
+    ELSE FALSE
   END
 {% endmacro %}
 
