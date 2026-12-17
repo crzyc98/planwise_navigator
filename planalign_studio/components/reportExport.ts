@@ -58,7 +58,7 @@ export function reportBasisNote(view: ReportViewBasis): string | null {
   const parts: string[] = [];
   if (view.cohort === 'baseline') parts.push('existing employees');
   else if (view.cohort === 'new_hires') parts.push('new hires');
-  if (view.costView === 'net') parts.push('net of forfeitures');
+  if (view.costView === 'net') parts.push('net of forfeitures in PowerPoint; PDF is gross');
   if (view.grandfatherExisting) parts.push('grandfathered existing employees');
   if (view.effectiveYearApplied || view.effectiveYear != null) {
     parts.push(

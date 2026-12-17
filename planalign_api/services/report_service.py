@@ -50,6 +50,8 @@ from planalign_api.services.report_design import (
 )
 from planalign_api.services.report_render import ReportTemplateError, render_report
 from planalign_api.services.report_snapshot_metrics import (
+    ForfeitureYearOffset,
+    apply_offset_rows,
     read_baseline_behavior,
     read_forfeiture_offsets,
     read_modeling_inputs,
@@ -470,15 +472,16 @@ def _apply_view_transforms(
     resolved_paths: dict[str, Path],
     opts: ReportOptions,
 ) -> None:
+    grandfathered_net = False
     if opts.grandfather_existing and report.is_comparison and report.anchor.available:
-        _apply_grandfathering(report, storage, workspace_id, opts)
+        grandfathered_net = _apply_grandfathering(report, storage, workspace_id, opts)
     if (
         opts.effective_year is not None
         and report.is_comparison
         and report.anchor.available
     ):
         _apply_effective_year(report, opts.effective_year)
-    if opts.cost_view == "net":
+    if opts.cost_view == "net" and not grandfathered_net:
         _apply_forfeitures(report, resolved_paths, opts)
 
 
@@ -487,23 +490,37 @@ def _apply_grandfathering(
     storage: WorkspaceStorage,
     workspace_id: str,
     opts: ReportOptions,
-) -> None:
+) -> bool:
+    """Splice grandfathered gross costs and (in net view) cohort-spliced offsets.
+
+    Returns True when cohort-spliced forfeiture offsets were already applied.
+    """
     anchor = report.anchor
     cutoff = opts.grandfather_cutoff_year or (
         anchor.years[0].year if anchor.years else None
     )
     if cutoff is None:
-        return
+        return False
     if report.view_basis is not None:
         report.view_basis.grandfather_cutoff_year = cutoff
     names = {s.scenario_id: s.name for s in report.scenarios if s.available}
-    try:
-        gf = AnalyticsService(storage).get_grandfathered_cost_comparison(
-            workspace_id=workspace_id,
-            baseline_scenario_id=anchor.scenario_id,
-            scenario_names=names,
-            cutoff_year=cutoff,
+    schedule = None
+    policy = None
+    if opts.cost_view == "net":
+        schedule, _, policy, _ = resolve_vesting_and_policy(
+            opts.vesting_schedule, opts.forfeiture_policy
         )
+    try:
+        kwargs: dict[str, Any] = {
+            "workspace_id": workspace_id,
+            "baseline_scenario_id": anchor.scenario_id,
+            "scenario_names": names,
+            "cutoff_year": cutoff,
+            "schedule": schedule,
+        }
+        if policy is not None:
+            kwargs["forfeiture_policy"] = policy
+        gf = AnalyticsService(storage).get_grandfathered_cost_comparison(**kwargs)
     except (FileNotFoundError, duckdb.Error, ValueError) as exc:
         logger.warning("Grandfathered comparison unavailable: %s", exc)
         report.warnings.append(
@@ -513,7 +530,7 @@ def _apply_grandfathering(
                 "ungrandfathered figures.",
             )
         )
-        return
+        return False
     for msg in gf.warnings:
         report.warnings.append(ReportWarning(code="grandfather_warning", message=msg))
     by_scenario = {s.scenario_id: s for s in gf.scenarios}
@@ -541,6 +558,36 @@ def _apply_grandfathering(
                 else None
             )
         _recompute_scenario_totals(scenario)
+        if policy is not None and series.employer_cost_offsets:
+            gross_map = {yr.year: yr.employer_cost for yr in scenario.years}
+            offsets = apply_offset_rows(gross_map, series.employer_cost_offsets, policy)
+            _store_scenario_forfeitures(scenario, offsets)
+    return policy is not None
+
+
+def _store_scenario_forfeitures(
+    scenario: ReportScenario, offsets: dict[int, ForfeitureYearOffset]
+) -> None:
+    for yr in scenario.years:
+        item = offsets.get(yr.year)
+        if item is None:
+            continue
+        yr.forfeiture_offset = item.forfeiture_offset
+        yr.net_employer_cost = item.net_employer_cost
+    offset_vals = [
+        yr.forfeiture_offset
+        for yr in scenario.years
+        if yr.forfeiture_offset is not None
+    ]
+    scenario.total_forfeiture_offset = sum(offset_vals) if offset_vals else None
+    net_vals = [
+        yr.net_employer_cost
+        for yr in scenario.years
+        if yr.net_employer_cost is not None
+    ]
+    scenario.total_net_employer_cost = (
+        sum(net_vals) if net_vals and len(net_vals) == len(scenario.years) else None
+    )
 
 
 def _apply_effective_year(report: ScenarioReport, effective_year: int) -> None:
@@ -582,24 +629,7 @@ def _apply_forfeitures(
         )
         if not offsets:
             continue
-        for yr in scenario.years:
-            item = offsets.get(yr.year)
-            if item is None:
-                continue
-            yr.forfeiture_offset = item.forfeiture_offset
-            yr.net_employer_cost = item.net_employer_cost
-        offset_vals = [
-            yr.forfeiture_offset
-            for yr in scenario.years
-            if yr.forfeiture_offset is not None
-        ]
-        scenario.total_forfeiture_offset = sum(offset_vals) if offset_vals else None
-        net_vals = [
-            yr.net_employer_cost
-            for yr in scenario.years
-            if yr.net_employer_cost is not None
-        ]
-        scenario.total_net_employer_cost = sum(net_vals) if net_vals else None
+        _store_scenario_forfeitures(scenario, offsets)
 
 
 def _recompute_scenario_totals(scenario: ReportScenario) -> None:

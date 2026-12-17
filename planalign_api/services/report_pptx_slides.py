@@ -252,7 +252,10 @@ def _basis_note(report: ScenarioReport) -> str | None:
     if basis.effective_year is not None:
         parts.append(f"alternatives effective {basis.effective_year}")
     if basis.cost_view == "net" and basis.vesting_schedule_label:
-        parts.append(f"net basis uses {basis.vesting_schedule_label}")
+        parts.append(
+            f"gross employer cost shown; see forfeiture & net impact slides for "
+            f"{basis.vesting_schedule_label}"
+        )
     return "Note: " + "; ".join(parts) + "."
 
 
@@ -1572,7 +1575,7 @@ def _add_net_cost_impact_slide(
         for v in (
             s.total_difference_from_anchor,
             s.total_forfeiture_offset,
-            s.total_net_employer_cost,
+            s.total_net_difference_from_anchor,
         )
         if v is not None
     ]
@@ -1609,7 +1612,6 @@ def _add_net_cost_impact_slide(
             bold=True,
             align=PP_ALIGN.LEFT if c_idx == 0 else PP_ALIGN.CENTER,
         )
-    anchor_gross = report.anchor.total_employer_cost
     for r_idx, scenario in enumerate(available, 1):
         grid.rows[r_idx].height = Inches(row_h)
         fill = BAND if r_idx % 2 == 1 else WHITE
@@ -1623,12 +1625,13 @@ def _add_net_cost_impact_slide(
         offset_str = format_scaled_money(
             scenario.total_forfeiture_offset, scale, suffix
         )
-        net_vs_gross_anchor = (
-            scenario.total_net_employer_cost - anchor_gross
-            if scenario.total_net_employer_cost is not None and anchor_gross is not None
-            else None
+        net_str = (
+            "—"
+            if scenario.is_anchor
+            else format_scaled_money(
+                scenario.total_net_difference_from_anchor, scale, suffix, parens=True
+            )
         )
-        net_str = format_scaled_money(net_vs_gross_anchor, scale, suffix, parens=True)
         _style_cell(grid.cell(r_idx, 0), scenario.name, 10, INK, fill, bold=True)
         _style_cell(
             grid.cell(r_idx, 1), gross_diff, 10, INK, fill, align=PP_ALIGN.CENTER

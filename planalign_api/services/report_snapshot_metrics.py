@@ -68,14 +68,12 @@ class ForfeitureYearOffset:
 
 
 def _cohort_sql(cohort: ReportCohort, first_year: int | None) -> str:
+    """Match ``AnalyticsService._cohort_predicate`` exactly (NULL hire dates excluded)."""
     if cohort == "all" or first_year is None:
         return ""
     if cohort == "new_hires":
-        return f"EXTRACT(YEAR FROM employee_hire_date) >= {int(first_year)}"
-    return (
-        f"(employee_hire_date IS NULL OR "
-        f"EXTRACT(YEAR FROM employee_hire_date) < {int(first_year)})"
-    )
+        return f"employee_hire_date >= DATE '{int(first_year)}-01-01'"
+    return f"employee_hire_date < DATE '{int(first_year)}-01-01'"
 
 
 def _where_clause(*predicates: str) -> str:
@@ -276,27 +274,28 @@ def _sub_map(cfg: Mapping[str, Any], key: str) -> Mapping[str, Any]:
 def _config_assumptions(
     config: Mapping[str, Any] | None,
 ) -> tuple[float | None, float | None, float | None]:
+    """Read workforce growth, pay growth, and termination rate from engine config."""
     cfg = config or {}
+    sim = _sub_map(cfg, "simulation")
     workforce = _sub_map(cfg, "workforce")
-    hiring = _sub_map(cfg, "hiring")
     comp = _sub_map(cfg, "compensation")
-    attrition = _sub_map(cfg, "attrition")
 
     growth = _as_pct(
-        hiring.get("target_growth_rate")
-        if hiring.get("target_growth_rate") is not None
+        sim.get("target_growth_rate")
+        if sim.get("target_growth_rate") is not None
         else workforce.get("target_growth_rate")
     )
-    comp_growth = _as_pct(
-        comp.get("annual_merit_increase_rate")
-        if comp.get("annual_merit_increase_rate") is not None
-        else comp.get("base_growth_rate")
-    )
-    term_rate = _as_pct(
-        attrition.get("base_rate")
-        if attrition.get("base_rate") is not None
-        else attrition.get("annual_rate")
-    )
+    merit = _as_pct(comp.get("merit_budget"))
+    cola = _as_pct(comp.get("cola_rate"))
+    if merit is not None and cola is not None:
+        comp_growth: float | None = round(merit + cola, 2)
+    elif merit is not None:
+        comp_growth = merit
+    elif cola is not None:
+        comp_growth = cola
+    else:
+        comp_growth = None
+    term_rate = _as_pct(workforce.get("total_termination_rate"))
     return growth, comp_growth, term_rate
 
 
@@ -389,23 +388,12 @@ def resolve_vesting_and_policy(
     return schedule, schedule_label, policy, policy_label
 
 
-def read_forfeiture_offsets(
-    database_path: Path,
+def apply_offset_rows(
     gross_by_year: Mapping[int, float | None],
-    schedule: VestingScheduleConfig,
+    offsets: list[Any],
     policy: ForfeiturePolicy,
-    cohort: ReportCohort = "all",
 ) -> dict[int, ForfeitureYearOffset]:
-    """Recognized forfeiture offsets and net employer cost per simulation year."""
-    try:
-        with open_result_database(str(database_path)) as conn:
-            first_year = _resolve_first_year(conn)
-            where = _where_clause(_cohort_sql(cohort, first_year))
-            forfeiture_rows = project_forfeitures_for_connection(conn, schedule, where)
-    except duckdb.Error as exc:
-        logger.debug("Forfeiture projection unavailable for %s: %s", database_path, exc)
-        return {}
-    offsets = build_employer_cost_offsets(forfeiture_rows, policy)
+    """Turn ``EmployerCostOffsetRow`` items into per-year offset and net figures."""
     reduces = POLICY_REDUCES_EMPLOYER_COST[policy]
     result: dict[int, ForfeitureYearOffset] = {}
     for item in offsets:
@@ -430,3 +418,23 @@ def read_forfeiture_offsets(
             net_employer_cost=net_amt,
         )
     return result
+
+
+def read_forfeiture_offsets(
+    database_path: Path,
+    gross_by_year: Mapping[int, float | None],
+    schedule: VestingScheduleConfig,
+    policy: ForfeiturePolicy,
+    cohort: ReportCohort = "all",
+) -> dict[int, ForfeitureYearOffset]:
+    """Recognized forfeiture offsets and net employer cost per simulation year."""
+    try:
+        with open_result_database(str(database_path)) as conn:
+            first_year = _resolve_first_year(conn)
+            where = _where_clause(_cohort_sql(cohort, first_year))
+            forfeiture_rows = project_forfeitures_for_connection(conn, schedule, where)
+    except duckdb.Error as exc:
+        logger.debug("Forfeiture projection unavailable for %s: %s", database_path, exc)
+        return {}
+    offsets = build_employer_cost_offsets(forfeiture_rows, policy)
+    return apply_offset_rows(gross_by_year, offsets, policy)

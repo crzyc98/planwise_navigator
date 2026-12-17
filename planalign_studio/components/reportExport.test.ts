@@ -132,7 +132,7 @@ describe('reportBasisNote', () => {
 
   it('summarizes active Cost Comparison view filters reflected in the report', () => {
     expect(reportBasisNote({ ...base, cohort: 'new_hires', costView: 'net' })).toBe(
-      'Report reflects current view (new hires, net of forfeitures).',
+      'Report reflects current view (new hires, net of forfeitures in PowerPoint; PDF is gross).',
     );
     expect(
       reportBasisNote({

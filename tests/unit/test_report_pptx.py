@@ -294,6 +294,13 @@ def _executive_report(
             scenario.total_net_employer_cost = sum(
                 yr.net_employer_cost or 0.0 for yr in scenario.years
             )
+    if cost_view == "net":
+        anchor_net = report.anchor.total_net_employer_cost or 0.0
+        for scenario in report.scenarios:
+            if not scenario.is_anchor and scenario.total_net_employer_cost is not None:
+                scenario.total_net_difference_from_anchor = (
+                    scenario.total_net_employer_cost - anchor_net
+                )
     report.view_basis = ReportViewBasis(
         cohort="all",
         cost_view=cost_view,  # type: ignore[arg-type]
@@ -410,6 +417,18 @@ def test_executive_deck_includes_all_visual_slides_and_stays_vendor_neutral(tmp_
         if s.name == "table:cost-variance-summary"
     )
     assert _cells(variance_grid)[-1][0] == "Total"
+
+    # Net Cost Impact compares net vs. net: baseline row shows "—" against itself.
+    net_grid = next(
+        s.table
+        for slide in deck.slides
+        for s in slide.shapes
+        if s.name == "table:net-cost-impact"
+    )
+    net_rows = _cells(net_grid)
+    assert net_rows[1][1] == "—"
+    assert net_rows[1][3] == "—"
+    assert net_rows[2][3] != "—"
 
     # Every shape stays inside slide bounds and above the footer.
     width, footer = deck.slide_width, pptx.util.Inches(FOOTER_TOP)

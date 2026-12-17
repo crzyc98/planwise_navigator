@@ -805,3 +805,43 @@ def test_net_of_forfeitures_report_computes_offsets_and_renders_slides(
     ]
     assert "Forfeiture Offsets by Year" in titles
     assert "Net Cost Impact Summary" in titles
+
+
+def test_modeling_inputs_reads_real_engine_config_keys_and_cohort_predicate() -> None:
+    from planalign_api.models.report import ReportScenario, ReportYear
+    from planalign_api.services.report_service import _store_scenario_forfeitures
+    from planalign_api.services.report_snapshot_metrics import (
+        ForfeitureYearOffset,
+        _cohort_sql,
+        _config_assumptions,
+    )
+
+    growth, comp_growth, term_rate = _config_assumptions(
+        {
+            "simulation": {"target_growth_rate": 0.03},
+            "workforce": {"total_termination_rate": 0.12},
+            "compensation": {"merit_budget": 0.035, "cola_rate": 0.02},
+        }
+    )
+    assert (growth, comp_growth, term_rate) == (3.0, 5.5, 12.0)
+    assert _cohort_sql("baseline", 2026) == "employee_hire_date < DATE '2026-01-01'"
+    assert _cohort_sql("new_hires", 2026) == "employee_hire_date >= DATE '2026-01-01'"
+
+    # Missing year yields None total_net_employer_cost (never a partial-horizon sum).
+    partial = ReportScenario(
+        scenario_id="s1",
+        name="Alt",
+        years=[ReportYear(year=2025), ReportYear(year=2026)],
+    )
+    _store_scenario_forfeitures(
+        partial,
+        {
+            2025: ForfeitureYearOffset(
+                year=2025, forfeiture_offset=None, net_employer_cost=1000.0
+            ),
+            2026: ForfeitureYearOffset(
+                year=2026, forfeiture_offset=100.0, net_employer_cost=None
+            ),
+        },
+    )
+    assert partial.total_net_employer_cost is None
