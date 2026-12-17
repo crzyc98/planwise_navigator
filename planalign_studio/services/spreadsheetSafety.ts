@@ -39,3 +39,24 @@ export function tsvCell(value: string | number): string {
   const safe = neutralizeFormula(value);
   return /[\t"\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
+
+/**
+ * Format an array of row records as tab-separated values with formula-safe
+ * headers and cells, preserving key order across all rows.
+ */
+export function formatRowsAsTsv(rows: ReadonlyArray<object>): string {
+  if (rows.length === 0) return '';
+  const headers = Array.from(new Set(rows.flatMap(row => Object.keys(row))));
+  const formatValue = (value: unknown): string => {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'number' || typeof value === 'string') return tsvCell(value);
+    return tsvCell(String(value));
+  };
+  return [
+    headers.map(h => tsvCell(h)).join('\t'),
+    ...rows.map(row => {
+      const record = row as Record<string, unknown>;
+      return headers.map(h => formatValue(record[h])).join('\t');
+    }),
+  ].join('\n');
+}

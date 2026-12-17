@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { csvCell, neutralizeFormula, tsvCell } from './spreadsheetSafety';
+import { csvCell, formatRowsAsTsv, neutralizeFormula, tsvCell } from './spreadsheetSafety';
 
 interface SharedCase {
   name: string;
@@ -61,5 +61,23 @@ describe('tsvCell', () => {
     expect(tsvCell('\t=1+1')).toBe('"\'\t=1+1"');
     expect(tsvCell('  =1+1')).toBe("'  =1+1");
     expect(tsvCell('\n=1+1')).toBe('"\'\n=1+1"');
+  });
+});
+
+describe('formatRowsAsTsv', () => {
+  it('returns an empty string for an empty array', () => {
+    expect(formatRowsAsTsv([])).toBe('');
+  });
+
+  it('formats heterogeneous rows with formula-safe headers and cells', () => {
+    const tsv = formatRowsAsTsv([
+      { year: 2026, headcount: 100, note: '=SUM(A1)' },
+      { year: 2027, headcount: 105, note: null, extra: 'ok' },
+    ]);
+    expect(tsv).toBe(
+      "year\theadcount\tnote\textra\n"
+      + "2026\t100\t'=SUM(A1)\t\n"
+      + '2027\t105\t\tok',
+    );
   });
 });

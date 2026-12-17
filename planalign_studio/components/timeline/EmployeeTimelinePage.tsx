@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 // eslint-disable-next-line no-restricted-imports -- builds the full /w/<id>/... path itself
 import { useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
-import { Copy, Users } from 'lucide-react';
+import { Check, Copy, Users } from 'lucide-react';
+import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
 import { LayoutContextType } from '../Layout';
 import { EmployeeTimelineResponse, listScenarios, Scenario, timelineUrl } from '../../services/api';
 import EmployeeSearch from './EmployeeSearch';
@@ -19,6 +20,7 @@ export default function EmployeeTimelinePage() {
   const compareId = searchParams.get('compare') ?? '';
   const [left, setLeft] = useState<EmployeeTimelineResponse | null>(null);
   const [right, setRight] = useState<EmployeeTimelineResponse | null>(null);
+  const { copy: copyTimelineLink, copied: linkCopied, error: linkCopyError } = useCopyToClipboard();
 
   useEffect(() => { void listScenarios(workspaceId).then((items) => setScenarios(items.filter((item) => item.status === 'completed'))); }, [workspaceId]);
   const alignedYears = useMemo(() => compareId
@@ -37,13 +39,26 @@ export default function EmployeeTimelinePage() {
     if (next) updated.set('compare', next); else updated.delete('compare');
     setSearchParams(updated);
   };
-  const copyLink = () => void navigator.clipboard.writeText(`${window.location.origin}${window.location.pathname}#${timelineUrl(workspaceId, scenarioId, employeeId, compareId || undefined)}`);
+  const copyLink = () => void copyTimelineLink(`${window.location.origin}${window.location.pathname}#${timelineUrl(workspaceId, scenarioId, employeeId, compareId || undefined)}`);
 
   return (
     <main className="space-y-5 p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div><h1 className="flex items-center gap-2 text-2xl font-bold text-ink"><Users className="text-brand-ink" />Employee Timeline</h1><p className="text-sm text-ink-muted">Read the event story alongside each year-end state.</p></div>
-        {employeeId && <button onClick={copyLink} className="flex items-center gap-2 rounded border px-3 py-2 text-sm"><Copy size={16} />Copy link</button>}
+        {employeeId && (
+          <div className="flex flex-col items-end gap-1">
+            <button
+              type="button"
+              onClick={copyLink}
+              title={linkCopyError ?? (linkCopied ? 'Link copied' : 'Copy link')}
+              className="flex items-center gap-2 rounded border px-3 py-2 text-sm"
+            >
+              {linkCopied ? <Check size={16} className="text-success-ink" /> : <Copy size={16} />}
+              {linkCopied ? 'Copied' : 'Copy link'}
+            </button>
+            {linkCopyError && <span role="alert" className="text-xs text-danger-ink">Copy failed: {linkCopyError}</span>}
+          </div>
+        )}
       </header>
       <div className="grid gap-3 md:grid-cols-2">
         <label className="text-sm font-medium">Scenario<select className="mt-1 w-full rounded border px-3 py-2" value={scenarioId} onChange={(e) => selectScenario(e.target.value)}><option value="">Select a completed scenario</option>{scenarios.map((scenario) => <option key={scenario.id} value={scenario.id}>{scenario.name}</option>)}</select></label>

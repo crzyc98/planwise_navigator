@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Check,
   History,
   Play,
   FolderOpen,
@@ -31,6 +32,7 @@ import LogViewer from './simulation/LogViewer';
 import EvidencePackPanel from './EvidencePackPanel';
 import RunHealthSummary from './simulation/RunHealthSummary';
 import { useWorkspaceNavigate } from '../hooks/useWorkspaceNavigation';
+import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 
 const formatBytes = (bytes: number): string => {
   if (bytes === 0) return '0 B';
@@ -114,7 +116,7 @@ export default function SimulationDetail() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [configExpanded, setConfigExpanded] = useState(false);
-  const [copiedConfig, setCopiedConfig] = useState(false);
+  const { copy: copyConfig, copied: copiedConfig, error: configCopyError } = useCopyToClipboard();
   const [provenanceDownloadRun, setProvenanceDownloadRun] = useState<string | null>(null);
   const [provenanceError, setProvenanceError] = useState<string | null>(null);
   const [downloadingArtifact, setDownloadingArtifact] = useState<string | null>(null);
@@ -185,9 +187,7 @@ export default function SimulationDetail() {
 
   const handleCopyConfig = () => {
     if (details?.config) {
-      navigator.clipboard.writeText(JSON.stringify(details.config, null, 2));
-      setCopiedConfig(true);
-      setTimeout(() => setCopiedConfig(false), 2000);
+      void copyConfig(JSON.stringify(details.config, null, 2));
     }
   };
 
@@ -599,11 +599,12 @@ export default function SimulationDetail() {
           </h2>
           <div className="flex items-center space-x-2">
             <button
+              type="button"
               onClick={handleCopyConfig}
               className="flex items-center px-3 py-1.5 text-ink-muted hover:text-ink hover:bg-surface-subtle rounded-lg text-sm"
-              title="Copy configuration"
+              title={configCopyError ?? (copiedConfig ? 'Copied!' : 'Copy configuration')}
             >
-              <Copy size={14} className="mr-1.5" />
+              {copiedConfig ? <Check size={14} className="mr-1.5 text-success-ink" /> : <Copy size={14} className="mr-1.5" />}
               {copiedConfig ? 'Copied!' : 'Copy'}
             </button>
             <button
@@ -624,6 +625,12 @@ export default function SimulationDetail() {
             </button>
           </div>
         </div>
+
+        {configCopyError && (
+          <p role="alert" className="mb-4 text-xs text-danger-ink">
+            Copy failed: {configCopyError}
+          </p>
+        )}
 
         {/* Quick Config Summary - Always visible */}
         {details.config && (
