@@ -31866,6 +31866,154 @@
               "description": "Scenario that differences are measured against; must be one of the selected scenarios. Defaults to the scenario in the path.",
               "title": "Anchor"
             }
+          },
+          {
+            "description": "Employee cohort included in the report",
+            "in": "query",
+            "name": "cohort",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "Employee cohort included in the report",
+              "enum": [
+                "all",
+                "baseline",
+                "new_hires"
+              ],
+              "title": "Cohort",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Whether to include net-of-forfeiture slides and figures",
+            "in": "query",
+            "name": "cost_view",
+            "required": false,
+            "schema": {
+              "default": "gross",
+              "description": "Whether to include net-of-forfeiture slides and figures",
+              "enum": [
+                "gross",
+                "net"
+              ],
+              "title": "Cost View",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Vesting schedule type used when cost_view is net",
+            "in": "query",
+            "name": "vesting_schedule",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Vesting schedule type used when cost_view is net",
+              "title": "Vesting Schedule"
+            }
+          },
+          {
+            "description": "Forfeiture policy used when cost_view is net",
+            "in": "query",
+            "name": "forfeiture_policy",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Forfeiture policy used when cost_view is net",
+              "title": "Forfeiture Policy"
+            }
+          },
+          {
+            "description": "Keep existing employees on the anchor design",
+            "in": "query",
+            "name": "grandfather_existing",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Keep existing employees on the anchor design",
+              "title": "Grandfather Existing",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Cutoff year separating existing employees from new hires",
+            "in": "query",
+            "name": "grandfather_cutoff_year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cutoff year separating existing employees from new hires",
+              "title": "Grandfather Cutoff Year"
+            }
+          },
+          {
+            "description": "First year alternative designs take effect",
+            "in": "query",
+            "name": "effective_year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First year alternative designs take effect",
+              "title": "Effective Year"
+            }
+          },
+          {
+            "description": "Optional neutral presentation subtitle shown on slide headers",
+            "in": "query",
+            "name": "subtitle",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 160,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional neutral presentation subtitle shown on slide headers",
+              "title": "Subtitle"
+            }
+          },
+          {
+            "description": "Include detailed audit tables, census tie-out, notes, and provenance",
+            "in": "query",
+            "name": "include_appendix",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Include detailed audit tables, census tie-out, notes, and provenance",
+              "title": "Include Appendix",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

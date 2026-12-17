@@ -1,9 +1,10 @@
 """Render a ``ScenarioReport`` as an editable PowerPoint deck.
 
-Tables are native PowerPoint tables and the cost chart is a native line chart
-with its data in an embedded workbook, so an analyst can restyle or edit both.
-Cell text comes from ``report_tables`` and chart values from ``cost_series``,
-the same builders behind the HTML/PDF, so slide figures equal the PDF's.
+Executive visual slides (baseline benefits, baseline behavior, design matrix,
+modeling inputs, headcount/compensation trends, clustered cost overview,
+variance with totals, and conditional forfeiture/net impact) come first,
+followed by detailed appendix tables whose cells match the PDF/HTML report.
+Every table and chart is a native PowerPoint object with an embedded workbook.
 
 python-pptx is imported at call time; ``render_pptx`` raises ``RuntimeError``
 when it is missing.
@@ -16,13 +17,36 @@ from pathlib import Path
 from typing import Any
 
 from planalign_api.models.report import ScenarioReport
-from planalign_core.spreadsheet_safety import neutralize_formula
+from planalign_api.services.report_pptx_slides import (
+    BODY_BOTTOM,
+    BODY_TOP,
+    CHART_NAME,
+    CONTENT_W,
+    DARK,
+    FONT,
+    FOOTER_TOP,
+    GREEN,
+    INK,
+    MARGIN,
+    MUTED,
+    SLIDE_H,
+    SLIDE_W,
+    WHITE,
+    add_baseline_behavior_slide,
+    add_baseline_benefits_slide,
+    add_cost_overview_slide,
+    add_cost_variance_slide,
+    add_forfeiture_slides,
+    add_modeling_inputs_slide,
+    add_options_considered_slide,
+    add_workforce_projection_slide,
+    axis_number_format,
+    rgb,
+    style_font,
+)
 from planalign_api.services.report_render import (
-    PALETTE,
     ReportTable,
-    cost_series,
     generated_line,
-    largest_cost,
     lead_lines,
     missing_lines,
     provenance_table,
@@ -32,15 +56,9 @@ from planalign_api.services.report_render import (
     trace_line,
 )
 
-# Layout, in inches, on a 16:9 slide.
-SLIDE_W, SLIDE_H = 13.333, 7.5
-MARGIN = 0.5
-CONTENT_W = SLIDE_W - 2 * MARGIN
-BODY_TOP = 1.25
-FOOTER_TOP = 7.02
+BAND, RED = "F1F6F2", "B42318"
 NOTE_H = 0.6
 INTRO_H = 0.45
-BODY_BOTTOM = FOOTER_TOP - 0.12
 CELL_PAD_X, CELL_PAD_Y = 0.08, 0.04
 LINE_SPACING = 1.2
 # Average Arial glyph width as a share of the point size, rounded up so the
@@ -48,10 +66,15 @@ LINE_SPACING = 1.2
 CHAR_EM = 0.5
 DESIGN_LABEL_W = 1.55
 
-GREEN, DARK, INK, MUTED = "2F7D32", "1F3B2A", "273238", "64736D"
-BAND, WHITE, RED = "F1F6F2", "FFFFFF", "B42318"
-FONT = "Arial"
-CHART_NAME = "chart:employer-cost"
+__all__ = [
+    "CHART_NAME",
+    "FOOTER_TOP",
+    "GREEN",
+    "axis_number_format",
+    "plan_table",
+    "render_pptx",
+    "table_shape_name",
+]
 
 
 def table_shape_name(table: ReportTable) -> str:
@@ -95,17 +118,30 @@ def render_pptx(report: ScenarioReport, output: Path) -> None:
     deck = Presentation()
     deck.slide_width, deck.slide_height = Inches(SLIDE_W), Inches(SLIDE_H)
     _lead_slide(deck, report)
-    for table in report_tables(report):
-        text = _TableText(table.title, note=_note_text(report, table.note))
-        _table_slides(deck, report, table, text)
+    # Executive presentation slides
+    add_baseline_benefits_slide(deck, report, _new_slide)
+    add_baseline_behavior_slide(deck, report, _new_slide)
+    add_options_considered_slide(deck, report, _new_slide)
+    add_modeling_inputs_slide(deck, report, _new_slide)
+    add_workforce_projection_slide(deck, report, _new_slide)
     if any(s.available for s in report.scenarios):
-        _chart_slide(deck, report)
-    _tie_out_slides(deck, report)
-    _notes_slide(deck, report)
-    appendix = _TableText("Appendix: provenance", intro=generated_line(report))
-    _table_slides(deck, report, provenance_table(report), appendix)
-    if report.warnings:
-        _data_notes_slide(deck, report)
+        add_cost_overview_slide(deck, report, _new_slide)
+    add_cost_variance_slide(deck, report, _new_slide)
+    add_forfeiture_slides(deck, report, _new_slide)
+    # Detailed appendix tables & traceability (optional via view_basis.include_appendix)
+    include_appendix = (
+        report.view_basis.include_appendix if report.view_basis is not None else True
+    )
+    if include_appendix:
+        for table in report_tables(report):
+            text = _TableText(table.title, note=_note_text(report, table.note))
+            _table_slides(deck, report, table, text)
+        _tie_out_slides(deck, report)
+        _notes_slide(deck, report)
+        appendix = _TableText("Appendix: provenance", intro=generated_line(report))
+        _table_slides(deck, report, provenance_table(report), appendix)
+        if report.warnings:
+            _data_notes_slide(deck, report)
     deck.save(str(output))
 
 
@@ -116,14 +152,25 @@ def _note_text(report: ScenarioReport, note: int | None) -> str | None:
 
 
 # --------------------------------------------------------------------------
-# Slide furniture: title, rule, footer, text
+# Slide furniture: title, optional neutral subtitle, rule, footer, text
 # --------------------------------------------------------------------------
-def _new_slide(deck: Any, report: ScenarioReport, title: str) -> Any:
+def _new_slide(
+    deck: Any, report: ScenarioReport, title: str, subtitle: str | None = None
+) -> Any:
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.util import Inches
 
     slide = deck.slides.add_slide(deck.slide_layouts[6])  # blank
-    _text_block(slide, 0.35, 0.7, [(title, 26, DARK, True, False)], name="title")
+    shown_sub = subtitle
+    if shown_sub is None and report.view_basis and report.view_basis.subtitle:
+        shown_sub = report.view_basis.subtitle
+    if shown_sub:
+        _text_block(slide, 0.22, 0.50, [(title, 24, DARK, True, False)], name="title")
+        _text_block(
+            slide, 0.72, 0.30, [(shown_sub, 12, MUTED, False, False)], name="subtitle"
+        )
+    else:
+        _text_block(slide, 0.35, 0.7, [(title, 26, DARK, True, False)], name="title")
     rule = slide.shapes.add_shape(
         MSO_SHAPE.RECTANGLE,
         Inches(MARGIN),
@@ -132,9 +179,15 @@ def _new_slide(deck: Any, report: ScenarioReport, title: str) -> Any:
         Inches(0.04),
     )
     rule.fill.solid()
-    rule.fill.fore_color.rgb = _rgb(GREEN)
+    rule.fill.fore_color.rgb = rgb(GREEN)
     rule.line.fill.background()
-    footer = f"Traceable PlanAlign report — {trace_line(report)}"
+    slide_num = len(deck.slides)
+    trace = trace_line(report)
+    footer = (
+        f"{slide_num}  |  Traceable PlanAlign report — {trace}"
+        if trace
+        else f"{slide_num}  |  PlanAlign report"
+    )
     _text_block(slide, FOOTER_TOP, 0.3, [(footer, 8, MUTED, False, False)])
     return slide
 
@@ -163,7 +216,7 @@ def _text_block(
         paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
         run = paragraph.add_run()
         run.text = text
-        _font(run.font, size, color, bold)
+        style_font(run.font, size, color, bold)
         paragraph.space_after = Pt(size * 0.5)
         if bullet:
             _bullet(paragraph)
@@ -181,24 +234,44 @@ def _bullet(paragraph: Any) -> None:
     p_pr.append(p_pr.makeelement(qn("a:buChar"), {"char": "•"}))
 
 
-def _font(font: Any, size: float, color: str, bold: bool = False) -> None:
-    from pptx.util import Pt
-
-    font.name = FONT
-    font.size = Pt(size)
-    font.bold = bold
-    font.color.rgb = _rgb(color)
-
-
-def _rgb(hex_color: str) -> Any:
-    from pptx.dml.color import RGBColor
-
-    return RGBColor.from_string(hex_color)
+def _lead_basis_line(report: ScenarioReport) -> str | None:
+    basis = report.view_basis
+    if basis is None:
+        return None
+    tags: list[str] = []
+    if basis.cohort != "all":
+        tags.append("Existing employees" if basis.cohort == "baseline" else "New hires")
+    if basis.cost_view == "net" and basis.vesting_schedule_label:
+        has_offsets = any(
+            y.forfeiture_offset is not None
+            for s in report.scenarios
+            if s.available
+            for y in s.years
+        )
+        if has_offsets:
+            tags.append(
+                f"Gross summary below; net-of-forfeiture slides use "
+                f"{basis.vesting_schedule_label} ({basis.forfeiture_policy_label})"
+            )
+        else:
+            tags.append("Gross summary (no measurable forfeiture offsets)")
+    if basis.grandfather_existing:
+        tags.append(
+            f"Grandfathered (cutoff {basis.grandfather_cutoff_year})"
+            if basis.grandfather_cutoff_year
+            else "Grandfathered existing employees"
+        )
+    if basis.effective_year is not None:
+        tags.append(f"Effective year: {basis.effective_year}")
+    return "View basis: " + " · ".join(tags) if tags else None
 
 
 def _lead_slide(deck: Any, report: ScenarioReport) -> None:
     lead, *glance = lead_lines(report)
     paragraphs: list[Paragraph] = [(lead, 20, INK, False, False)]
+    basis_line = _lead_basis_line(report)
+    if basis_line:
+        paragraphs.append((basis_line, 12, GREEN, True, False))
     paragraphs += [(line, 16, INK, False, True) for line in glance]
     missing = missing_lines(report)
     if missing:
@@ -222,12 +295,7 @@ def _notes_slide(deck: Any, report: ScenarioReport) -> None:
 
 
 def _tie_out_slides(deck: Any, report: ScenarioReport) -> None:
-    """The current plan's census tie-out as a native table, before the notes.
-
-    A gap's message follows its metric in the first cell, as on the Overview
-    panel, so the planned row heights (and any continuation slide) include it.
-    The source note sits where other tables put their footnote.
-    """
+    """The current plan's census tie-out as a native table, before the notes."""
     scenario = report.tie_out_scenario
     tie_out = scenario.census_tie_out if scenario else None
     if scenario is None or tie_out is None:
@@ -260,7 +328,7 @@ def _data_notes_slide(deck: Any, report: ScenarioReport) -> None:
 
 
 # --------------------------------------------------------------------------
-# Tables
+# Tables (exact PDF-parity appendix grids)
 # --------------------------------------------------------------------------
 def _table_slides(
     deck: Any,
@@ -405,7 +473,7 @@ def _fill_row(
         cell = grid.cell(position, column)
         cell.text = text
         cell.fill.solid()
-        cell.fill.fore_color.rgb = _rgb(fill)
+        cell.fill.fore_color.rgb = rgb(fill)
         cell.margin_left = cell.margin_right = Inches(CELL_PAD_X)
         cell.margin_top = cell.margin_bottom = Inches(CELL_PAD_Y)
         paragraph = cell.text_frame.paragraphs[0]
@@ -413,77 +481,4 @@ def _fill_row(
         paragraph.alignment = PP_ALIGN.RIGHT if right else PP_ALIGN.LEFT
         bold = header or (column == 0 and not table.numeric)
         for run in paragraph.runs:
-            _font(run.font, font_pt, WHITE if header else INK, bold)
-
-
-# --------------------------------------------------------------------------
-# Chart
-# --------------------------------------------------------------------------
-def axis_number_format(largest: float) -> str:
-    """Excel format for the value axis, scaled like the PDF chart's labels."""
-    if largest >= 1e6:
-        return '$#,##0.0,,"M"'
-    if largest >= 1e4:
-        return '$#,##0,"K"'
-    return "$#,##0"
-
-
-def _chart_slide(deck: Any, report: ScenarioReport) -> None:
-    from pptx.chart.data import CategoryChartData
-    from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
-    from pptx.util import Inches
-
-    series = cost_series(report)
-    data = CategoryChartData(number_format="$#,##0")
-    data.categories = [neutralize_formula(str(year)) for year in report.years]
-    for line in series:
-        data.add_series(neutralize_formula(line.name), line.values)
-    slide = _new_slide(deck, report, "Employer cost by year")
-    frame = slide.shapes.add_chart(
-        XL_CHART_TYPE.LINE_MARKERS,
-        Inches(MARGIN),
-        Inches(BODY_TOP),
-        Inches(CONTENT_W),
-        Inches(BODY_BOTTOM - BODY_TOP - NOTE_H - 0.1),
-        data,
-    )
-    frame.name = CHART_NAME
-    chart = frame.chart
-    chart.has_legend = True
-    chart.legend.position = XL_LEGEND_POSITION.BOTTOM
-    chart.legend.include_in_layout = False
-    _font(chart.font, 12, INK)
-    _style_axes(chart, axis_number_format(largest_cost(series)))
-    for index, line in enumerate(series):
-        _style_series(chart.plots[0].series[index], index, line.is_anchor)
-    note = _note_text(report, report.note("employer_cost"))
-    if note:
-        _text_block(
-            slide, BODY_BOTTOM - NOTE_H, NOTE_H, [(note, 9, MUTED, False, False)]
-        )
-
-
-def _style_axes(chart: Any, number_format: str) -> None:
-    value_axis = chart.value_axis
-    value_axis.tick_labels.number_format = number_format
-    value_axis.tick_labels.number_format_is_linked = False
-    value_axis.has_major_gridlines = True
-    value_axis.major_gridlines.format.line.color.rgb = _rgb("D6DED9")
-    value_axis.format.line.fill.background()
-    chart.category_axis.format.line.color.rgb = _rgb("9AA6A0")
-
-
-def _style_series(plot_series: Any, index: int, is_anchor: bool) -> None:
-    from pptx.enum.chart import XL_MARKER_STYLE
-    from pptx.util import Pt
-
-    color = _rgb(PALETTE[index % len(PALETTE)].lstrip("#"))
-    plot_series.smooth = False
-    plot_series.format.line.color.rgb = color
-    plot_series.format.line.width = Pt(3.5 if is_anchor else 2)
-    marker = plot_series.marker
-    marker.style = XL_MARKER_STYLE.CIRCLE
-    marker.size = 9 if is_anchor else 6
-    marker.format.fill.solid()
-    marker.format.fill.fore_color.rgb = color
-    marker.format.line.color.rgb = color
+            style_font(run.font, font_pt, WHITE if header else INK, bold)

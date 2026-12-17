@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, downloadScenarioReport, scenarioReportUrl } from '../services/api';
-import { REPORT_BASIS_NOTE, reportBasisNote, reportRequest } from './reportExport';
+import { reportBasisNote, reportRequest } from './reportExport';
 
 const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
 
@@ -11,6 +11,35 @@ describe('reportRequest', () => {
     expect(request).toEqual({
       scenarioId: 'c',
       options: { format: 'pptx', compare: ['a', 'b', 'd', 'e', 'f'], anchor: 'c' },
+    });
+  });
+
+  it('forwards Cost Comparison view toggles and deck options when provided', () => {
+    const request = reportRequest(ids, 'a', 'pptx', {
+      cohort: 'new_hires',
+      costView: 'net',
+      vestingSchedule: 'cliff_3_year',
+      forfeiturePolicy: 'offset_employer_contributions',
+      grandfatherExisting: true,
+      grandfatherCutoffYear: 2026,
+      subtitle: '  Annual Plan Review  ',
+      includeAppendix: false,
+    });
+    expect(request).toEqual({
+      scenarioId: 'a',
+      options: {
+        format: 'pptx',
+        compare: ['b', 'c', 'd', 'e', 'f'],
+        anchor: 'a',
+        cohort: 'new_hires',
+        costView: 'net',
+        vestingSchedule: 'cliff_3_year',
+        forfeiturePolicy: 'offset_employer_contributions',
+        grandfatherExisting: true,
+        grandfatherCutoffYear: 2026,
+        subtitle: 'Annual Plan Review',
+        includeAppendix: false,
+      },
     });
   });
 
@@ -34,6 +63,32 @@ describe('scenarioReportUrl', () => {
       expect(url.searchParams.get('compare')).toBe('a,b,c,e,f');
       expect(url.searchParams.get('anchor')).toBe('d');
     }
+  });
+
+  it('serializes non-default view basis, subtitle, and appendix query parameters', () => {
+    const url = new URL(
+      scenarioReportUrl('w', 's', {
+        format: 'pptx',
+        anchor: 's',
+        cohort: 'baseline',
+        costView: 'net',
+        vestingSchedule: 'cliff_3_year',
+        forfeiturePolicy: 'offset_employer_contributions',
+        grandfatherExisting: true,
+        grandfatherCutoffYear: 2026,
+        subtitle: 'Plan Review',
+        includeAppendix: false,
+      }),
+      'http://x',
+    );
+    expect(url.searchParams.get('cohort')).toBe('baseline');
+    expect(url.searchParams.get('cost_view')).toBe('net');
+    expect(url.searchParams.get('vesting_schedule')).toBe('cliff_3_year');
+    expect(url.searchParams.get('forfeiture_policy')).toBe('offset_employer_contributions');
+    expect(url.searchParams.get('grandfather_existing')).toBe('true');
+    expect(url.searchParams.get('grandfather_cutoff_year')).toBe('2026');
+    expect(url.searchParams.get('subtitle')).toBe('Plan Review');
+    expect(url.searchParams.get('include_appendix')).toBe('false');
   });
 
   it('omits compare for a single scenario', () => {
@@ -71,16 +126,23 @@ describe('downloadScenarioReport errors', () => {
 describe('reportBasisNote', () => {
   const base = { cohort: 'all', costView: 'gross', grandfatherExisting: false } as const;
 
-  it('says nothing when the view already matches the report basis', () => {
+  it('says nothing for the default gross all-employees view', () => {
     expect(reportBasisNote(base)).toBeNull();
   });
 
-  it.each([
-    { cohort: 'new_hires' },
-    { cohort: 'baseline' },
-    { costView: 'net' },
-    { grandfatherExisting: true },
-  ] as const)('notes the difference when %o is set', override => {
-    expect(reportBasisNote({ ...base, ...override })).toBe(REPORT_BASIS_NOTE);
+  it('summarizes active Cost Comparison view filters reflected in the report', () => {
+    expect(reportBasisNote({ ...base, cohort: 'new_hires', costView: 'net' })).toBe(
+      'Report reflects current view (new hires, net of forfeitures in PowerPoint; PDF is gross).',
+    );
+    expect(
+      reportBasisNote({
+        ...base,
+        cohort: 'baseline',
+        grandfatherExisting: true,
+        effectiveYear: 2027,
+      }),
+    ).toBe(
+      'Report reflects current view (existing employees, grandfathered existing employees, effective 2027).',
+    );
   });
 });

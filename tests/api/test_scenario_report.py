@@ -643,3 +643,228 @@ def test_html_report_escapes_markup_and_does_not_reexpand_placeholders(
     assert resp.status_code == 200
     assert "<script>" not in resp.text
     assert expected_sc in resp.text
+
+
+def test_report_options_honors_effective_year_and_net_forfeitures(
+    env: Env, tmp_path: Path
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from planalign_api.main import create_app
+    from planalign_api.services.report_service import ReportOptions
+
+    # Effective year 2026 splices 2025 from the baseline anchor into richer.
+    spliced = build_scenario_report(
+        env.storage,
+        env.workspace_id,
+        env.baseline.id,
+        [env.richer.id],
+        anchor=env.baseline.id,
+        options=ReportOptions(effective_year=2026),
+    )
+    anchor_2025 = next(y for y in spliced.anchor.years if y.year == 2025)
+    richer_sec = next(s for s in spliced.scenarios if s.scenario_id == env.richer.id)
+    richer_2025 = next(y for y in richer_sec.years if y.year == 2025)
+    assert richer_2025.employer_cost == anchor_2025.employer_cost
+    assert richer_2025.difference_from_anchor == 0.0
+
+    # Baseline behavior and modeling inputs are populated from the anchor snapshot.
+    assert spliced.baseline_behavior is not None
+    assert spliced.baseline_behavior.reference_year == 2025
+    assert spliced.modeling_inputs is not None
+    assert spliced.modeling_inputs.total_headcount == 3
+
+    # Mutually exclusive options are rejected with 400 over the API.
+    client = TestClient(create_app())
+    bad = client.get(
+        ENDPOINT.format(ws=env.workspace_id, sid=env.baseline.id),
+        params={
+            "format": "pptx",
+            "compare": env.richer.id,
+            "cost_view": "net",
+            "effective_year": 2026,
+        },
+    )
+    assert bad.status_code == 400
+
+    # Subtitle and include_appendix=false round-trip through the PPTX endpoint.
+    pptx = pytest.importorskip("pptx")
+    ok = client.get(
+        ENDPOINT.format(ws=env.workspace_id, sid=env.baseline.id),
+        params={
+            "format": "pptx",
+            "compare": env.richer.id,
+            "subtitle": "Annual Plan Review",
+            "include_appendix": "false",
+        },
+    )
+    assert ok.status_code == 200
+    out = tmp_path / "exec.pptx"
+    out.write_bytes(ok.content)
+    deck = pptx.Presentation(str(out))
+    titles = [
+        next(s.text_frame.text for s in slide.shapes if s.name == "title")
+        for slide in deck.slides
+    ]
+    assert "Plan Design Costs" in titles
+    assert "Appendix: provenance" not in titles
+
+
+def test_net_of_forfeitures_report_computes_offsets_and_renders_slides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from planalign_api.services.report_service import ReportOptions
+
+    pptx = pytest.importorskip("pptx")
+    settings = api_config.APISettings(workspaces_root=tmp_path / "workspaces")
+    monkeypatch.setattr(api_config, "settings", settings)
+    storage = WorkspaceStorage(settings.workspaces_root)
+    ws = storage.create_workspace(WorkspaceCreate(name="ForfeitureTest"), {})
+    sc = storage.create_scenario(
+        ws.id,
+        ScenarioCreate(name="Baseline", config_overrides={"dc_plan": BASELINE_DESIGN}),
+    )
+    assert sc is not None
+    storage.update_scenario_status(ws.id, sc.id, "completed")
+    db_path = storage._scenario_path(ws.id, sc.id) / "simulation.duckdb"
+    conn = duckdb.connect(str(db_path))
+    try:
+        conn.execute("""
+            CREATE TABLE fct_workforce_snapshot (
+                employee_id VARCHAR,
+                simulation_year INTEGER,
+                employment_status VARCHAR,
+                termination_date DATE,
+                employee_hire_date DATE,
+                current_tenure DOUBLE,
+                tenure_band VARCHAR DEFAULT '1-3 years',
+                annual_hours_worked DOUBLE DEFAULT 2080,
+                current_eligibility_status VARCHAR DEFAULT 'eligible',
+                is_enrolled_flag BOOLEAN,
+                prorated_annual_contributions DECIMAL(12, 2) DEFAULT 0,
+                employer_match_amount DECIMAL(12, 2) DEFAULT 0,
+                employer_core_amount DECIMAL(12, 2) DEFAULT 0,
+                total_employer_contributions DECIMAL(12, 2) DEFAULT 0,
+                current_deferral_rate DECIMAL(6, 4) DEFAULT 0,
+                effective_annual_deferral_rate DECIMAL(6, 4) DEFAULT 0,
+                prorated_annual_compensation DECIMAL(12, 2) DEFAULT 0,
+                participation_status_detail VARCHAR DEFAULT 'voluntary',
+                has_deferral_escalations BOOLEAN DEFAULT FALSE,
+                total_deferral_escalations INTEGER DEFAULT 0,
+                total_escalation_amount DECIMAL(8, 4) DEFAULT 0,
+                irs_limit_reached BOOLEAN DEFAULT FALSE
+            );
+            CREATE TABLE config_irs_limits (limit_year INTEGER, compensation_limit DECIMAL(12, 2));
+            INSERT INTO config_irs_limits VALUES (2025, 350000), (2026, 360000), (2027, 370000);
+            CREATE TABLE run_metadata (
+                run_id VARCHAR, run_timestamp TIMESTAMP, run_type VARCHAR,
+                config_fingerprint VARCHAR, random_seed INTEGER, full_reset BOOLEAN,
+                planalign_version VARCHAR
+            );
+            INSERT INTO run_metadata VALUES (
+                'run-forf', TIMESTAMP '2026-11-01 12:00:00',
+                'simulation', 'abc123def456', 42, TRUE, '0.0.0'
+            );
+            INSERT INTO fct_workforce_snapshot (
+                employee_id, simulation_year, employment_status, termination_date,
+                employee_hire_date, current_tenure, is_enrolled_flag,
+                prorated_annual_contributions, employer_match_amount, employer_core_amount,
+                total_employer_contributions, current_deferral_rate,
+                effective_annual_deferral_rate, prorated_annual_compensation
+            ) VALUES
+                ('e1', 2025, 'ACTIVE', NULL, DATE '2024-06-01', 1.0, TRUE, 3000, 1500, 500, 2000, 0.06, 0.06, 100000),
+                ('e1', 2026, 'TERMINATED', DATE '2026-06-01', DATE '2024-06-01', 2.0, TRUE, 1500, 750, 250, 1000, 0.06, 0.06, 50000),
+                ('e2', 2025, 'ACTIVE', NULL, DATE '2020-01-01', 5.0, TRUE, 4000, 2000, 1000, 3000, 0.06, 0.06, 100000),
+                ('e2', 2026, 'ACTIVE', NULL, DATE '2020-01-01', 6.0, TRUE, 4200, 2100, 1050, 3150, 0.06, 0.06, 105000),
+                ('e2', 2027, 'ACTIVE', NULL, DATE '2020-01-01', 7.0, TRUE, 4400, 2200, 1100, 3300, 0.06, 0.06, 110000);
+            """)
+    finally:
+        conn.close()
+
+    report = build_scenario_report(
+        storage,
+        ws.id,
+        sc.id,
+        options=ReportOptions(
+            cost_view="net",
+            vesting_schedule="cliff_3_year",
+            forfeiture_policy="offset_employer_contributions",
+        ),
+    )
+    by_year = {yr.year: yr for yr in report.anchor.years}
+    assert by_year[2027].forfeiture_offset is not None
+    assert by_year[2027].forfeiture_offset > 0
+    assert by_year[2027].net_employer_cost is not None
+    assert by_year[2027].net_employer_cost < (by_year[2027].employer_cost or 0)
+
+    out = render_report(report, tmp_path / "net.pptx", "pptx")
+    deck = pptx.Presentation(str(out))
+    titles = [
+        next(s.text_frame.text for s in slide.shapes if s.name == "title")
+        for slide in deck.slides
+    ]
+    assert "Forfeiture Offsets by Year" in titles
+    assert "Net Cost Impact Summary" in titles
+
+
+def test_modeling_inputs_reads_real_engine_config_keys_and_cohort_predicate() -> None:
+    from planalign_api.models.report import ReportScenario, ReportYear
+    from planalign_api.services.report_service import _store_scenario_forfeitures
+    from planalign_api.services.report_snapshot_metrics import (
+        ForfeitureYearOffset,
+        _cohort_sql,
+        _config_assumptions,
+    )
+
+    growth, comp_growth, term_rate = _config_assumptions(
+        {
+            "simulation": {"target_growth_rate": 0.03},
+            "workforce": {"total_termination_rate": 0.12},
+            "compensation": {"merit_budget": 0.035, "cola_rate": 0.02},
+        }
+    )
+    assert (growth, comp_growth, term_rate) == (3.0, 5.5, 12.0)
+    # raise_budget overrides merit_budget + cola_rate, matching CompensationSettings.
+    assert (
+        _config_assumptions(
+            {
+                "compensation": {
+                    "raise_budget": 0.04,
+                    "merit_budget": 0.035,
+                    "cola_rate": 0.02,
+                }
+            }
+        )[1]
+        == 4.0
+    )
+    assert (
+        _config_assumptions(
+            {"compensation": {"merit_budget_percent": 3.0, "cola_rate_percent": 1.5}}
+        )[1]
+        == 4.5
+    )
+    assert _cohort_sql("baseline", 2026) == "employee_hire_date < DATE '2026-01-01'"
+    assert _cohort_sql("new_hires", 2026) == "employee_hire_date >= DATE '2026-01-01'"
+
+    # Missing year yields None totals (never partial-horizon sums).
+    partial = ReportScenario(
+        scenario_id="s1",
+        name="Alt",
+        years=[
+            ReportYear(year=2025, employer_cost=1000.0),
+            ReportYear(year=2026, employer_cost=None),
+        ],
+    )
+    _store_scenario_forfeitures(
+        partial,
+        {
+            2025: ForfeitureYearOffset(
+                year=2025, forfeiture_offset=None, net_employer_cost=1000.0
+            ),
+            2026: ForfeitureYearOffset(
+                year=2026, forfeiture_offset=100.0, net_employer_cost=None
+            ),
+        },
+    )
+    assert partial.total_net_employer_cost is None
+    assert partial.total_forfeiture_offset is None

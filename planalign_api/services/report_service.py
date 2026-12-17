@@ -1,18 +1,19 @@
 """Assemble the plan-design comparison report.
 
-Every figure is read from ``AnalyticsService.get_employer_cost_summary``, the
-same by-year rows and totals ``get_dc_plan_analytics`` gives the Studio Cost
-Comparison page, so report figures equal that page's default view: all
-employees, gross of forfeitures, with no grandfathering. The only arithmetic
-here is presentation: differences from the anchor scenario. Rendering lives in
-``report_render``.
+Every figure is read from ``AnalyticsService.get_employer_cost_summary`` (plus
+grandfathering, effective-year, and forfeiture helpers matching Cost Comparison),
+so report figures equal the Cost Comparison page for the requested view.
+Rendering lives in ``report_render`` and ``report_pptx``.
 """
 
 from __future__ import annotations
 
-import logging
-import subprocess
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timezone
+import logging
+from pathlib import Path
+import subprocess
 from typing import Any
 
 import duckdb
@@ -21,9 +22,12 @@ from planalign_api.models.census_tie_out import CensusTieOut
 from planalign_api.models.comparison import RunTrustResult
 from planalign_api.models.report import (
     MAX_REPORT_SCENARIOS,
+    ReportCohort,
+    ReportCostView,
     ReportDefinition,
     ReportProvenance,
     ReportScenario,
+    ReportViewBasis,
     ReportWarning,
     ReportYear,
     ScenarioReport,
@@ -33,21 +37,34 @@ from planalign_api.services.analytics_service import (
     AnalyticsService,
     EmployerCostSummary,
 )
+from planalign_api.services.census_tie_out import CensusTieOutService
 from planalign_api.services.config_diff_service import ConfigDiffService
 from planalign_api.services.database_path_resolver import (
     ResolvedDatabasePath,
     create_api_database_path_resolver,
     is_selected_result,
 )
-from planalign_api.services.census_tie_out import CensusTieOutService
-from planalign_api.services.report_design import describe_plan_design
+from planalign_api.services.report_design import (
+    describe_plan_design,
+    describe_plan_design_summary,
+)
 from planalign_api.services.report_render import ReportTemplateError, render_report
+from planalign_api.services.report_snapshot_metrics import (
+    ForfeitureYearOffset,
+    apply_offset_rows,
+    read_baseline_behavior,
+    read_forfeiture_offsets,
+    read_modeling_inputs,
+    read_year_headcount_comp,
+    resolve_vesting_and_policy,
+)
 from planalign_api.services.run_trust import add_current_config_drift, read_run_trust
 from planalign_api.storage.workspace_storage import WorkspaceStorage
 
 __all__ = [
     "ReportAnchorError",
     "ReportNotFoundError",
+    "ReportOptions",
     "ReportRequestError",
     "ReportTemplateError",
     "build_scenario_report",
@@ -57,12 +74,27 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True)
+class ReportOptions:
+    """Optional Cost Comparison view controls and presentation settings."""
+
+    cohort: ReportCohort = "all"
+    cost_view: ReportCostView = "gross"
+    vesting_schedule: str | None = None
+    forfeiture_policy: str | None = None
+    grandfather_existing: bool = False
+    grandfather_cutoff_year: int | None = None
+    effective_year: int | None = None
+    subtitle: str | None = None
+    include_appendix: bool = True
+
+
 class ReportNotFoundError(ValueError):
     """A selected scenario does not exist, or none has a usable result."""
 
 
 class ReportRequestError(ValueError):
-    """The report request itself is invalid (too many scenarios)."""
+    """The report request itself is invalid (too many scenarios or bad options)."""
 
 
 class ReportAnchorError(ReportRequestError):
@@ -83,6 +115,24 @@ _TRUST_MESSAGES = {
     "current_config_mismatch": "the current configuration differs from the one this result ran with.",
     "current_seed_mismatch": "the current seed differs from the one this result ran with.",
 }
+_COHORT_LABELS: dict[ReportCohort, str] = {
+    "all": "all employees",
+    "baseline": "existing employees (hired before first simulation year)",
+    "new_hires": "new hires (hired in or after first simulation year)",
+}
+
+
+@dataclass
+class _BuildArtifacts:
+    """Resolved database paths and configs captured during a single report build."""
+
+    resolved_paths: dict[str, Path]
+    effective_configs: dict[str, dict[str, Any] | None]
+
+
+_ACTIVE_ARTIFACTS: ContextVar[_BuildArtifacts | None] = ContextVar(
+    "_ACTIVE_ARTIFACTS", default=None
+)
 
 
 def build_scenario_report(
@@ -91,6 +141,7 @@ def build_scenario_report(
     scenario_id: str,
     comparison_ids: list[str] | None = None,
     anchor: str | None = None,
+    options: ReportOptions | None = None,
 ) -> ScenarioReport:
     """Build a report for the primary scenario plus up to five comparisons.
 
@@ -98,28 +149,90 @@ def build_scenario_report(
     against; it defaults to the primary scenario and must be one of the
     selected scenarios.
     """
+    opts = options or ReportOptions()
+    _validate_options(opts)
     scenarios = _selected_scenarios(storage, workspace_id, scenario_id, comparison_ids)
     anchor_id = _resolve_anchor(anchor, scenarios)
+    basis = _build_view_basis(opts)
     report = ScenarioReport(
         title=_title(scenarios),
         generated_at=datetime.now(timezone.utc),
         anchor_scenario_id=anchor_id,
+        view_basis=basis,
     )
-    for scenario in scenarios:
-        section = _scenario_section(report, storage, workspace_id, scenario, anchor_id)
-        if section.available and scenario.models_current_plan:
-            section.census_tie_out = _census_tie_out(
-                report, storage, workspace_id, scenario
+    artifacts = _BuildArtifacts(resolved_paths={}, effective_configs={})
+    token = _ACTIVE_ARTIFACTS.set(artifacts)
+    try:
+        for scenario in scenarios:
+            section = _scenario_section(
+                report, storage, workspace_id, scenario, anchor_id
             )
-        report.scenarios.append(section)
+            if section.available and scenario.models_current_plan:
+                section.census_tie_out = _census_tie_out(
+                    report, storage, workspace_id, scenario
+                )
+            report.scenarios.append(section)
+    finally:
+        _ACTIVE_ARTIFACTS.reset(token)
     if not any(item.available for item in report.scenarios):
         missing = "; ".join(f"{s.name}: {s.missing_reason}" for s in report.scenarios)
         raise ReportNotFoundError(
             f"None of the selected scenarios has a usable result ({missing})"
         )
+    _apply_view_transforms(
+        report, storage, workspace_id, artifacts.resolved_paths, opts
+    )
     _apply_anchor_differences(report)
+    _populate_executive_context(
+        report, artifacts.resolved_paths, artifacts.effective_configs, opts
+    )
     report.definitions = _definitions(report)
     return report
+
+
+def _validate_options(opts: ReportOptions) -> None:
+    if opts.effective_year is not None and opts.grandfather_existing:
+        raise ReportRequestError(
+            "A later effective year cannot be combined with grandfathering."
+        )
+    if opts.effective_year is not None and opts.cost_view == "net":
+        raise ReportRequestError(
+            "A later effective year cannot be combined with net of forfeitures."
+        )
+    if opts.cost_view == "net":
+        try:
+            resolve_vesting_and_policy(opts.vesting_schedule, opts.forfeiture_policy)
+        except ValueError as exc:
+            raise ReportRequestError(str(exc)) from exc
+
+
+def _build_view_basis(opts: ReportOptions) -> ReportViewBasis:
+    schedule_label: str | None = None
+    policy_label: str | None = None
+    vesting_schedule = opts.vesting_schedule
+    forfeiture_policy = opts.forfeiture_policy
+    if opts.cost_view == "net":
+        schedule, schedule_label, policy, policy_label = resolve_vesting_and_policy(
+            opts.vesting_schedule, opts.forfeiture_policy
+        )
+        vesting_schedule = schedule.schedule_type.value
+        forfeiture_policy = policy.value
+    subtitle = (
+        opts.subtitle.strip() if opts.subtitle and opts.subtitle.strip() else None
+    )
+    return ReportViewBasis(
+        cohort=opts.cohort,
+        cost_view=opts.cost_view,
+        vesting_schedule=vesting_schedule,
+        vesting_schedule_label=schedule_label,
+        forfeiture_policy=forfeiture_policy,
+        forfeiture_policy_label=policy_label,
+        grandfather_existing=opts.grandfather_existing,
+        grandfather_cutoff_year=opts.grandfather_cutoff_year,
+        effective_year=opts.effective_year,
+        subtitle=subtitle,
+        include_appendix=opts.include_appendix,
+    )
 
 
 def _selected_scenarios(
@@ -187,6 +300,8 @@ def _scenario_section(
     Figures, the design's config and provenance come from the same resolved
     database, so a run finishing mid-report cannot mix two runs.
     """
+    cohort: ReportCohort = report.view_basis.cohort if report.view_basis else "all"
+    artifacts = _ACTIVE_ARTIFACTS.get()
     section = ReportScenario(
         scenario_id=scenario.id, name=scenario.name, is_anchor=scenario.id == anchor_id
     )
@@ -197,16 +312,30 @@ def _scenario_section(
     if not is_selected_result(resolved, scenario.status):
         section.missing_reason = _MISSING_REASONS.get(scenario.status, _UNREADABLE)
         section.design = describe_plan_design(current_config)
+        section.design_summary = describe_plan_design_summary(current_config)
+        if artifacts is not None:
+            artifacts.effective_configs[scenario.id] = current_config
         return section
-    section.design = describe_plan_design(
+    effective_cfg = (
         _design_config(report, section, storage, workspace_id, resolved)
         or current_config
     )
-    summary = _read_figures(storage, workspace_id, scenario, resolved)
+    section.design = describe_plan_design(effective_cfg)
+    section.design_summary = describe_plan_design_summary(effective_cfg)
+    if artifacts is not None:
+        if resolved.path is not None:
+            artifacts.resolved_paths[scenario.id] = resolved.path
+        artifacts.effective_configs[scenario.id] = effective_cfg
+    summary = _read_figures(storage, workspace_id, scenario, resolved, cohort)
     if summary is None or not summary.contribution_by_year:
         section.missing_reason = _UNREADABLE
         return section
-    _fill_figures(section, summary)
+    headcount_comp = (
+        read_year_headcount_comp(resolved.path, cohort=cohort)
+        if resolved.path is not None
+        else {}
+    )
+    _fill_figures(section, summary, headcount_comp)
     if scenario.status != "completed":
         report.warnings.append(
             ReportWarning(
@@ -225,12 +354,7 @@ def _census_tie_out(
     workspace_id: str,
     scenario: Scenario,
 ) -> CensusTieOut | None:
-    """The same tie-out the Overview panel shows; a failure only adds a warning.
-
-    Only the scenario marked as the current plan gets one (at most one per
-    workspace), because a plan-design alternative differs from the census on
-    purpose.
-    """
+    """The same tie-out the Overview panel shows; a failure only adds a warning."""
     try:
         return CensusTieOutService(storage).get_tie_out(
             workspace_id, scenario.id, scenario.name
@@ -254,12 +378,7 @@ def _design_config(
     workspace_id: str,
     resolved: ResolvedDatabasePath,
 ) -> dict[str, Any] | None:
-    """The config archived with the resolved run: the design that actually ran.
-
-    None when the run archived no config (a legacy result) or its config cannot
-    be read; the caller then shows the current config. An unreadable archive is
-    flagged on the section and in the report warnings.
-    """
+    """The config archived with the resolved run: the design that actually ran."""
     if resolved.config_path is None:
         return None
     try:
@@ -287,45 +406,281 @@ def _read_figures(
     workspace_id: str,
     scenario: Scenario,
     resolved: ResolvedDatabasePath,
+    cohort: ReportCohort = "all",
 ) -> EmployerCostSummary | None:
     """Employer-cost figures from the resolved database, or None if unreadable."""
     if resolved.path is None:
         return None
     try:
         return AnalyticsService(storage).get_employer_cost_summary(
-            resolved.path, workspace_id, scenario.id
+            resolved.path, workspace_id, scenario.id, cohort=cohort
         )
     except (duckdb.Error, TypeError, ValueError) as exc:
         logger.warning("Report figures unreadable for %s: %s", scenario.id, exc)
         return None
 
 
-def _fill_figures(section: ReportScenario, analytics: EmployerCostSummary) -> None:
-    section.years = [
-        ReportYear(
-            year=item.year,
-            employer_cost=item.total_employer_cost,
-            cost_pct_of_capped_pay=(
-                item.employer_cost_pct_of_capped_compensation
-                if item.total_capped_compensation > 0
-                else None
-            ),
-            participation_rate=(
-                item.participation_rate if item.total_eligible_count > 0 else None
-            ),
-            average_deferral_rate=(
-                item.average_deferral_rate * 100
-                if item.total_eligible_count > 0
-                else None
-            ),
+def _fill_figures(
+    section: ReportScenario,
+    analytics: EmployerCostSummary,
+    headcount_comp: dict[int, Any],
+) -> None:
+    section.years = []
+    for item in analytics.contribution_by_year:
+        hc = headcount_comp.get(item.year)
+        section.years.append(
+            ReportYear(
+                year=item.year,
+                employer_cost=item.total_employer_cost,
+                cost_pct_of_capped_pay=(
+                    item.employer_cost_pct_of_capped_compensation
+                    if item.total_capped_compensation > 0
+                    else None
+                ),
+                participation_rate=(
+                    item.participation_rate if item.total_eligible_count > 0 else None
+                ),
+                average_deferral_rate=(
+                    item.average_deferral_rate * 100
+                    if item.total_eligible_count > 0
+                    else None
+                ),
+                active_headcount=hc.active_headcount if hc else None,
+                terminated_headcount=hc.terminated_headcount if hc else None,
+                total_compensation=(
+                    hc.total_compensation if hc else item.total_compensation
+                ),
+                capped_compensation=(
+                    hc.capped_compensation if hc else item.total_capped_compensation
+                ),
+                employer_match=item.total_employer_match,
+                employer_core=item.total_employer_core,
+            )
         )
-        for item in analytics.contribution_by_year
-    ]
     section.total_employer_cost = analytics.total_employer_cost
     section.total_cost_pct_of_capped_pay = (
         analytics.employer_cost_pct_of_capped_compensation
         if analytics.total_capped_compensation > 0
         else None
+    )
+
+
+def _apply_view_transforms(
+    report: ScenarioReport,
+    storage: WorkspaceStorage,
+    workspace_id: str,
+    resolved_paths: dict[str, Path],
+    opts: ReportOptions,
+) -> None:
+    grandfathered_net = False
+    if opts.grandfather_existing and report.is_comparison and report.anchor.available:
+        grandfathered_net = _apply_grandfathering(report, storage, workspace_id, opts)
+    if opts.cost_view == "net" and not grandfathered_net:
+        _apply_forfeitures(report, resolved_paths, opts)
+    if (
+        opts.effective_year is not None
+        and report.is_comparison
+        and report.anchor.available
+    ):
+        _apply_effective_year(report, opts.effective_year)
+
+
+def _apply_grandfathering(
+    report: ScenarioReport,
+    storage: WorkspaceStorage,
+    workspace_id: str,
+    opts: ReportOptions,
+) -> bool:
+    """Splice grandfathered gross costs and (in net view) cohort-spliced offsets.
+
+    Returns True when cohort-spliced forfeiture offsets were already applied.
+    """
+    anchor = report.anchor
+    cutoff = opts.grandfather_cutoff_year or (
+        anchor.years[0].year if anchor.years else None
+    )
+    if cutoff is None:
+        return False
+    if report.view_basis is not None:
+        report.view_basis.grandfather_cutoff_year = cutoff
+    names = {s.scenario_id: s.name for s in report.scenarios if s.available}
+    schedule = None
+    policy = None
+    if opts.cost_view == "net":
+        schedule, _, policy, _ = resolve_vesting_and_policy(
+            opts.vesting_schedule, opts.forfeiture_policy
+        )
+    try:
+        kwargs: dict[str, Any] = {
+            "workspace_id": workspace_id,
+            "baseline_scenario_id": anchor.scenario_id,
+            "scenario_names": names,
+            "cutoff_year": cutoff,
+            "schedule": schedule,
+        }
+        if policy is not None:
+            kwargs["forfeiture_policy"] = policy
+        gf = AnalyticsService(storage).get_grandfathered_cost_comparison(**kwargs)
+    except (FileNotFoundError, duckdb.Error, ValueError) as exc:
+        logger.warning("Grandfathered comparison unavailable: %s", exc)
+        report.warnings.append(
+            ReportWarning(
+                code="grandfather_unavailable",
+                message="Grandfathered cost splice could not be computed; showing "
+                "ungrandfathered figures.",
+            )
+        )
+        return False
+    for msg in gf.warnings:
+        report.warnings.append(ReportWarning(code="grandfather_warning", message=msg))
+    by_scenario = {s.scenario_id: s for s in gf.scenarios}
+    for scenario in report.scenarios:
+        series = by_scenario.get(scenario.scenario_id)
+        if series is None or not scenario.available:
+            continue
+        by_year = {row.year: row for row in series.years}
+        for yr in scenario.years:
+            row = by_year.get(yr.year)
+            if row is None or not row.available:
+                yr.employer_cost = None
+                yr.cost_pct_of_capped_pay = None
+                continue
+            yr.employer_cost = (
+                float(row.total_employer_cost)
+                if row.total_employer_cost is not None
+                else None
+            )
+            yr.cost_pct_of_capped_pay = (
+                round(yr.employer_cost / yr.capped_compensation * 100.0, 2)
+                if yr.employer_cost is not None
+                and yr.capped_compensation
+                and yr.capped_compensation > 0
+                else None
+            )
+        _recompute_scenario_totals(scenario)
+        if policy is not None and series.employer_cost_offsets:
+            gross_map = {yr.year: yr.employer_cost for yr in scenario.years}
+            offsets = apply_offset_rows(gross_map, series.employer_cost_offsets, policy)
+            _store_scenario_forfeitures(scenario, offsets)
+    return policy is not None
+
+
+def _recompute_net_totals(scenario: ReportScenario) -> None:
+    """Recompute complete-horizon forfeiture offset and net cost totals."""
+    complete_gross = bool(scenario.years) and all(
+        yr.employer_cost is not None for yr in scenario.years
+    )
+    offset_vals = [
+        yr.forfeiture_offset
+        for yr in scenario.years
+        if yr.forfeiture_offset is not None
+    ]
+    scenario.total_forfeiture_offset = (
+        sum(offset_vals) if complete_gross and offset_vals else None
+    )
+    net_vals = [
+        yr.net_employer_cost
+        for yr in scenario.years
+        if yr.net_employer_cost is not None
+    ]
+    scenario.total_net_employer_cost = (
+        sum(net_vals)
+        if complete_gross and net_vals and len(net_vals) == len(scenario.years)
+        else None
+    )
+
+
+def _store_scenario_forfeitures(
+    scenario: ReportScenario, offsets: dict[int, ForfeitureYearOffset]
+) -> None:
+    for yr in scenario.years:
+        item = offsets.get(yr.year)
+        if item is None:
+            continue
+        yr.forfeiture_offset = item.forfeiture_offset
+        yr.net_employer_cost = item.net_employer_cost
+    _recompute_net_totals(scenario)
+
+
+def _apply_effective_year(report: ScenarioReport, effective_year: int) -> None:
+    anchor = report.anchor
+    anchor_by_year = {yr.year: yr for yr in anchor.years}
+    for scenario in report.scenarios:
+        if scenario.is_anchor or not scenario.available:
+            continue
+        replaced: list[ReportYear] = []
+        for yr in scenario.years:
+            if yr.year < effective_year:
+                src = anchor_by_year.get(yr.year)
+                replaced.append(
+                    src.model_copy(deep=True)
+                    if src is not None
+                    else ReportYear(year=yr.year)
+                )
+            else:
+                replaced.append(yr)
+        scenario.years = replaced
+        _recompute_scenario_totals(scenario)
+
+
+def _apply_forfeitures(
+    report: ScenarioReport,
+    resolved_paths: dict[str, Path],
+    opts: ReportOptions,
+) -> None:
+    schedule, _, policy, _ = resolve_vesting_and_policy(
+        opts.vesting_schedule, opts.forfeiture_policy
+    )
+    for scenario in report.scenarios:
+        db_path = resolved_paths.get(scenario.scenario_id)
+        if not scenario.available or db_path is None:
+            continue
+        gross_map = {yr.year: yr.employer_cost for yr in scenario.years}
+        offsets = read_forfeiture_offsets(
+            db_path, gross_map, schedule, policy, cohort=opts.cohort
+        )
+        if not offsets:
+            continue
+        _store_scenario_forfeitures(scenario, offsets)
+
+
+def _recompute_scenario_totals(scenario: ReportScenario) -> None:
+    costs = [yr.employer_cost for yr in scenario.years if yr.employer_cost is not None]
+    if not costs or len(costs) != len(scenario.years):
+        scenario.total_employer_cost = None
+        scenario.total_cost_pct_of_capped_pay = None
+        _recompute_net_totals(scenario)
+        return
+    total_cost = sum(costs)
+    scenario.total_employer_cost = total_cost
+    capped = sum(yr.capped_compensation or 0.0 for yr in scenario.years)
+    scenario.total_cost_pct_of_capped_pay = (
+        round(total_cost / capped * 100.0, 2) if capped > 0 else None
+    )
+    _recompute_net_totals(scenario)
+
+
+def _populate_executive_context(
+    report: ScenarioReport,
+    resolved_paths: dict[str, Path],
+    effective_configs: dict[str, dict[str, Any] | None],
+    opts: ReportOptions,
+) -> None:
+    anchor = report.anchor
+    db_path = resolved_paths.get(anchor.scenario_id)
+    if not anchor.available or db_path is None:
+        return
+    threshold = (
+        anchor.design_summary.match_threshold_pct if anchor.design_summary else None
+    )
+    report.baseline_behavior = read_baseline_behavior(
+        db_path, match_threshold_pct=threshold, cohort=opts.cohort
+    )
+    report.modeling_inputs = read_modeling_inputs(
+        db_path,
+        effective_configs.get(anchor.scenario_id),
+        report.years,
+        cohort=opts.cohort,
     )
 
 
@@ -345,12 +700,16 @@ def _apply_anchor_differences(report: ScenarioReport) -> None:
         )
         return
     base = {item.year: item.employer_cost for item in anchor.years}
+    base_net = {item.year: item.net_employer_cost for item in anchor.years}
     for scenario in report.scenarios:
         if scenario.is_anchor or not scenario.available:
             continue
         for item in scenario.years:
             item.difference_from_anchor = _difference(
                 item.employer_cost, base.get(item.year)
+            )
+            item.net_difference_from_anchor = _difference(
+                item.net_employer_cost, base_net.get(item.year)
             )
         _horizon_difference(report, scenario, anchor)
 
@@ -373,6 +732,9 @@ def _horizon_difference(
         scenario.total_difference_pct_of_anchor = (
             difference / anchor.total_employer_cost * 100
         )
+    scenario.total_net_difference_from_anchor = _difference(
+        scenario.total_net_employer_cost, anchor.total_net_employer_cost
+    )
 
 
 def _difference(value: float | None, base: float | None) -> float | None:
@@ -400,7 +762,6 @@ def _append_provenance(
             config_fingerprint=trust.config_fingerprint,
             random_seed=trust.random_seed,
             run_timestamp=trust.run_timestamp,
-            # Where the result was found (run, scenario, workspace...), not its path.
             source_result=resolved.source,
             git_sha=_git_sha(),
         )
@@ -435,6 +796,37 @@ def _current_design_note(report: ScenarioReport) -> str:
     )
 
 
+def _employer_cost_note(report: ScenarioReport) -> str:
+    basis = report.view_basis
+    cohort = _COHORT_LABELS[basis.cohort] if basis else "all employees"
+    cost_phrase = (
+        "Figures include gross employer cost plus recognized forfeiture offsets "
+        f"under the {basis.vesting_schedule_label} schedule ({basis.forfeiture_policy_label})."
+        if basis and basis.cost_view == "net" and basis.vesting_schedule_label
+        else "Figures are gross of forfeitures."
+    )
+    extras: list[str] = []
+    if basis and basis.grandfather_existing:
+        cutoff = basis.grandfather_cutoff_year
+        extras.append(
+            f"Existing employees hired before {cutoff} remain on the anchor design."
+            if cutoff
+            else "Existing employees remain on the anchor design."
+        )
+    if basis and basis.effective_year is not None:
+        extras.append(
+            f"Alternative designs take effect in {basis.effective_year}; earlier years "
+            "reflect the anchor run."
+        )
+    suffix = (" " + " ".join(extras)) if extras else ""
+    return (
+        "Employer cost is employer match plus employer core (nonelective) "
+        f"contributions, summed across {cohort} in the workforce snapshot "
+        f"for each plan year. Employee deferrals and salary are not included. "
+        f"{cost_phrase}{suffix}"
+    )
+
+
 def _definitions(report: ScenarioReport) -> list[ReportDefinition]:
     """Cost definitions, worded as on the Studio Cost Comparison page."""
     notes = [
@@ -447,10 +839,7 @@ def _definitions(report: ScenarioReport) -> list[ReportDefinition]:
         ),
         ReportDefinition(
             term="employer_cost",
-            text="Employer cost is employer match plus employer core (nonelective) "
-            "contributions, summed across every employee in the workforce snapshot "
-            "for each plan year. Employee deferrals and salary are not included. "
-            "Figures are gross of forfeitures.",
+            text=_employer_cost_note(report),
         ),
         ReportDefinition(
             term="capped_pay",
@@ -479,5 +868,19 @@ def _definitions(report: ScenarioReport) -> list[ReportDefinition]:
                 "\u2014 workforce growth, pay and census as well as plan design "
                 "\u2014 so it does not isolate the effect of the design alone.",
             ),
+        )
+    basis = report.view_basis
+    if basis and basis.cost_view == "net" and basis.vesting_schedule_label:
+        notes.append(
+            ReportDefinition(
+                term="forfeitures",
+                text=(
+                    f"Forfeiture offsets follow the {basis.vesting_schedule_label} "
+                    f"schedule and {basis.forfeiture_policy_label} policy. Offsets "
+                    "apply the year after the terminations that generated them; "
+                    "years without measurable prior-year contribution history show "
+                    "gross cost unchanged."
+                ),
+            )
         )
     return notes

@@ -17838,6 +17838,24 @@ export interface operations {
                 compare?: string | null;
                 /** @description Scenario that differences are measured against; must be one of the selected scenarios. Defaults to the scenario in the path. */
                 anchor?: string | null;
+                /** @description Employee cohort included in the report */
+                cohort?: "all" | "baseline" | "new_hires";
+                /** @description Whether to include net-of-forfeiture slides and figures */
+                cost_view?: "gross" | "net";
+                /** @description Vesting schedule type used when cost_view is net */
+                vesting_schedule?: string | null;
+                /** @description Forfeiture policy used when cost_view is net */
+                forfeiture_policy?: string | null;
+                /** @description Keep existing employees on the anchor design */
+                grandfather_existing?: boolean;
+                /** @description Cutoff year separating existing employees from new hires */
+                grandfather_cutoff_year?: number | null;
+                /** @description First year alternative designs take effect */
+                effective_year?: number | null;
+                /** @description Optional neutral presentation subtitle shown on slide headers */
+                subtitle?: string | null;
+                /** @description Include detailed audit tables, census tie-out, notes, and provenance */
+                include_appendix?: boolean;
             };
             header?: never;
             path: {

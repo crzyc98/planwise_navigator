@@ -624,16 +624,54 @@ export interface ScenarioReportOptions {
   compare?: string[];
   /** Scenario the differences are measured against (defaults to the path scenario). */
   anchor?: string;
+  cohort?: DCPlanCohort;
+  costView?: 'gross' | 'net';
+  vestingSchedule?: string;
+  forfeiturePolicy?: string;
+  grandfatherExisting?: boolean;
+  grandfatherCutoffYear?: number | null;
+  effectiveYear?: number | null;
+  subtitle?: string;
+  includeAppendix?: boolean;
 }
 
 export function scenarioReportUrl(
   workspaceId: string,
   scenarioId: string,
-  { format = 'pdf', compare = [], anchor }: ScenarioReportOptions = {},
+  {
+    format = 'pdf',
+    compare = [],
+    anchor,
+    cohort,
+    costView,
+    vestingSchedule,
+    forfeiturePolicy,
+    grandfatherExisting,
+    grandfatherCutoffYear,
+    effectiveYear,
+    subtitle,
+    includeAppendix,
+  }: ScenarioReportOptions = {},
 ): string {
   const params = new URLSearchParams({ format });
   if (compare.length > 0) params.set('compare', compare.join(','));
   if (anchor) params.set('anchor', anchor);
+  if (cohort && cohort !== 'all') params.set('cohort', cohort);
+  if (costView === 'net') {
+    params.set('cost_view', 'net');
+    if (vestingSchedule) params.set('vesting_schedule', vestingSchedule);
+    if (forfeiturePolicy) params.set('forfeiture_policy', forfeiturePolicy);
+  }
+  if (grandfatherExisting) {
+    params.set('grandfather_existing', 'true');
+    if (grandfatherCutoffYear != null) {
+      params.set('grandfather_cutoff_year', String(grandfatherCutoffYear));
+    }
+  }
+  if (effectiveYear != null) params.set('effective_year', String(effectiveYear));
+  const trimmedSubtitle = subtitle?.trim();
+  if (trimmedSubtitle) params.set('subtitle', trimmedSubtitle);
+  if (includeAppendix === false) params.set('include_appendix', 'false');
   return `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/scenarios/${encodeURIComponent(scenarioId)}/report?${params}`;
 }
 
