@@ -18,8 +18,9 @@ import {
   Scenario,
   SimulationResults
 } from '../services/api';
-import { tsvCell } from '../services/spreadsheetSafety';
+import { formatRowsAsTsv } from '../services/spreadsheetSafety';
 import { useChartTheme } from '../hooks/useChartTheme';
+import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 import ReportExportButtons, { type ReportExportFormat } from './ReportExportButtons';
 import { reportRequest } from './reportExport';
 import RunHealthSummary from './simulation/RunHealthSummary';
@@ -158,49 +159,44 @@ const ErrorState = ({ message, onRetry }: { message: string; onRetry: () => void
   </div>
 );
 
-const formatTsvValue = (value: unknown): string => {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'number' || typeof value === 'string') return tsvCell(value);
-  return tsvCell(String(value));
-};
-
 /**
  * Copies a chart's underlying rows as tab-separated values so an analyst can
  * paste straight into Excel/Sheets with headers and columns intact.
  */
 const CopyTableButton = ({ rows }: Readonly<{ rows: ReadonlyArray<object> }>) => {
-  const [copied, setCopied] = useState(false);
+  const { copy, copied, error } = useCopyToClipboard(1500);
   const hasRows = rows.length > 0;
 
-  const handleCopy = async () => {
+  const handleCopy = () => {
     if (!hasRows) return;
-    const headers = Object.keys(rows[0]);
-    const lines = [
-      headers.map(h => tsvCell(h)).join('\t'),
-      ...rows.map(row => {
-        const record = row as Record<string, unknown>;
-        return headers.map(h => formatTsvValue(record[h])).join('\t');
-      }),
-    ];
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch (err) {
-      console.error('Failed to copy table data:', err);
-    }
+    void copy(formatRowsAsTsv(rows));
   };
 
   return (
-    <button
-      onClick={handleCopy}
-      disabled={!hasRows}
-      title="Copy data table"
-      className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-ink-muted border border-border-strong rounded-md hover:bg-surface-subtle transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-    >
-      {copied ? <Check size={14} /> : <Clipboard size={14} />}
-      {copied ? 'Copied' : 'Copy data'}
-    </button>
+    <div className="flex flex-col items-end gap-1 shrink-0">
+      <button
+        type="button"
+        onClick={handleCopy}
+        disabled={!hasRows}
+        title={error ?? (copied ? 'Copied' : 'Copy data table')}
+        aria-label={copied ? 'Copied data table' : 'Copy data table'}
+        className={`flex items-center gap-1 px-2 py-1 text-xs font-medium border rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 ${
+          copied
+            ? 'text-success-ink bg-success-surface border-success-border'
+            : error
+              ? 'text-danger-ink bg-danger-surface border-danger-border'
+              : 'text-ink-muted border-border-strong hover:bg-surface-subtle'
+        }`}
+      >
+        {copied ? <Check size={14} /> : <Clipboard size={14} />}
+        {copied ? 'Copied' : 'Copy data'}
+      </button>
+      {error && (
+        <span role="alert" className="text-[11px] text-danger-ink">
+          Copy failed: {error}
+        </span>
+      )}
+    </div>
   );
 };
 

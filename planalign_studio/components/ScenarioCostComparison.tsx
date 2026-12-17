@@ -531,8 +531,8 @@ export default function ScenarioCostComparison() {
   // -------------------------------------------------------------------------
   // Copy to Clipboard Hooks
   // -------------------------------------------------------------------------
-  const { copy, copied } = useCopyToClipboard();
-  const { copy: copyCompensation, copied: copiedCompensation } = useCopyToClipboard();
+  const { copy, copied, error: costCopyError } = useCopyToClipboard();
+  const { copy: copyCompensation, copied: copiedCompensation, error: compensationCopyError } = useCopyToClipboard();
 
   // -------------------------------------------------------------------------
   // Derived Data: Completed Scenarios
@@ -1974,14 +1974,21 @@ export default function ScenarioCostComparison() {
                     <DollarSign size={8} className="mr-0.5" /> VALUES IN $ &amp; %
                   </span>
                   <button
+                    type="button"
                     onClick={handleCopy}
                     className={`p-1.5 rounded-md transition-colors ${copied ? 'text-success-ink bg-success-surface' : 'text-ink-subtle hover:text-ink-muted hover:bg-surface-subtle'}`}
-                    title={copied ? 'Copied!' : 'Copy to clipboard'}
+                    title={costCopyError ?? (copied ? 'Copied!' : 'Copy to clipboard')}
+                    aria-label={copied ? 'Cost matrix copied' : 'Copy cost matrix to clipboard'}
                   >
                     {copied ? <Check size={16} /> : <Copy size={16} />}
                   </button>
                 </div>
               </div>
+              {costCopyError && (
+                <p className="border-b border-border bg-danger-surface px-6 py-2 text-xs text-danger-ink" role="alert">
+                  Copy failed: {costCopyError}
+                </p>
+              )}
               <div className="overflow-x-auto">
                 <CostMatrixTable
                   summary={costSummary}
@@ -2024,14 +2031,21 @@ export default function ScenarioCostComparison() {
                     <DollarSign size={8} className="mr-0.5" /> VALUES IN $
                   </span>
                   <button
+                    type="button"
                     onClick={handleCompensationCopy}
                     className={`p-1.5 rounded-md transition-colors ${copiedCompensation ? 'text-success-ink bg-success-surface' : 'text-ink-subtle hover:text-ink-muted hover:bg-surface-subtle'}`}
-                    title={copiedCompensation ? 'Copied!' : 'Copy to clipboard'}
+                    title={compensationCopyError ?? (copiedCompensation ? 'Copied!' : 'Copy to clipboard')}
+                    aria-label={copiedCompensation ? 'Compensation matrix copied' : 'Copy compensation matrix to clipboard'}
                   >
                     {copiedCompensation ? <Check size={16} /> : <Copy size={16} />}
                   </button>
                 </div>
               </div>
+              {compensationCopyError && (
+                <p className="border-b border-border bg-danger-surface px-6 py-2 text-xs text-danger-ink" role="alert">
+                  Copy failed: {compensationCopyError}
+                </p>
+              )}
               <div className="overflow-x-auto">
                 <CompensationMatrixTable summary={costSummary} years={years} names={scenarioNames} />
               </div>

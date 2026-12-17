@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useWorkspaceNavigate } from '../hooks/useWorkspaceNavigation';
+import { useCopyToClipboard } from '../hooks/useCopyToClipboard';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle,
   Clipboard,
   Download,
@@ -85,7 +87,7 @@ export default function RunProvenanceReport() {
   const [error, setError] = useState<string | null>(null);
   const [download, setDownload] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copy: copyDigest, copied, error: digestCopyError } = useCopyToClipboard();
 
   useEffect(() => {
     let cancelled = false;
@@ -367,16 +369,20 @@ export default function RunProvenanceReport() {
             <code className="mt-2 block break-all text-xs text-ink-muted">{report.digest.value}</code>
           </div>
           <button
-            onClick={() => {
-              void navigator.clipboard.writeText(report.digest.value);
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 2000);
-            }}
+            type="button"
+            onClick={() => void copyDigest(report.digest.value)}
+            title={digestCopyError ?? (copied ? 'Digest copied' : 'Copy digest')}
             className="flex shrink-0 items-center rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-sm text-ink-muted hover:bg-surface-subtle"
           >
-            <Clipboard className="mr-2" size={15} /> {copied ? 'Copied' : 'Copy digest'}
+            {copied ? <Check className="mr-2 text-success-ink" size={15} /> : <Clipboard className="mr-2" size={15} />}
+            {copied ? 'Copied' : 'Copy digest'}
           </button>
         </div>
+        {digestCopyError && (
+          <p role="alert" className="mt-2 text-xs text-danger-ink">
+            Copy failed: {digestCopyError}
+          </p>
+        )}
         <div className="mt-5 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
           <EvidenceValue label="Report digest approved" value={report.sign_off.report_digest} mono />
           <EvidenceValue label="Reviewer name" value="______________________________" />
