@@ -3,11 +3,14 @@
 {% set simulation_year = var('simulation_year') | int %}
 {% set start_year = var('start_year', 2025) | int %}
 {% set scenario_id = var('scenario_id', 'default') %}
-{% set esc_hire_cutoff = var('deferral_escalation_hire_date_cutoff', none) %}
+{% set esc_hire_cutoff = require_optional_iso_date(
+  var('deferral_escalation_hire_date_cutoff', none),
+  'deferral_escalation_hire_date_cutoff'
+) %}
 {# AIP rates apply only to members the escalation model can reach (its hire-date scope). #}
 {% set aip_in_scope = 'p.aip_participant' if esc_hire_cutoff is none else
-  "(p.aip_participant AND (w.employee_hire_date >= DATE '" ~ esc_hire_cutoff
-  ~ "' OR " ~ prior_reenrollment_aip_member('w.employee_id') ~ "))" %}
+  "(p.aip_participant AND ((w.employee_hire_date IS NOT NULL AND CAST(w.employee_hire_date AS DATE) >= CAST('" ~ esc_hire_cutoff
+  ~ "' AS DATE)) OR " ~ prior_reenrollment_aip_member('w.employee_id') ~ "))" %}
 
 {% if not var('deferral_rate_changes_enabled', true) %}
 SELECT

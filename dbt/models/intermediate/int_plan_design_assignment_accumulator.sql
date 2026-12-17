@@ -12,6 +12,32 @@
 {% set assignment = var('plan_design_assignment', none) %}
 {% set default_design_id = assignment['default_plan_design_id'] if assignment else legacy_design_id %}
 {% set rules = assignment['rules'] if assignment else [] %}
+{% set validated_rules = [] %}
+{% set rule_order = namespace(prev_cutoff=none) %}
+{% for rule in rules %}
+  {% set cutoff = require_optional_iso_date(
+    rule.get('cutoff', none),
+    'plan_design_assignment.rules[' ~ loop.index0 ~ '].cutoff'
+  ) %}
+  {% if cutoff is none %}
+    {{ exceptions.raise_compiler_error(
+      'plan_design_assignment.rules[' ~ loop.index0 ~ '].cutoff must be an ISO date (YYYY-MM-DD)'
+    ) }}
+  {% endif %}
+  {% if rule_order.prev_cutoff is not none %}
+    {% if cutoff == rule_order.prev_cutoff %}
+      {{ exceptions.raise_compiler_error(
+        'plan_design_assignment.rules must use distinct cutoff dates'
+      ) }}
+    {% elif cutoff > rule_order.prev_cutoff %}
+      {{ exceptions.raise_compiler_error(
+        'plan_design_assignment.rules must be in descending cutoff order (newest first)'
+      ) }}
+    {% endif %}
+  {% endif %}
+  {% set rule_order.prev_cutoff = cutoff %}
+  {% do validated_rules.append({'cutoff': cutoff, 'plan_design_id': rule['plan_design_id']}) %}
+{% endfor %}
 
 WITH previous_assignments AS (
 {% if is_incremental() and simulation_year > start_year %}
@@ -59,10 +85,11 @@ new_assignments AS (
   FROM (
     SELECT
       candidate.employee_id,
-{% if rules %}
+{% if validated_rules %}
       CASE
-{% for rule in rules %}
-        WHEN candidate.employee_hire_date >= CAST('{{ (rule['cutoff'] | string) | replace("'", "''") }}' AS DATE)
+{% for rule in validated_rules %}
+        WHEN candidate.employee_hire_date IS NOT NULL
+          AND candidate.employee_hire_date >= CAST('{{ rule['cutoff'] }}' AS DATE)
           THEN '{{ (rule['plan_design_id'] | string) | replace("'", "''") }}'
 {% endfor %}
         ELSE '{{ (default_design_id | string) | replace("'", "''") }}'

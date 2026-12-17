@@ -14,9 +14,9 @@ describe('reportRequest', () => {
     });
   });
 
-  it('forwards Cost Comparison view toggles and deck options when provided', () => {
+  it('forwards Cost Comparison view toggles and deck options for PowerPoint', () => {
     const request = reportRequest(ids, 'a', 'pptx', {
-      cohort: 'new_hires',
+      cohort: 'all',
       costView: 'net',
       vestingSchedule: 'cliff_3_year',
       forfeiturePolicy: 'offset_employer_contributions',
@@ -31,7 +31,6 @@ describe('reportRequest', () => {
         format: 'pptx',
         compare: ['b', 'c', 'd', 'e', 'f'],
         anchor: 'a',
-        cohort: 'new_hires',
         costView: 'net',
         vestingSchedule: 'cliff_3_year',
         forfeiturePolicy: 'offset_employer_contributions',
@@ -40,6 +39,38 @@ describe('reportRequest', () => {
         subtitle: 'Annual Plan Review',
         includeAppendix: false,
       },
+    });
+  });
+
+  it('forwards cohort when grandfathering is off, and strips cohort or net options when incompatible', () => {
+    const cohortPptx = reportRequest(ids, 'a', 'pptx', {
+      cohort: 'new_hires',
+      costView: 'gross',
+      grandfatherExisting: false,
+    });
+    expect(cohortPptx?.options.cohort).toBe('new_hires');
+
+    const grandfatheredPptx = reportRequest(ids, 'a', 'pptx', {
+      cohort: 'new_hires',
+      costView: 'gross',
+      grandfatherExisting: true,
+      grandfatherCutoffYear: 2026,
+    });
+    expect(grandfatheredPptx?.options.cohort).toBeUndefined();
+    expect(grandfatheredPptx?.options.grandfatherExisting).toBe(true);
+
+    const netPdf = reportRequest(ids, 'a', 'pdf', {
+      cohort: 'baseline',
+      costView: 'net',
+      vestingSchedule: 'cliff_3_year',
+      forfeiturePolicy: 'offset_employer_contributions',
+      grandfatherExisting: false,
+    });
+    expect(netPdf?.options).toEqual({
+      format: 'pdf',
+      compare: ['b', 'c', 'd', 'e', 'f'],
+      anchor: 'a',
+      cohort: 'baseline',
     });
   });
 
@@ -142,7 +173,7 @@ describe('reportBasisNote', () => {
         effectiveYear: 2027,
       }),
     ).toBe(
-      'Report reflects current view (existing employees, grandfathered existing employees, effective 2027).',
+      'Report reflects current view (grandfathered existing employees, effective 2027).',
     );
   });
 });

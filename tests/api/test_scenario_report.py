@@ -868,3 +868,94 @@ def test_modeling_inputs_reads_real_engine_config_keys_and_cohort_predicate() ->
     )
     assert partial.total_net_employer_cost is None
     assert partial.total_forfeiture_offset is None
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_fragment"),
+    [
+        (
+            {
+                "format": "pptx",
+                "grandfather_existing": "true",
+                "cohort": "new_hires",
+            },
+            "Grandfathering cannot be combined with a cohort filter",
+        ),
+        (
+            {
+                "format": "pptx",
+                "grandfather_existing": "true",
+                "cohort": "baseline",
+            },
+            "Grandfathering cannot be combined with a cohort filter",
+        ),
+        (
+            {
+                "format": "pptx",
+                "grandfather_cutoff_year": 2026,
+            },
+            "grandfather_cutoff_year requires grandfather_existing=true",
+        ),
+        (
+            {
+                "format": "pptx",
+                "cost_view": "gross",
+                "vesting_schedule": "cliff_3_year",
+            },
+            "vesting_schedule and forfeiture_policy require cost_view=net",
+        ),
+        (
+            {
+                "format": "pptx",
+                "cost_view": "gross",
+                "forfeiture_policy": "offset_employer_contributions",
+            },
+            "vesting_schedule and forfeiture_policy require cost_view=net",
+        ),
+        (
+            {
+                "format": "pdf",
+                "cost_view": "net",
+            },
+            "Net-of-forfeiture reporting is only supported for PowerPoint",
+        ),
+        (
+            {
+                "format": "html",
+                "cost_view": "net",
+            },
+            "Net-of-forfeiture reporting is only supported for PowerPoint",
+        ),
+    ],
+)
+def test_report_endpoint_rejects_misleading_option_combinations(
+    env: Env, params: dict[str, object], expected_fragment: str
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from planalign_api.main import create_app
+
+    client = TestClient(create_app())
+    response = client.get(
+        ENDPOINT.format(ws=env.workspace_id, sid=env.baseline.id),
+        params={"compare": env.richer.id, **params},
+    )
+    assert response.status_code == 400
+    assert expected_fragment in response.json()["detail"]
+
+
+def test_render_report_rejects_net_view_for_pdf_and_html(
+    env: Env, tmp_path: Path
+) -> None:
+    from planalign_api.services.report_service import ReportOptions
+
+    report = build_scenario_report(
+        env.storage,
+        env.workspace_id,
+        env.baseline.id,
+        [env.richer.id],
+        options=ReportOptions(cost_view="net"),
+    )
+    for fmt in ("pdf", "html"):
+        with pytest.raises(ValueError, match="Net-of-forfeiture reporting"):
+            render_report(report, tmp_path / f"net.{fmt}", fmt)

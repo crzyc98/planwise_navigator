@@ -34,8 +34,10 @@ export function reportRequest(
     anchor: scenarioId,
   };
   if (view) {
-    if (view.cohort !== 'all') options.cohort = view.cohort;
-    if (view.costView === 'net') {
+    if (!view.grandfatherExisting && view.cohort !== 'all') {
+      options.cohort = view.cohort;
+    }
+    if (format === 'pptx' && view.costView === 'net') {
       options.costView = 'net';
       if (view.vestingSchedule) options.vestingSchedule = view.vestingSchedule;
       if (view.forfeiturePolicy) options.forfeiturePolicy = view.forfeiturePolicy;
@@ -56,8 +58,10 @@ export function reportRequest(
 /** Concise note showing which non-default Cost Comparison filters the report includes. */
 export function reportBasisNote(view: ReportViewBasis): string | null {
   const parts: string[] = [];
-  if (view.cohort === 'baseline') parts.push('existing employees');
-  else if (view.cohort === 'new_hires') parts.push('new hires');
+  if (!view.grandfatherExisting) {
+    if (view.cohort === 'baseline') parts.push('existing employees');
+    else if (view.cohort === 'new_hires') parts.push('new hires');
+  }
   if (view.costView === 'net') parts.push('net of forfeitures in PowerPoint; PDF is gross');
   if (view.grandfatherExisting) parts.push('grandfathered existing employees');
   if (view.effectiveYearApplied || view.effectiveYear != null) {

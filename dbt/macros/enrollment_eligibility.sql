@@ -3,7 +3,11 @@
 {% endmacro %}
 
 {% macro get_hire_date_cutoff() %}
-  {{ return(var('auto_enrollment_hire_date_cutoff', '2020-01-01')) }}
+  {% set validated = require_optional_iso_date(
+    var('auto_enrollment_hire_date_cutoff', '2020-01-01'),
+    'auto_enrollment_hire_date_cutoff'
+  ) %}
+  {{ return(validated if validated is not none else '2020-01-01') }}
 {% endmacro %}
 
 {% macro is_eligible_for_auto_enrollment(hire_date_column, simulation_year_value) %}
@@ -21,15 +25,19 @@
     WHEN {{ scope_expression }} = 'new_hires_only' THEN
       CASE
         WHEN {{ simulation_year_value }} = {{ start_year }} THEN
-          -- First year: eligible if hired after the cutoff date
-          {{ hire_date_column }} >= '{{ cutoff }}'::DATE
+          -- First year: eligible if hired on or after the cutoff date
+          {{ hire_date_column }} IS NOT NULL
+          AND CAST({{ hire_date_column }} AS DATE) >= CAST('{{ cutoff }}' AS DATE)
         ELSE
-          -- Subsequent years: eligible if hired in the current simulation year
-          EXTRACT(YEAR FROM {{ hire_date_column }}) = {{ simulation_year_value }}
+          -- Subsequent years: hired in the current simulation year and on or after cutoff
+          {{ hire_date_column }} IS NOT NULL
+          AND EXTRACT(YEAR FROM {{ hire_date_column }}) = {{ simulation_year_value }}
+          AND CAST({{ hire_date_column }} AS DATE) >= CAST('{{ cutoff }}' AS DATE)
       END
     WHEN {{ scope_expression }} = 'all_eligible_employees' THEN
       -- All eligible: hired on or after cutoff date (inclusive)
-      {{ hire_date_column }} >= '{{ cutoff }}'::DATE
+      {{ hire_date_column }} IS NOT NULL
+      AND CAST({{ hire_date_column }} AS DATE) >= CAST('{{ cutoff }}' AS DATE)
     ELSE false
   END
 {% endmacro %}
