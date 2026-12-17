@@ -709,13 +709,17 @@ class AnalyticsService:
         return {int(year) for (year,) in rows}
 
     def get_employer_cost_summary(
-        self, database_path: Path, workspace_id: str, scenario_id: str
+        self,
+        database_path: Path,
+        workspace_id: str,
+        scenario_id: str,
+        cohort: Cohort = "all",
     ) -> EmployerCostSummary:
-        """Cost Comparison's default view, read from an already-resolved database.
+        """Cost Comparison summary, read from an already-resolved database.
 
-        The same by-year rows and totals ``get_dc_plan_analytics`` returns with
-        its default arguments (all employees, gross of forfeitures), without the
-        distribution and escalation queries. Raises on an unreadable database.
+        The same by-year rows and totals ``get_dc_plan_analytics`` returns for
+        the given cohort (gross of forfeitures), without the distribution and
+        escalation queries. Raises on an unreadable database.
         """
 
         with open_result_database(str(database_path)) as conn:
@@ -723,7 +727,7 @@ class AnalyticsService:
                 conn, workspace_id, scenario_id
             )
             by_year = self._get_contribution_by_year(
-                conn, first_simulation_year=first_simulation_year
+                conn, cohort=cohort, first_simulation_year=first_simulation_year
             )
         totals = self._compute_grand_totals(by_year)
         return EmployerCostSummary(

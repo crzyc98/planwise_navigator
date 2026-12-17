@@ -17,7 +17,7 @@ import math
 import re
 from typing import Any
 
-from planalign_api.models.report import ReportPlanDesign
+from planalign_api.models.report import ReportPlanDesign, ReportPlanDesignSummary
 from planalign_orchestrator.config.loader import (
     core_integration_config,
     resolve_design_core_payload,
@@ -1363,3 +1363,190 @@ def _describe_grandfathered_plan_design(
             assigned, kind="core", off=core_off, dc=dc, config=config
         ),
     )
+
+
+# --------------------------------------------------------------------------
+# Concise presentation labels for executive slides
+# --------------------------------------------------------------------------
+def _short_eligibility_months(dc: Config) -> str | None:
+    raw = dc.get("eligibility_months")
+    months = None if raw is None or raw == "" else _engine_int(raw)
+    if months is None:
+        return None
+    return "Immediate" if months == 0 else _plural(months, "month")
+
+
+def _short_contribution_eligibility(dc: Config, prefix: str) -> str | None:
+    if not dc:
+        return None
+    parts: list[str] = []
+    tenure = _engine_int(dc.get(f"{prefix}_min_tenure_years")) or 0
+    hours = _engine_int(dc.get(f"{prefix}_min_hours_annual")) or 0
+    if tenure > 0:
+        parts.append(_plural(tenure, "year"))
+    if hours > 0:
+        parts.append(f"{hours:,} hours")
+    base = " & ".join(parts) if parts else "Immediate"
+    if dc.get(f"{prefix}_require_year_end_active"):
+        suffix = "last day rule"
+        return f"{base} ({suffix})" if parts else "Last day of year"
+    return base
+
+
+def _short_ae(dc: Config, config: Config) -> tuple[str | None, str | None]:
+    auto = _auto_settings(config)
+    enabled = dc.get("auto_enroll", auto.get("enabled"))
+    if enabled is None:
+        return None, None
+    if not enabled:
+        return "Not Enabled", "Not Enabled"
+    raw_scope = dc.get("auto_enroll_scope") or auto.get("scope")
+    scope = _SCOPES.get(str(raw_scope)) if raw_scope else ENGINE_AUTO_ENROLL_SCOPE
+    ae_type = "New Hires" if scope == "new_hires_only" else "All Eligible"
+    percent = _num(dc.get("default_deferral_percent"))
+    if percent is not None:
+        rate: str | None = _pct_points(percent)
+    else:
+        fraction = _num(auto.get("default_deferral_rate"))
+        rate = _pct(fraction) if fraction is not None else None
+    return ae_type, rate
+
+
+def _short_escalation(dc: Config) -> str | None:
+    enabled = dc.get("auto_escalation")
+    if enabled is None:
+        return None
+    if not enabled:
+        return "Not Enabled"
+    cap = _num(dc.get("escalation_cap_percent"))
+    step = _num(dc.get("escalation_rate_percent"))
+    if cap is not None and step is not None:
+        return f"{_pct_points(cap)} (+{_pct_points(step)}/yr)"
+    if cap is not None:
+        return _pct_points(cap)
+    return "Enabled"
+
+
+def _match_threshold_pct(dc: Config, config: Config) -> float | None:
+    if dc.get("match_enabled") is False or _status_is_none(config, dc, "match"):
+        return None
+    mode = str(dc.get("match_status") or "deferral_based")
+    if mode == "deferral_based":
+        tiers = _mapping_list(dc.get("match_tiers")) or []
+        highs = [_num(t.get("employee_max")) for t in tiers]
+        valid = [h for h in highs if h is not None and h > 0]
+        return round(max(valid) * 100.0, 2) if valid else None
+    key_map = {
+        "tenure_based": "tenure_match_tiers",
+        "graded_by_service": "match_graded_schedule",
+        "points_based": "points_match_tiers",
+    }
+    bands = _mapping_list(dc.get(key_map.get(mode, ""))) or []
+    limits = []
+    for band in bands:
+        parsed = _band_percents(band)
+        if parsed is not None:
+            limits.append(parsed[1])
+    return round(max(limits), 2) if limits else None
+
+
+def _short_match(dc: Config, config: Config) -> str | None:
+    if not dc:
+        return None
+    if dc.get("match_enabled") is False or _status_is_none(config, dc, "match"):
+        return "None"
+    mode = str(dc.get("match_status") or "deferral_based")
+    if mode == "deferral_based":
+        tiers = _mapping_list(dc.get("match_tiers"))
+        if tiers and len(tiers) == 1:
+            low = _num(tiers[0].get("employee_min"))
+            high = _num(tiers[0].get("employee_max"))
+            rate = _num(tiers[0].get("match_rate"))
+            if low == 0 and high is not None and rate is not None:
+                return f"{_pct(rate)} up to {_pct(high)}"
+        text = _deferral_tiers(tiers) if tiers else None
+        return text or None
+    formula, known = _match_formula(dc)
+    if not known or formula == NOT_RECORDED:
+        return None
+    return formula.replace("; ", "\n").rstrip(".")
+
+
+def _short_core_bands(
+    bands: list[Band] | None, low: str, high: str, unit: str, heading: str
+) -> str | None:
+    if not bands:
+        return None
+    lines = [heading]
+    for band in bands:
+        rate = _core_rate(band)
+        span = _range(
+            band.get(low, band.get(f"min_{unit}")),
+            band.get(high, band.get(f"max_{unit}")),
+            unit,
+        )
+        if rate is None or span is None:
+            return None
+        lines.append(f"{span}: {_pct_points(rate)}")
+    return "\n".join(lines)
+
+
+def _short_core(dc: Config, config: Config) -> str | None:
+    if not dc:
+        return None
+    if dc.get("core_enabled") is False or _status_is_none(config, dc, "core"):
+        return "None"
+    status = str(dc.get("core_status") or "flat")
+    if status == "flat":
+        rate = _num(dc.get("core_contribution_rate_percent"))
+        return f"{_pct_points(rate)} NEC" if rate is not None else None
+    if status == "graded_by_service":
+        return _short_core_bands(
+            _mapping_list(dc.get("core_graded_schedule")),
+            "service_years_min",
+            "service_years_max",
+            "years",
+            "By Years of Service:",
+        )
+    if status == "points_based":
+        return _short_core_bands(
+            _mapping_list(dc.get("core_points_schedule")),
+            "min_points",
+            "max_points",
+            "points",
+            "Age + Years of Service:",
+        )
+    if status == "age_banded":
+        return _short_core_bands(
+            _mapping_list(dc.get("core_age_schedule")),
+            "min_age",
+            "max_age",
+            "age",
+            "By Age:",
+        )
+    return None
+
+
+def describe_plan_design_summary(
+    config: Config | None,
+) -> ReportPlanDesignSummary | None:
+    """Concise structured plan design summary for executive presentation slides."""
+    cfg = config or {}
+    dc = cfg.get("dc_plan")
+    if not isinstance(dc, Mapping) or not dc:
+        return None
+    ae_type, ae_default = _short_ae(dc, cfg)
+    summary = ReportPlanDesignSummary(
+        ae_type=ae_type,
+        ae_default_rate=ae_default,
+        aip_cap_rate=_short_escalation(dc),
+        match_short=_short_match(dc, cfg),
+        core_short=_short_core(dc, cfg),
+        participation_eligibility=_short_eligibility_months(dc),
+        match_eligibility=_short_contribution_eligibility(dc, "match"),
+        core_eligibility=_short_contribution_eligibility(dc, "core"),
+        match_threshold_pct=_match_threshold_pct(dc, cfg),
+    )
+    if all(v is None for v in summary.model_dump().values()):
+        return None
+    return summary

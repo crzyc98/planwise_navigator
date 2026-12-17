@@ -10,10 +10,15 @@ from typing import Any
 import pytest
 
 from planalign_api.models.report import (
+    ReportBaselineBehavior,
+    ReportDeferralBucket,
     ReportDefinition,
+    ReportModelingInputs,
     ReportPlanDesign,
+    ReportPlanDesignSummary,
     ReportProvenance,
     ReportScenario,
+    ReportViewBasis,
     ReportYear,
     ScenarioReport,
 )
@@ -22,6 +27,13 @@ from planalign_api.services.report_pptx import (
     FOOTER_TOP,
     GREEN,
     table_shape_name,
+)
+from planalign_api.services.report_pptx_slides import (
+    ANCHOR_COLOR,
+    COMP_CHART_NAME,
+    DEFERRAL_CHART_NAME,
+    HEADCOUNT_CHART_NAME,
+    SAVINGS_DONUT_NAME,
 )
 from planalign_api.services.report_render import (
     ReportTable,
@@ -194,9 +206,12 @@ def test_chart_is_native_with_the_models_series(tmp_path):
     assert chart.has_legend
     axis = chart.value_axis.tick_labels
     assert axis.number_format == '$#,##0.0,,"M"' and not axis.number_format_is_linked
-    widths = [s.format.line.width for s in plot.series]
-    assert widths[0] > widths[1]  # the anchor stands out
-    assert '<c:dispBlanksAs val="gap"/>' in chart.part.blob.decode()
+    assert chart.chart_type == pptx.enum.chart.XL_CHART_TYPE.COLUMN_CLUSTERED
+    anchor_rgb = plot.series[0].format.fill.fore_color.rgb
+    alt_rgb = plot.series[1].format.fill.fore_color.rgb
+    assert anchor_rgb == pptx.dml.color.RGBColor.from_string(ANCHOR_COLOR)
+    assert anchor_rgb != alt_rgb
+    assert plot.has_data_labels
 
 
 def test_six_scenarios_by_ten_years_fit_every_slide(tmp_path):
@@ -233,3 +248,200 @@ def test_single_scenario_and_missing_result_decks_render(tmp_path):
     assert "Not run: Not run yet." in text
     design = _tables(missing, report_tables(_report(2, 3, missing=True))[0])[0]
     assert _cells(design)[0][-1] == "Not run (no result)"
+
+
+def _executive_report(
+    scenario_count: int = 2,
+    *,
+    cost_view: str = "gross",
+    subtitle: str | None = None,
+    include_appendix: bool = True,
+) -> ScenarioReport:
+    report = _report(scenario_count, 5)
+    for idx, scenario in enumerate(report.scenarios):
+        scenario.design_summary = ReportPlanDesignSummary(
+            ae_type="New Hires",
+            ae_default_rate="3%",
+            aip_cap_rate="Not Enabled" if idx == 0 else "10% (+1%/yr)",
+            match_short="50% up to 6%",
+            core_short=(
+                "1% NEC"
+                if idx == 0
+                else "Age + Years of Service:\n<30 points: 1%\n30-49 points: 2%\n50+ points: 3%"
+            ),
+            participation_eligibility="Immediate",
+            match_eligibility="Immediate",
+            core_eligibility="1 year & 1,000 hours",
+            match_threshold_pct=6.0,
+        )
+        for yr in scenario.years:
+            yr.active_headcount = 1000 + 25 * (yr.year - 2026)
+            yr.terminated_headcount = 120 + 5 * (yr.year - 2026)
+            yr.total_compensation = 95_000_000.0 + 4_000_000.0 * (yr.year - 2026)
+            yr.capped_compensation = 90_000_000.0 + 3_800_000.0 * (yr.year - 2026)
+            yr.employer_match = (yr.employer_cost or 0.0) * 0.75
+            yr.employer_core = (yr.employer_cost or 0.0) * 0.25
+            if cost_view == "net":
+                offset = (
+                    0.0 if yr.year == 2026 else 750_000.0 + 150_000.0 * (yr.year - 2027)
+                )
+                yr.forfeiture_offset = offset
+                yr.net_employer_cost = max(0.0, (yr.employer_cost or 0.0) - offset)
+        if cost_view == "net":
+            scenario.total_forfeiture_offset = sum(
+                yr.forfeiture_offset or 0.0 for yr in scenario.years
+            )
+            scenario.total_net_employer_cost = sum(
+                yr.net_employer_cost or 0.0 for yr in scenario.years
+            )
+    report.view_basis = ReportViewBasis(
+        cohort="all",
+        cost_view=cost_view,  # type: ignore[arg-type]
+        vesting_schedule="cliff_3_year" if cost_view == "net" else None,
+        vesting_schedule_label="3-Year Cliff" if cost_view == "net" else None,
+        forfeiture_policy=(
+            "offset_employer_contributions" if cost_view == "net" else None
+        ),
+        forfeiture_policy_label=(
+            "Offset employer contributions" if cost_view == "net" else None
+        ),
+        subtitle=subtitle,
+        include_appendix=include_appendix,
+    )
+    report.baseline_behavior = ReportBaselineBehavior(
+        reference_year=2026,
+        average_total_savings_rate_pct=10.5,
+        new_hire_rate_pct=12.0,
+        termination_rate_pct=10.0,
+        total_employer_contribution=31_400_000.0,
+        employer_match_contribution=23_550_000.0,
+        employer_core_contribution=7_850_000.0,
+        pct_receiving_core=68.0,
+        pct_receiving_match=82.0,
+        pct_at_or_above_match_threshold=54.0,
+        match_threshold_pct=6.0,
+        deferral_distribution=[
+            ReportDeferralBucket(bucket=b, count=100, percentage=9.1)
+            for b in (
+                "0%",
+                "1%",
+                "2%",
+                "3%",
+                "4%",
+                "5%",
+                "6%",
+                "7%",
+                "8%",
+                "9%",
+                "10%+",
+            )
+        ],
+        source_note="Based on 2026 anchor snapshot (active and terminated employees).",
+    )
+    report.modeling_inputs = ReportModelingInputs(
+        reference_year=2026,
+        total_headcount=1120,
+        active_headcount=1000,
+        terminated_headcount=120,
+        participating_total=900,
+        participating_active=820,
+        participating_terminated=80,
+        eligible_compensation_total=90_000_000.0,
+        eligible_compensation_active=84_000_000.0,
+        eligible_compensation_terminated=6_000_000.0,
+        irs_limit_year=2026,
+        modeling_years_label="2026 to 2030",
+        workforce_growth_rate_pct=3.0,
+        compensation_growth_rate_pct=2.5,
+        termination_rate_pct=10.0,
+    )
+    return report
+
+
+def _all_slide_text(deck: Any) -> str:
+    chunks: list[str] = []
+    for slide in deck.slides:
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                chunks.append(shape.text_frame.text)
+            if shape.has_table:
+                for row in shape.table.rows:
+                    chunks.extend(cell.text for cell in row.cells)
+    return "\n".join(chunks)
+
+
+def test_executive_deck_includes_all_visual_slides_and_stays_vendor_neutral(tmp_path):
+    report = _executive_report(
+        scenario_count=2, cost_view="net", subtitle="Sample Retirement Plan Review"
+    )
+    deck = _deck(report, tmp_path)
+    titles = _slide_titles(deck)
+
+    assert "Current Retirement Plan Benefits" in titles
+    assert "2026 Plan Behavior" in titles
+    assert "Plan Design Options Considered" in titles
+    assert "Modeling Inputs and Assumptions" in titles
+    assert "Projection: Workforce Headcount & Eligible Compensation" in titles
+    assert "Plan Design Costs" in titles
+    assert "Plan Design Costs: Variance vs. Baseline" in titles
+    assert "Forfeiture Offsets by Year" in titles
+    assert "Net Cost Impact Summary" in titles
+
+    shape_names = {s.name for slide in deck.slides for s in slide.shapes}
+    assert {
+        CHART_NAME,
+        HEADCOUNT_CHART_NAME,
+        COMP_CHART_NAME,
+        DEFERRAL_CHART_NAME,
+        SAVINGS_DONUT_NAME,
+        "table:options-considered",
+        "table:modeling-inputs",
+        "table:cost-overview-summary",
+        "table:cost-variance-summary",
+        "table:forfeiture-offsets",
+        "table:net-cost-impact",
+    } <= shape_names
+
+    # Variance slide carries a Total row at the bottom.
+    variance_grid = next(
+        s.table
+        for slide in deck.slides
+        for s in slide.shapes
+        if s.name == "table:cost-variance-summary"
+    )
+    assert _cells(variance_grid)[-1][0] == "Total"
+
+    # Every shape stays inside slide bounds and above the footer.
+    width, footer = deck.slide_width, pptx.util.Inches(FOOTER_TOP)
+    for slide in deck.slides:
+        for shape in slide.shapes:
+            assert shape.left >= 0 and shape.left + shape.width <= width, shape.name
+            if shape.has_table or shape.has_chart:
+                assert shape.top + shape.height <= footer, shape.name
+
+    # Neutrality check: custom subtitle appears, zero firm branding or compliance footnotes.
+    all_text = _all_slide_text(deck)
+    assert "Sample Retirement Plan Review" in all_text
+    assert "Confidential Information for Institutional" not in all_text
+
+
+def test_multi_option_and_executive_only_deck_options(tmp_path):
+    report = _executive_report(scenario_count=4, include_appendix=False)
+    deck = _deck(report, tmp_path)
+    titles = _slide_titles(deck)
+    assert "Plan Design Costs" in titles
+    assert "Appendix: provenance" not in titles
+    assert "Notes" not in titles
+
+    # Multi-option cost overview uses the 2-column left summary table + right chart.
+    cost_slide = next(
+        slide
+        for slide in deck.slides
+        if any(s.name == CHART_NAME for s in slide.shapes)
+    )
+    summary_shape = next(
+        s for s in cost_slide.shapes if s.name == "table:cost-overview-summary"
+    )
+    chart_shape = next(s for s in cost_slide.shapes if s.name == CHART_NAME)
+    assert summary_shape.left < chart_shape.left
+    assert len(summary_shape.table.columns) == 2

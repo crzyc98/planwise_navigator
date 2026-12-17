@@ -526,6 +526,8 @@ export default function ScenarioCostComparison() {
   const requestedEffectiveYear = effectiveYearBlocked === null ? effectiveYear : null;
   const [exporting, setExporting] = useState<ComparisonExportFormat | 'summary' | null>(null);
   const [reportBusy, setReportBusy] = useState<ReportExportFormat | null>(null);
+  const [reportSubtitle, setReportSubtitle] = useState('');
+  const [reportIncludeAppendix, setReportIncludeAppendix] = useState(true);
   const [exportError, setExportError] = useState<string | null>(null);
 
   // -------------------------------------------------------------------------
@@ -627,9 +629,29 @@ export default function ScenarioCostComparison() {
     grandfatherExisting ? grandfatherData !== null : forfeitureData !== null
   );
 
-  const reportNote = reportBasisNote({
-    cohort, costView, grandfatherExisting, effectiveYearApplied: appliedEffectiveYear !== null,
-  });
+  const reportView = useMemo(() => ({
+    cohort,
+    costView,
+    vestingSchedule: costView === 'net' ? vestingSchedule : undefined,
+    forfeiturePolicy: costView === 'net' ? forfeiturePolicy : undefined,
+    grandfatherExisting,
+    grandfatherCutoffYear: grandfatherExisting ? grandfatherCutoffYear : null,
+    effectiveYearApplied: appliedEffectiveYear !== null,
+    effectiveYear: appliedEffectiveYear,
+    subtitle: reportSubtitle,
+    includeAppendix: reportIncludeAppendix,
+  }), [
+    cohort,
+    costView,
+    vestingSchedule,
+    forfeiturePolicy,
+    grandfatherExisting,
+    grandfatherCutoffYear,
+    appliedEffectiveYear,
+    reportSubtitle,
+    reportIncludeAppendix,
+  ]);
+  const reportNote = reportBasisNote(reportView);
 
   const policyReducesCost = POLICY_REDUCES_EMPLOYER_COST[forfeiturePolicy];
 
@@ -937,7 +959,7 @@ export default function ScenarioCostComparison() {
   }, [activeWorkspace?.id, selectedScenarioIds, anchorScenarioId, appliedEffectiveYear]);
 
   const handleReportExport = useCallback(async (format: ReportExportFormat) => {
-    const request = reportRequest(selectedScenarioIds, anchorScenarioId, format);
+    const request = reportRequest(selectedScenarioIds, anchorScenarioId, format, reportView);
     if (!activeWorkspace?.id || !request) return;
     setReportBusy(format);
     setExportError(null);
@@ -948,7 +970,7 @@ export default function ScenarioCostComparison() {
     } finally {
       setReportBusy(null);
     }
-  }, [activeWorkspace?.id, selectedScenarioIds, anchorScenarioId]);
+  }, [activeWorkspace?.id, selectedScenarioIds, anchorScenarioId, reportView]);
 
   /** The workbook carries exactly the figures on screen, so wait for them to load. */
   const summaryReady = !loading && costSummary.length > 0
@@ -1461,6 +1483,26 @@ export default function ScenarioCostComparison() {
             busy={reportBusy}
             disabled={selectedScenarioIds.length === 0 || exporting !== null}
           />
+          <div className="space-y-1.5 pt-1">
+            <input
+              type="text"
+              value={reportSubtitle}
+              onChange={(e) => setReportSubtitle(e.target.value)}
+              maxLength={160}
+              placeholder="Optional deck subtitle"
+              aria-label="Optional deck subtitle"
+              className="w-full px-2.5 py-1.5 text-[11px] bg-surface-raised border border-border rounded-md text-ink placeholder:text-ink-subtle focus:ring-1 focus:ring-brand-green outline-none"
+            />
+            <label className="flex items-center gap-1.5 text-[11px] text-ink-muted cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={reportIncludeAppendix}
+                onChange={(e) => setReportIncludeAppendix(e.target.checked)}
+                className="rounded border-border-strong accent-brand-green"
+              />
+              Include detailed appendix slides
+            </label>
+          </div>
           {reportNote && <p className="text-[11px] text-ink-subtle">{reportNote}</p>}
           {exporting === 'xlsx' && (
             <p className="text-[11px] text-ink-subtle">
