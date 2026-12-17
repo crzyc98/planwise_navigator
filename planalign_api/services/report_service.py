@@ -475,14 +475,14 @@ def _apply_view_transforms(
     grandfathered_net = False
     if opts.grandfather_existing and report.is_comparison and report.anchor.available:
         grandfathered_net = _apply_grandfathering(report, storage, workspace_id, opts)
+    if opts.cost_view == "net" and not grandfathered_net:
+        _apply_forfeitures(report, resolved_paths, opts)
     if (
         opts.effective_year is not None
         and report.is_comparison
         and report.anchor.available
     ):
         _apply_effective_year(report, opts.effective_year)
-    if opts.cost_view == "net" and not grandfathered_net:
-        _apply_forfeitures(report, resolved_paths, opts)
 
 
 def _apply_grandfathering(
@@ -565,6 +565,31 @@ def _apply_grandfathering(
     return policy is not None
 
 
+def _recompute_net_totals(scenario: ReportScenario) -> None:
+    """Recompute complete-horizon forfeiture offset and net cost totals."""
+    complete_gross = bool(scenario.years) and all(
+        yr.employer_cost is not None for yr in scenario.years
+    )
+    offset_vals = [
+        yr.forfeiture_offset
+        for yr in scenario.years
+        if yr.forfeiture_offset is not None
+    ]
+    scenario.total_forfeiture_offset = (
+        sum(offset_vals) if complete_gross and offset_vals else None
+    )
+    net_vals = [
+        yr.net_employer_cost
+        for yr in scenario.years
+        if yr.net_employer_cost is not None
+    ]
+    scenario.total_net_employer_cost = (
+        sum(net_vals)
+        if complete_gross and net_vals and len(net_vals) == len(scenario.years)
+        else None
+    )
+
+
 def _store_scenario_forfeitures(
     scenario: ReportScenario, offsets: dict[int, ForfeitureYearOffset]
 ) -> None:
@@ -574,20 +599,7 @@ def _store_scenario_forfeitures(
             continue
         yr.forfeiture_offset = item.forfeiture_offset
         yr.net_employer_cost = item.net_employer_cost
-    offset_vals = [
-        yr.forfeiture_offset
-        for yr in scenario.years
-        if yr.forfeiture_offset is not None
-    ]
-    scenario.total_forfeiture_offset = sum(offset_vals) if offset_vals else None
-    net_vals = [
-        yr.net_employer_cost
-        for yr in scenario.years
-        if yr.net_employer_cost is not None
-    ]
-    scenario.total_net_employer_cost = (
-        sum(net_vals) if net_vals and len(net_vals) == len(scenario.years) else None
-    )
+    _recompute_net_totals(scenario)
 
 
 def _apply_effective_year(report: ScenarioReport, effective_year: int) -> None:
@@ -637,6 +649,7 @@ def _recompute_scenario_totals(scenario: ReportScenario) -> None:
     if not costs or len(costs) != len(scenario.years):
         scenario.total_employer_cost = None
         scenario.total_cost_pct_of_capped_pay = None
+        _recompute_net_totals(scenario)
         return
     total_cost = sum(costs)
     scenario.total_employer_cost = total_cost
@@ -644,6 +657,7 @@ def _recompute_scenario_totals(scenario: ReportScenario) -> None:
     scenario.total_cost_pct_of_capped_pay = (
         round(total_cost / capped * 100.0, 2) if capped > 0 else None
     )
+    _recompute_net_totals(scenario)
 
 
 def _populate_executive_context(

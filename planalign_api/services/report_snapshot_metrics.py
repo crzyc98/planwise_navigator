@@ -271,10 +271,29 @@ def _sub_map(cfg: Mapping[str, Any], key: str) -> Mapping[str, Any]:
     return val if isinstance(val, Mapping) else {}
 
 
+def _pct_or_percent_key(
+    mapping: Mapping[str, Any], decimal_key: str, percent_key: str
+) -> float | None:
+    if mapping.get(decimal_key) is not None:
+        return _as_pct(mapping.get(decimal_key))
+    raw_pct = mapping.get(percent_key)
+    if raw_pct is None or isinstance(raw_pct, bool):
+        return None
+    try:
+        return round(float(raw_pct), 2)
+    except (TypeError, ValueError):
+        return None
+
+
 def _config_assumptions(
     config: Mapping[str, Any] | None,
 ) -> tuple[float | None, float | None, float | None]:
-    """Read workforce growth, pay growth, and termination rate from engine config."""
+    """Read workforce growth, pay growth, and termination rate from engine config.
+
+    Mirrors ``CompensationSettings.normalize_percent_fields`` and
+    ``apply_raise_budget``: when ``raise_budget`` (or ``raise_budget_percent``)
+    is set, it replaces ``merit_budget + cola_rate``.
+    """
     cfg = config or {}
     sim = _sub_map(cfg, "simulation")
     workforce = _sub_map(cfg, "workforce")
@@ -285,16 +304,20 @@ def _config_assumptions(
         if sim.get("target_growth_rate") is not None
         else workforce.get("target_growth_rate")
     )
-    merit = _as_pct(comp.get("merit_budget"))
-    cola = _as_pct(comp.get("cola_rate"))
-    if merit is not None and cola is not None:
-        comp_growth: float | None = round(merit + cola, 2)
-    elif merit is not None:
-        comp_growth = merit
-    elif cola is not None:
-        comp_growth = cola
+    raise_budget = _pct_or_percent_key(comp, "raise_budget", "raise_budget_percent")
+    if raise_budget is not None:
+        comp_growth: float | None = raise_budget
     else:
-        comp_growth = None
+        merit = _pct_or_percent_key(comp, "merit_budget", "merit_budget_percent")
+        cola = _pct_or_percent_key(comp, "cola_rate", "cola_rate_percent")
+        if merit is not None and cola is not None:
+            comp_growth = round(merit + cola, 2)
+        elif merit is not None:
+            comp_growth = merit
+        elif cola is not None:
+            comp_growth = cola
+        else:
+            comp_growth = None
     term_rate = _as_pct(workforce.get("total_termination_rate"))
     return growth, comp_growth, term_rate
 

@@ -251,11 +251,20 @@ def _basis_note(report: ScenarioReport) -> str | None:
         parts.append("all employees follow modeled design")
     if basis.effective_year is not None:
         parts.append(f"alternatives effective {basis.effective_year}")
+    has_forfeiture_slides = any(
+        y.forfeiture_offset is not None
+        for s in report.scenarios
+        if s.available
+        for y in s.years
+    )
     if basis.cost_view == "net" and basis.vesting_schedule_label:
-        parts.append(
-            f"gross employer cost shown; see forfeiture & net impact slides for "
-            f"{basis.vesting_schedule_label}"
-        )
+        if has_forfeiture_slides:
+            parts.append(
+                f"gross employer cost shown; see forfeiture & net impact slides for "
+                f"{basis.vesting_schedule_label}"
+            )
+        else:
+            parts.append("gross employer cost shown (no measurable forfeiture offsets)")
     return "Note: " + "; ".join(parts) + "."
 
 

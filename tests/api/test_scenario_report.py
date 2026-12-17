@@ -824,14 +824,36 @@ def test_modeling_inputs_reads_real_engine_config_keys_and_cohort_predicate() ->
         }
     )
     assert (growth, comp_growth, term_rate) == (3.0, 5.5, 12.0)
+    # raise_budget overrides merit_budget + cola_rate, matching CompensationSettings.
+    assert (
+        _config_assumptions(
+            {
+                "compensation": {
+                    "raise_budget": 0.04,
+                    "merit_budget": 0.035,
+                    "cola_rate": 0.02,
+                }
+            }
+        )[1]
+        == 4.0
+    )
+    assert (
+        _config_assumptions(
+            {"compensation": {"merit_budget_percent": 3.0, "cola_rate_percent": 1.5}}
+        )[1]
+        == 4.5
+    )
     assert _cohort_sql("baseline", 2026) == "employee_hire_date < DATE '2026-01-01'"
     assert _cohort_sql("new_hires", 2026) == "employee_hire_date >= DATE '2026-01-01'"
 
-    # Missing year yields None total_net_employer_cost (never a partial-horizon sum).
+    # Missing year yields None totals (never partial-horizon sums).
     partial = ReportScenario(
         scenario_id="s1",
         name="Alt",
-        years=[ReportYear(year=2025), ReportYear(year=2026)],
+        years=[
+            ReportYear(year=2025, employer_cost=1000.0),
+            ReportYear(year=2026, employer_cost=None),
+        ],
     )
     _store_scenario_forfeitures(
         partial,
@@ -845,3 +867,4 @@ def test_modeling_inputs_reads_real_engine_config_keys_and_cohort_predicate() ->
         },
     )
     assert partial.total_net_employer_cost is None
+    assert partial.total_forfeiture_offset is None

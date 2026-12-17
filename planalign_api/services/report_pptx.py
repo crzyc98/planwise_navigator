@@ -242,10 +242,19 @@ def _lead_basis_line(report: ScenarioReport) -> str | None:
     if basis.cohort != "all":
         tags.append("Existing employees" if basis.cohort == "baseline" else "New hires")
     if basis.cost_view == "net" and basis.vesting_schedule_label:
-        tags.append(
-            f"Net of forfeitures ({basis.vesting_schedule_label}, "
-            f"{basis.forfeiture_policy_label})"
+        has_offsets = any(
+            y.forfeiture_offset is not None
+            for s in report.scenarios
+            if s.available
+            for y in s.years
         )
+        if has_offsets:
+            tags.append(
+                f"Gross summary below; net-of-forfeiture slides use "
+                f"{basis.vesting_schedule_label} ({basis.forfeiture_policy_label})"
+            )
+        else:
+            tags.append("Gross summary (no measurable forfeiture offsets)")
     if basis.grandfather_existing:
         tags.append(
             f"Grandfathered (cutoff {basis.grandfather_cutoff_year})"
