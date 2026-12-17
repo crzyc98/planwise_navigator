@@ -867,14 +867,19 @@ export default function ScenarioCostComparison() {
         const validAnchorId = completedIds.has(savedPrefs.anchorId) ? savedPrefs.anchorId : '';
         // FR-008: an unrecognized/corrupted stored cohort value falls back to 'all'
         // rather than blocking selectedIds/anchorId restoration.
-        setCohort(isValidCohort(savedPrefs.cohort) ? savedPrefs.cohort : 'all');
+        const restoredGrandfather = savedPrefs.grandfatherExisting === true;
+        setCohort(
+          !restoredGrandfather && isValidCohort(savedPrefs.cohort)
+            ? savedPrefs.cohort
+            : 'all'
+        );
         // #444: same tolerance as the cohort — a corrupted value falls back to
         // the default rather than blocking the selection restore.
         const restoredCostView = isValidCostView(savedPrefs.costView) ? savedPrefs.costView : 'gross';
         setCostView(restoredCostView);
         // #791: a later effective year never restores alongside a view it can't combine with.
         setEffectiveYear(
-          savedPrefs.grandfatherExisting === true || restoredCostView === 'net'
+          restoredGrandfather || restoredCostView === 'net'
             ? null
             : restoreEffectiveYear(savedPrefs.effectiveYear)
         );
@@ -883,7 +888,7 @@ export default function ScenarioCostComparison() {
             ? savedPrefs.forfeiturePolicy
             : DEFAULT_FORFEITURE_POLICY
         );
-        setGrandfatherExisting(savedPrefs.grandfatherExisting === true);
+        setGrandfatherExisting(restoredGrandfather);
         setGrandfatherCutoffYear(
           typeof savedPrefs.grandfatherCutoffYear === 'number'
             ? savedPrefs.grandfatherCutoffYear
@@ -1664,7 +1669,11 @@ export default function ScenarioCostComparison() {
                   <input
                     type="checkbox"
                     checked={grandfatherExisting}
-                    onChange={event => setGrandfatherExisting(event.target.checked)}
+                    onChange={event => {
+                      const checked = event.target.checked;
+                      setGrandfatherExisting(checked);
+                      if (checked) setCohort('all');
+                    }}
                     disabled={effectiveYear !== null && !grandfatherExisting}
                     aria-describedby={effectiveYear !== null ? 'grandfather-blocked' : undefined}
                     className="h-4 w-4 rounded border-border text-brand-ink disabled:cursor-not-allowed disabled:opacity-50"

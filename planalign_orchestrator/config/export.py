@@ -556,7 +556,7 @@ def _apply_hire_date_cutoff(
         return
     cutoff_value = dc_plan_dict[src_key]
     if cutoff_value and str(cutoff_value).strip():
-        dbt_vars[tgt_key] = str(cutoff_value)
+        dbt_vars[tgt_key] = str(cutoff_value).strip()
     else:
         dbt_vars[tgt_key] = _REMOVE_KEY
 

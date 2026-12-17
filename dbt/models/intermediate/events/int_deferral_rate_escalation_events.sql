@@ -10,7 +10,10 @@
 {% set esc_mmdd = var('deferral_escalation_effective_mmdd', '01-01') %}
 {% set esc_rate = require_number(var('deferral_escalation_increment', 0.01), 'deferral_escalation_increment') %}
 {% set esc_cap = require_number(var('deferral_escalation_cap', 0.10), 'deferral_escalation_cap') %}
-{% set esc_hire_cutoff = var('deferral_escalation_hire_date_cutoff', none) %}
+{% set esc_hire_cutoff = require_optional_iso_date(
+  var('deferral_escalation_hire_date_cutoff', none),
+  'deferral_escalation_hire_date_cutoff'
+) %}
 {% set require_enrollment = var('deferral_escalation_require_enrollment', true) %}
 {% set first_delay_years = require_number(var('deferral_escalation_first_delay_years', 1), 'deferral_escalation_first_delay_years') %}
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
@@ -100,8 +103,10 @@ active_workforce AS (
         AND w.employment_status = 'active'
         AND w.employee_id IS NOT NULL
     {%- if esc_hire_cutoff is not none %}
-        AND (w.employee_hire_date >= '{{ esc_hire_cutoff }}'::DATE
-          OR {{ prior_reenrollment_aip_member('w.employee_id') }})
+        AND (
+          (w.employee_hire_date IS NOT NULL AND CAST(w.employee_hire_date AS DATE) >= CAST('{{ esc_hire_cutoff }}' AS DATE))
+          OR {{ prior_reenrollment_aip_member('w.employee_id') }}
+        )
     {%- endif %}
 ),
 

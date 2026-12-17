@@ -419,6 +419,15 @@ def render_report(
     report: ScenarioReport, output: Path, fmt: str, template_dir: Path | None = None
 ) -> Path:
     """Render HTML, PDF, or PPTX; optional render dependencies fail explicitly."""
+    if (
+        fmt in ("html", "pdf")
+        and report.view_basis is not None
+        and report.view_basis.cost_view == "net"
+    ):
+        raise ValueError(
+            "Net-of-forfeiture reporting is only supported for PowerPoint "
+            "(pptx) exports; use format=pptx or cost_view=gross."
+        )
     output.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "html":
         output.write_text(render_html(report, template_dir), encoding="utf-8")

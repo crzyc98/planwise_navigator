@@ -88,6 +88,14 @@ def download_scenario_report(
     options: ReportOptions = Depends(_report_options),
     settings: APISettings = Depends(get_settings),
 ) -> FileResponse:
+    if options.cost_view == "net" and format != "pptx":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Net-of-forfeiture reporting is only supported for PowerPoint "
+                "(pptx) exports; use format=pptx or cost_view=gross."
+            ),
+        )
     storage = WorkspaceStorage(settings.workspaces_root)
     try:
         report = build_scenario_report(
