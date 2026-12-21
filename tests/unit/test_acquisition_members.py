@@ -59,7 +59,9 @@ def _workforce(active: int, inactive: int) -> duckdb.DuckDBPyConnection:
         [YEAR, active, active + inactive],
     )
     conn.execute("""CREATE TABLE stg_census_data AS
-        SELECT employee_id, NULL::DECIMAL(5,2) AS scheduled_hours_per_week
+        SELECT employee_id,
+          NULL::DECIMAL(5,2) AS scheduled_hours_per_week,
+          NULL::DOUBLE AS scheduled_annual_hours
         FROM int_baseline_workforce""")
     return conn
 
