@@ -453,3 +453,119 @@ def test_baseline_vs_proposed_arc_eligibility_rules(
             "SELECT SUM(employer_core_amount) FROM fct_workforce_snapshot"
         ).fetchone()[0]
         assert float(p_cost) > float(b_cost)
+
+
+def test_deferred_plan_entry_emits_auto_enrollment_and_midyear_match_prorates(
+    tmp_path: Path,
+    shared_dev_db_signature: tuple[int, str] | None,
+) -> None:
+    """End-to-end regression for H3 (deferred AE event emitted) and H1 (match dollars)."""
+    del shared_dev_db_signature
+    census = _write_hours_census(tmp_path / "census.parquet")
+    raw = yaml.safe_load(CONFIG_YAML.read_text())
+    raw["scenario_id"] = "deferred_ae_and_match_proration"
+    raw["simulation"]["start_year"] = 2025
+    raw["simulation"]["end_year"] = 2026
+    raw["simulation"]["target_growth_rate"] = 0.12
+    raw["setup"]["census_parquet_path"] = str(census)
+    raw.setdefault("eligibility", {})["entry_date_frequency"] = "annual"
+    raw["eligibility"]["waiting_period_days"] = 0
+    ae = raw.setdefault("enrollment", {}).setdefault("auto_enrollment", {})
+    ae["enabled"] = True
+    ae["scope"] = "new_hires_only"
+    ae["default_deferral_rate"] = 0.06
+    ae.setdefault("opt_out_rates", {})["target"] = 0.0
+    raw["employer_match"] = {
+        "enabled": True,
+        "apply_eligibility": True,
+        "status": "tiered",
+        "eligibility": {
+            "minimum_tenure_years": 0,
+            "minimum_hours_annual": 0,
+            "require_active_at_year_end": False,
+            "allow_new_hires": True,
+            "waiting_period_months": 6,
+            "entry_date_frequency": "semi_annual",
+            "prorate_comp_from_entry_date": True,
+        },
+    }
+    yaml_path = tmp_path / "deferred_ae.yaml"
+    yaml_path.write_text(yaml.safe_dump(raw, sort_keys=False))
+    cfg = load_simulation_config(yaml_path, env_overrides=False)
+
+    run = _execute(tmp_path / "deferred_ae.duckdb", census, cfg)
+    require_successful_run(run)
+
+    with duckdb.connect(str(run.database), read_only=True) as conn:
+        # H3: 2025 hires are deferred to Jan 1, 2026 under annual entry; they must get
+        # 0 auto-enrollment events in 2025 and > 0 auto-enrollment events in 2026!
+        ae_2025 = conn.execute("""
+            SELECT COUNT(*)
+            FROM fct_yearly_events
+            WHERE employee_id LIKE 'NH_2025_%'
+              AND simulation_year = 2025
+              AND event_type = 'enrollment'
+              AND event_category = 'auto_enrollment'
+        """).fetchone()[0]
+        ae_2026 = conn.execute("""
+            SELECT COUNT(*)
+            FROM fct_yearly_events
+            WHERE employee_id LIKE 'NH_2025_%'
+              AND simulation_year = 2026
+              AND event_type = 'enrollment'
+              AND event_category = 'auto_enrollment'
+        """).fetchone()[0]
+        assert ae_2025 == 0
+        assert ae_2026 > 0
+
+        # H1: H2-2025 hires enter the plan on 2026-01-01 (auto-enrolled Jan 15) and
+        # enter match on 2026-07-01 (6 mo + semi-annual -> match_entry_proration_factor < 1).
+        # Verify:
+        #   1) We actually have mid-year prorated match recipients in 2026.
+        #   2) Their match-window deferral_rate is NOT double-discounted by the H1/H2 split
+        #      (it equals or exceeds the full-year effective rate from int_employee_contributions).
+        #   3) Their eligible_compensation is strictly below full-year earned pay (prorated to H2).
+        #   4) Their employer_match_amount matches tiered formula (100% up to 3% + 50% on next 2%)
+        #      applied to post-entry eligible_compensation and post-entry deferral_rate.
+        prorated_rows = conn.execute("""
+            SELECT
+              m.employee_id,
+              m.eligible_compensation,
+              ec.total_contribution_base_compensation,
+              m.deferral_rate,
+              ec.effective_annual_deferral_rate,
+              m.employer_match_amount,
+              m.irs_401a17_limit
+            FROM int_employee_match_calculations m
+            JOIN int_employer_eligibility e
+              ON m.employee_id = e.employee_id
+             AND m.simulation_year = e.simulation_year
+            JOIN int_employee_contributions ec
+              ON m.employee_id = ec.employee_id
+             AND m.simulation_year = ec.simulation_year
+            WHERE m.simulation_year = 2026
+              AND e.eligible_for_match = TRUE
+              AND e.match_entry_proration_factor < 1.0
+              AND m.annual_deferrals > 0
+              AND m.eligible_compensation > 0
+              AND m.deferral_rate > 0
+        """).fetchall()
+        assert len(prorated_rows) > 0
+        for (
+            _emp_id,
+            elig_comp,
+            full_comp,
+            match_rate,
+            full_yr_rate,
+            match_amt,
+            irs_cap,
+        ) in prorated_rows:
+            assert float(elig_comp) < float(full_comp)
+            assert float(match_rate) >= float(full_yr_rate) - 1e-4
+            capped_comp = min(float(elig_comp), float(irs_cap))
+            r = float(match_rate)
+            expected_match = round(
+                capped_comp * (min(r, 0.03) + 0.5 * max(0.0, min(r, 0.05) - 0.03)),
+                2,
+            )
+            assert float(match_amt) == pytest.approx(expected_match, abs=0.50)

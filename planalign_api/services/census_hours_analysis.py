@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import duckdb
@@ -106,23 +107,33 @@ def _build_starting_workforce_cte(
         )
         """
 
-    annualize_pay_sql = (
-        "wd.pay"
-        if census_pay_basis == "annual_rate"
-        else f"""CASE
+    if census_pay_basis == "annual_rate":
+        qualifying_pay_sql = "NULL::DOUBLE"
+        annualize_pay_sql = "pay"
+    else:
+        qualifying_pay_sql = f"""CASE
           WHEN wd.pay IS NOT NULL AND wd.pay > 0 AND wd.is_census_hire
            AND wd.days_employed >= {MIN_ANNUALIZATION_DAYS}
           THEN wd.pay * wd.days_in_year / wd.days_employed
-          ELSE wd.pay
         END"""
-    )
+        annualize_pay_sql = """CASE
+          WHEN is_census_hire THEN COALESCE(
+            qualifying_pay,
+            MEDIAN(qualifying_pay) OVER (),
+            pay
+          )
+          ELSE pay
+        END"""
 
     return f"""
     WITH {dedupe_cte},
+    raw_hire_dates AS (
+      SELECT {hire_expr} AS hire_date
+      FROM census
+    ),
     hire_years AS (
       SELECT YEAR(hire_date) AS hire_year, COUNT(*) AS hire_count
-      FROM base
-      WHERE hire_date IS NOT NULL
+      FROM raw_hire_dates
       GROUP BY YEAR(hire_date)
     ),
     census_year AS (
@@ -130,7 +141,8 @@ def _build_starting_workforce_cte(
         (
           SELECT MAX(hire_year)
           FROM hire_years
-          WHERE hire_count >= GREATEST(1, (SELECT COUNT(*) FROM base) * 0.01)
+          WHERE hire_year IS NOT NULL
+            AND hire_count >= GREATEST(1, (SELECT COUNT(*) FROM raw_hire_dates) * 0.01)
         ),
         2024
       ) AS yr
@@ -160,7 +172,7 @@ def _build_starting_workforce_cte(
            AND wd.days_employed >= {MIN_ANNUALIZATION_DAYS}
           THEN LEAST(2080.0, GREATEST(0.0, wd.worked_annual * wd.days_in_year / wd.days_employed))
         END AS qualifying_annual_hours,
-        {annualize_pay_sql} AS annualized_pay
+        {qualifying_pay_sql} AS qualifying_pay
       FROM with_days wd
     ),
     resolved AS (
@@ -176,7 +188,7 @@ def _build_starting_workforce_cte(
           WHEN worked_annual <= 0 THEN NULL::DOUBLE
           ELSE LEAST(2080.0, worked_annual)
         END AS annual_hours,
-        annualized_pay
+        {annualize_pay_sql} AS annualized_pay
       FROM with_qualifying
     )
     """
@@ -292,7 +304,11 @@ def compute_hours_distribution(
     for (band_idx, count, median_hours, median_pay), weight in zip(
         band_rows, weights, strict=True
     ):
-        rep_hours = round(float(median_hours), 1)
+        raw_median = float(median_hours)
+        _band_low, band_high, band_label = HOURS_BANDS[int(band_idx)]
+        rep_hours = round(raw_median, 4)
+        if band_high is not None and rep_hours >= band_high:
+            rep_hours = math.floor(raw_median * 10000.0) / 10000.0
         proportional = round(min(1.0, max(0.01, rep_hours / 2080.0)), 4)
         if ft_median_pay and ft_median_pay > 0 and median_pay is not None:
             empirical = round(min(2.0, max(0.01, float(median_pay) / ft_median_pay)), 4)
@@ -303,7 +319,7 @@ def compute_hours_distribution(
                 "annual_hours": rep_hours,
                 "weight": weight,
                 "count": int(count),
-                "label": HOURS_BANDS[int(band_idx)][2],
+                "label": band_label,
                 "pay_factor": empirical,
                 "empirical_pay_factor": empirical,
                 "proportional_pay_factor": proportional,

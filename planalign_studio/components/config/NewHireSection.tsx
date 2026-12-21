@@ -121,16 +121,26 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
     };
   });
 
+  const useFteCompFitting =
+    formData.scaleNewHirePayByHours && formData.newHireHoursDistribution.length > 0;
+  const showDoubleDiscountWarning =
+    useFteCompFitting && formData.hirePayRatioPercent === null;
+
   const handleMatchCompensation = () => suggest('comp', async () => {
-    const result = await analyzeCompensation(activeWorkspace.id, formData.censusDataPath, compLookbackYears);
+    const result = useFteCompFitting
+      ? await analyzeCompensation(activeWorkspace.id, formData.censusDataPath, compLookbackYears, true)
+      : await analyzeCompensation(activeWorkspace.id, formData.censusDataPath, compLookbackYears);
     const levels = result.has_level_data
       ? result.levels?.map(row => ({ level: row.level, name: row.name, minComp: Math.round(row.min_compensation * compScaleFactor), maxComp: Math.round(row.max_compensation * compScaleFactor) }))
       : result.suggested_levels?.map(row => ({ level: row.level, name: row.name, minComp: Math.round(row.suggested_min * compScaleFactor), maxComp: Math.round(row.suggested_max * compScaleFactor) }));
     if (!levels?.length) throw new Error(result.message || 'No compensation ranges could be derived.');
     const describe = (rows: typeof levels) => rows.map(row => `${row.name}: $${row.minComp.toLocaleString()}–$${row.maxComp.toLocaleString()}`).join('; ');
+    const fteNote = useFteCompFitting
+      ? ' Fitted from full-time employees (>= 1,750 hrs/yr) because hours-based pay scaling is enabled.'
+      : '';
     return {
       update: { jobLevelCompensation: levels }, analysis: result,
-      description: `${result.analysis_type}; ${result.total_employees} employees. Lookback: ${compLookbackYears === 0 ? 'all employees' : `last ${compLookbackYears} years`}; scaling: ${compScaleFactor}×. ${result.message || ''}`,
+      description: `${result.analysis_type}; ${result.total_employees} employees. Lookback: ${compLookbackYears === 0 ? 'all employees' : `last ${compLookbackYears} years`}; scaling: ${compScaleFactor}×.${fteNote} ${result.message || ''}`,
       before: describe(formData.jobLevelCompensation), after: describe(levels),
     };
   });
@@ -336,6 +346,11 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
                 />
                 Scale simulated new-hire compensation by each hours band&apos;s pay factor
               </label>
+              {showDoubleDiscountWarning && (
+                <div role="note" className="p-3 rounded-md bg-warning-surface border border-warning-border text-xs text-warning-ink">
+                  <strong>Avoid double-discounting pay:</strong> Hours-based pay scaling multiplies each job level&apos;s compensation range by the band&apos;s pay factor. Ensure Job Level Compensation Ranges below reflect full-time (2,080 hr/yr) equivalents—re-click &ldquo;Suggest from census&rdquo; below to fit full-time employees only, or enable &ldquo;Use these ranges for existing staff too&rdquo; with a hire pay ratio.
+                </div>
+              )}
               <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-border">
                   <thead className="bg-surface-subtle">
@@ -493,6 +508,11 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
               <span className="text-info-ink ml-1">Select lookback period and click "Suggest from census" to derive ranges from recent hire data.</span>
             )}
           </p>
+          {showDoubleDiscountWarning && (
+            <div role="note" className="mb-4 p-2.5 rounded-md bg-warning-surface border border-warning-border text-xs text-warning-ink">
+              Hours-based new-hire pay scaling is active. Ranges below should represent full-time (2,080 hr/yr) pay; &ldquo;Suggest from census&rdquo; will filter to full-time employees (&ge; 1,750 hrs/yr) so part-time pay is not discounted twice.
+            </div>
+          )}
           <div className="mb-4">
             <label htmlFor="shared-pay-scale" className="flex items-center gap-2 text-sm text-ink">
               <input

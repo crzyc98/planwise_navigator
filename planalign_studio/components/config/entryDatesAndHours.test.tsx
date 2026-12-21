@@ -1,11 +1,32 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { InputField } from './InputField';
 import { numericError } from './NumericInput';
 import { applyResolvedFormData } from './resolvedFormData';
 import { DEFAULT_FORM_DATA } from './constants';
 import { buildConfigPayload } from './buildConfigPayload';
 import { applyConfigEdits } from './configEdits';
+import { EmployerEligibilityEditor } from './DCPlanPanels';
+import { NewHireSection } from './NewHireSection';
+import type { FormData } from './types';
+
+const mockState: { formData: FormData } = { formData: { ...DEFAULT_FORM_DATA } };
+
+vi.mock('./ConfigContext', () => ({
+  useConfigContext: () => ({
+    formData: mockState.formData,
+    setFormData: () => {},
+    handleChange: () => {},
+    inputProps: (name: keyof FormData) => ({
+      name: String(name),
+      value: String(mockState.formData[name] ?? ''),
+      onChange: () => {},
+    }),
+    activeWorkspace: { id: 'ws-1', name: 'Test' },
+    scenarioId: 'sc-1',
+    scenarioLoading: false,
+  }),
+}));
 
 describe('fractional minimum entry age & entry-gate Studio controls', () => {
   it('permits fractional 20.5 and empty clearing for minimum entry age inputs', () => {
@@ -79,5 +100,47 @@ describe('fractional minimum entry age & entry-gate Studio controls', () => {
     expect(dist).toHaveLength(2);
     expect(dist[0]).toMatchObject({ annual_hours: 300, weight: 0 });
     expect(dist[1]).toMatchObject({ annual_hours: 2080, weight: 1, pay_factor: 0.8 });
+  });
+
+  it('shows mid-year entry proration checkbox for immediate entry when an entry gate is set (M10)', () => {
+    mockState.formData = {
+      ...DEFAULT_FORM_DATA,
+      dcCoreEntryDateFrequency: 'immediate',
+      dcCoreWaitingPeriodMonths: 0,
+      dcCoreEntryHoursThreshold: 0,
+      dcCoreMinimumAge: '',
+    };
+    const bareImmediate = renderToStaticMarkup(<EmployerEligibilityEditor kind="Core" config={{}} />);
+    expect(bareImmediate).not.toContain('dcCoreProrateCompFromEntryDate');
+
+    mockState.formData = { ...mockState.formData, dcCoreWaitingPeriodMonths: 6 };
+    const immediateWithWait = renderToStaticMarkup(<EmployerEligibilityEditor kind="Core" config={{}} />);
+    expect(immediateWithWait).toContain('dcCoreProrateCompFromEntryDate');
+
+    mockState.formData = { ...mockState.formData, dcCoreWaitingPeriodMonths: 0, dcCoreMinimumAge: '20.5' };
+    const immediateWithAge = renderToStaticMarkup(<EmployerEligibilityEditor kind="Core" config={{}} />);
+    expect(immediateWithAge).toContain('dcCoreProrateCompFromEntryDate');
+
+    mockState.formData = { ...mockState.formData, dcCoreEntryDateFrequency: 'annual', dcCoreWaitingPeriodMonths: 6 };
+    const annualEntry = renderToStaticMarkup(<EmployerEligibilityEditor kind="Core" config={{}} />);
+    expect(annualEntry).not.toContain('dcCoreProrateCompFromEntryDate');
+  });
+
+  it('warns analysts about double-discounting pay when hours pay scaling is enabled without hirePayRatio (H9)', () => {
+    mockState.formData = {
+      ...DEFAULT_FORM_DATA,
+      newHireHoursDistribution: [
+        { annualHours: 600, weight: 0.3, payFactor: 0.3, label: '600-749 hrs/yr' },
+        { annualHours: 2080, weight: 0.7, payFactor: 1.0, label: '2,000+ hrs/yr' },
+      ],
+      scaleNewHirePayByHours: true,
+      hirePayRatioPercent: null,
+    };
+    const withWarning = renderToStaticMarkup(<NewHireSection />);
+    expect(withWarning).toContain('Avoid double-discounting pay');
+
+    mockState.formData = { ...mockState.formData, scaleNewHirePayByHours: false };
+    const withoutWarning = renderToStaticMarkup(<NewHireSection />);
+    expect(withoutWarning).not.toContain('Avoid double-discounting pay');
   });
 });

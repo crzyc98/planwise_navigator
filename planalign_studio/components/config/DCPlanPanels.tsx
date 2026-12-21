@@ -177,7 +177,12 @@ export function EmployerEligibilityEditor({ kind, config }: { kind: Contribution
       <p className="mt-1 text-xs text-ink-muted">Annual excludes employees whose schedule cannot reach the threshold in 12 months.</p>
     </div>
     <InputField label={`${kind} minimum entry age`} {...inputProps(`${prefix}MinimumAge`)} type="number" step="0.5" integer={false} allowEmpty suffix="Years" helper="Optional minimum age prior to entry (e.g. 20.5). Leave blank for no age gate." min={0} max={65} />
-    {(['monthly', 'quarterly', 'semi_annual'] as const).includes(formData[`${prefix}EntryDateFrequency`] as 'monthly' | 'quarterly' | 'semi_annual') && (
+    {((['monthly', 'quarterly', 'semi_annual'] as const).includes(formData[`${prefix}EntryDateFrequency`] as 'monthly' | 'quarterly' | 'semi_annual') ||
+      (formData[`${prefix}EntryDateFrequency`] === 'immediate' && (
+        Number(formData[`${prefix}WaitingPeriodMonths`]) > 0 ||
+        Number(formData[`${prefix}EntryHoursThreshold`]) > 0 ||
+        String(formData[`${prefix}MinimumAge`] ?? '').trim() !== ''
+      ))) && (
       <div className="sm:col-span-6">
         <label htmlFor={`${prefix}ProrateCompFromEntryDate`} className="flex items-center gap-2 text-sm text-ink-muted">
           <input id={`${prefix}ProrateCompFromEntryDate`} name={`${prefix}ProrateCompFromEntryDate`} type="checkbox" checked={formData[`${prefix}ProrateCompFromEntryDate`]} onChange={handleChange} className="h-4 w-4 shrink-0 text-brand-ink rounded" />

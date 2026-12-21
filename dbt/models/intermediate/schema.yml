@@ -140,13 +140,13 @@ models:
               arguments:
                 values: ['active', 'terminated']
       - name: annual_hours_worked
-        description: Annual hours worked (2080 for active, 0 for terminated)
+        description: Annual hours worked (prorated by scheduled hours and employment days, up to 3120)
         data_tests:
           - not_null
           - dbt_utils.accepted_range:
               arguments:
                 min_value: 0
-                max_value: 3000
+                max_value: 3120
       - name: eligible_for_contributions
         description: Combined eligibility flag for employer contributions
         data_tests:

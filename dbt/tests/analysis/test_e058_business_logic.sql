@@ -58,6 +58,8 @@ eligible_without_match AS (
         AND m.simulation_year = e.simulation_year
     WHERE e.eligible_for_match = TRUE
         AND m.annual_deferrals > 0
+        AND m.eligible_compensation > 0
+        AND m.deferral_rate > 0
         AND m.employer_match_amount = 0
         AND m.match_status != 'no_deferrals'
         AND m.simulation_year = {{ simulation_year }}

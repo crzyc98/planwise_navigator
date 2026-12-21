@@ -430,7 +430,7 @@ def analyze_hours_distribution(
     service = get_file_service()
     pay_basis = "earnings"
     try:
-        storage = WorkspaceStorage(get_settings().workspaces_dir)
+        storage = get_workspace_storage()
         workspace = storage.get_workspace(workspace_id)
         if workspace is not None:
             setup = workspace.base_config.get("setup", {})
@@ -564,6 +564,7 @@ def analyze_compensation_by_level(
             workspace_id=workspace_id,
             file_path=request.file_path,
             lookback_years=request.lookback_years,
+            full_time_only=request.full_time_only,
         )
         return CompensationByLevelResponse(**result)
     except SQLSecurityError as e:

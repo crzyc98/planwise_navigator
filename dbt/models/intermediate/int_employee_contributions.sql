@@ -212,6 +212,9 @@ workforce_proration AS (
         workforce.prorated_annual_compensation,
         GREATEST(workforce.employee_hire_date::DATE, '{{ simulation_year }}-01-01'::DATE)
           AS employment_start_date,
+        LEAST(COALESCE(workforce.termination_date::DATE, '{{ simulation_year }}-12-31'::DATE),
+              '{{ simulation_year }}-12-31'::DATE)
+          AS employment_end_date,
         GREATEST(0, DATEDIFF(
             'day',
             GREATEST(workforce.employee_hire_date::DATE, '{{ simulation_year }}-01-01'::DATE),
@@ -239,6 +242,8 @@ workforce_windowed AS (
         (eo.enroll_date IS NOT NULL
             AND eo.opt_out_date IS NOT NULL
             AND eo.opt_out_date >= eo.enroll_date) AS is_same_year_enroll_optout,
+        eo.enroll_date,
+        eo.opt_out_date,
         eo.enrollment_window_deferral_rate,
         -- Active-enrollment days, bounded by termination / year-end (FR-003, FR-007)
         CASE
@@ -301,9 +306,46 @@ time_weighted_rates AS (
   GROUP BY employee_id, plan_design_id
 ),
 
+rate_segment_windows AS (
+  SELECT
+    rs.employee_id,
+    rs.plan_design_id,
+    0 AS seg_order,
+    wf.employment_start_date AS s,
+    CAST(wf.employment_start_date + INTERVAL (rs.start_day - 1) DAY AS DATE) AS e,
+    rs.starting_rate::DOUBLE AS rate
+  FROM rate_segments rs
+  JOIN workforce_windowed wf
+    ON rs.employee_id = wf.employee_id AND rs.plan_design_id = wf.plan_design_id
+  WHERE rs.change_number = 1 AND rs.start_day > 0
+  UNION ALL
+  SELECT
+    rs.employee_id,
+    rs.plan_design_id,
+    rs.change_number AS seg_order,
+    CAST(wf.employment_start_date + INTERVAL (rs.start_day) DAY AS DATE) AS s,
+    CAST(wf.employment_start_date + INTERVAL (COALESCE(rs.next_day, rs.days_employed_in_year) - 1) DAY AS DATE) AS e,
+    rs.segment_rate::DOUBLE AS rate
+  FROM rate_segments rs
+  JOIN workforce_windowed wf
+    ON rs.employee_id = wf.employee_id AND rs.plan_design_id = wf.plan_design_id
+  WHERE COALESCE(rs.next_day, rs.days_employed_in_year) > rs.start_day
+),
+
+rate_period_lists AS (
+  SELECT
+    employee_id,
+    plan_design_id,
+    LIST({'s': s, 'e': e, 'rate': rate} ORDER BY seg_order) AS rate_periods
+  FROM rate_segment_windows
+  GROUP BY employee_id, plan_design_id
+),
+
 contribution_inputs AS (
     SELECT
-        *,
+        workforce_windowed.*,
+        tw.effective_rate,
+        rpl.rate_periods,
         -- Catch-up eligibility is based on age attained by calendar-year end.
         COALESCE({{ simulation_year }} - YEAR(employee_birth_date), current_age)
           AS contribution_limit_age,
@@ -327,6 +369,7 @@ contribution_inputs AS (
         END AS contribution_window_category
     FROM workforce_windowed
     LEFT JOIN time_weighted_rates tw USING (employee_id, plan_design_id)
+    LEFT JOIN rate_period_lists rpl USING (employee_id, plan_design_id)
 ),
 
 
@@ -345,6 +388,12 @@ employee_contributions AS (
         ci.effective_deferral_rate AS final_deferral_rate,
         ci.active_enrollment_days,
         ci.contribution_window_category,
+        ci.employment_start_date,
+        ci.employment_end_date,
+        ci.is_same_year_enroll_optout,
+        ci.enroll_date,
+        ci.opt_out_date,
+        ci.rate_periods,
 
         -- Calculate requested contribution amount (before IRS limits)
         ci.contribution_base_compensation * ci.effective_deferral_rate AS requested_contribution_amount,
@@ -444,6 +493,12 @@ final_contributions AS (
         -- Feature 101: active-enrollment-window audit fields
         active_enrollment_days,
         contribution_window_category,
+        employment_start_date,
+        employment_end_date,
+        is_same_year_enroll_optout,
+        enroll_date,
+        opt_out_date,
+        rate_periods,
         contribution_quality_flag,
         -- Temporary compatibility alias for downstream tools/scripts
         -- DEPRECATE after 2025-09-30

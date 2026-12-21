@@ -6,6 +6,7 @@ E073: Config Module Refactoring - export module.
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 from types import SimpleNamespace
 import typing
@@ -936,13 +937,16 @@ def _export_entry_gate_fields(
     if (
         age_key in source
         and source[age_key] is not None
-        and str(source[age_key]).strip() != ""
+        and (not isinstance(source[age_key], str) or source[age_key].strip() != "")
     ):
         raw_age = source[age_key]
-        if isinstance(raw_age, bool):
+        if isinstance(raw_age, bool) or not isinstance(raw_age, (int, float, str)):
             raise ValueError(f"{age_key} must be a number between 0 and 65")
-        age = float(raw_age)
-        if not 0.0 <= age <= 65.0:
+        try:
+            age = float(raw_age)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{age_key} must be a number between 0 and 65") from exc
+        if not math.isfinite(age) or not 0.0 <= age <= 65.0:
             raise ValueError(f"{age_key} must be between 0 and 65")
         target["minimum_age"] = age
 

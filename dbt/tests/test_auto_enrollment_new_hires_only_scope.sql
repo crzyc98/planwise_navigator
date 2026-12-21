@@ -31,9 +31,13 @@ INNER JOIN {{ ref('int_plan_design_assignment_accumulator') }} assignment
 INNER JOIN parameter_rows parameters
   ON assignment.plan_design_id = parameters.plan_design_id
 INNER JOIN hires ON ee.employee_id = hires.employee_id
+LEFT JOIN {{ ref('int_plan_eligibility_determination') }} elig
+  ON ee.employee_id = elig.employee_id
+  AND ee.scenario_id = elig.scenario_id
+  AND ee.simulation_year = elig.simulation_year
 WHERE ee.event_category = 'auto_enrollment'
   AND ee.scenario_id = '{{ var("scenario_id", "default") }}'
   AND ee.simulation_year = {{ var('simulation_year') }}
   AND parameters.auto_enrollment_scope = 'new_hires_only'
-  AND NOT {{ is_eligible_for_auto_enrollment_scope('hires.employee_hire_date', 'ee.simulation_year', 'parameters.auto_enrollment_scope') }}
+  AND NOT {{ is_eligible_for_auto_enrollment_scope('hires.employee_hire_date', 'ee.simulation_year', 'parameters.auto_enrollment_scope', 'elig.plan_eligibility_date') }}
   AND NOT {{ is_reenrollment_sweep_year('ee.simulation_year', 'parameters.reenrollment_sweep_enabled', 'parameters.reenrollment_sweep_interval_years', 'parameters.reenrollment_sweep_first_year') }}

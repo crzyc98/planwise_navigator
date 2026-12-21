@@ -5147,6 +5147,12 @@ export interface components {
              */
             file_path: string;
             /**
+             * Full Time Only
+             * @description Restrict compensation ranges to full-time employees (>= 1,750 annual hours) to avoid double-discounting when hours-based pay scaling is enabled.
+             * @default false
+             */
+            full_time_only?: boolean;
+            /**
              * Lookback Years
              * @description Number of years to look back for recent hires (0 = all employees). Default: 4 years
              * @default 4

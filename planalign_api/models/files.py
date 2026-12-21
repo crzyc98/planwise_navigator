@@ -147,6 +147,10 @@ class CompensationAnalysisRequest(APIModel):
         le=20,
         description="Number of years to look back for recent hires (0 = all employees). Default: 4 years",
     )
+    full_time_only: bool = Field(
+        default=False,
+        description="Restrict compensation ranges to full-time employees (>= 1,750 annual hours) to avoid double-discounting when hours-based pay scaling is enabled.",
+    )
 
 
 class MinimumWagePreviewRequest(APIModel):

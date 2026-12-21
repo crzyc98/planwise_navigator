@@ -92,3 +92,86 @@ def test_hours_distribution_absent_when_no_hours_columns() -> None:
     assert result["column_present"] is False
     assert result["hours_source"] == "none"
     assert result["distribution"] == []
+
+
+def test_hours_distribution_infers_census_year_from_raw_rows_and_preserves_precision() -> (
+    None
+):
+    # H8: Active Jul 2023 hire (550 hrs) + terminated 2024 hire -> census_year = 2024,
+    #     so active Jul 2023 hire is NOT annualized to 1,091 hrs.
+    # M8: 599.99-hr employee in 500-599 band must stay < 600.0 (not round up to 600.0).
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("""
+            CREATE TABLE census AS
+            SELECT * FROM (VALUES
+              ('E_JUL23', DATE '2023-07-01', NULL::DATE, TRUE, 15000.0, 550.0),
+              ('E_59999', DATE '2020-01-01', NULL::DATE, TRUE, 18000.0, 599.99),
+              ('E_TERM24', DATE '2024-02-01', DATE '2024-08-01', FALSE, 40000.0, 1200.0),
+              ('E_FT', DATE '2020-01-01', NULL::DATE, TRUE, 60000.0, 2080.0)
+            ) t(employee_id, employee_hire_date, employee_termination_date, active,
+                employee_gross_compensation, hours_worked)
+        """)
+        cols = [r[0] for r in conn.execute("DESCRIBE census").fetchall()]
+        result = compute_hours_distribution(conn, cols)
+
+    by_label = {b["label"]: b for b in result["distribution"]}
+    assert "500-599 hrs/yr" in by_label
+    assert by_label["500-599 hrs/yr"]["count"] == 2
+    assert by_label["500-599 hrs/yr"]["annual_hours"] < 600.0
+    assert "1,000-1,499 hrs/yr" not in by_label
+
+    # M8 solo 599.99 employee in 500-599 band must remain strictly below 600.0.
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("""
+            CREATE TABLE census AS
+            SELECT * FROM (VALUES
+              ('E_59999', DATE '2020-01-01', NULL::DATE, TRUE, 18000.0, 599.99),
+              ('E_FT', DATE '2020-01-01', NULL::DATE, TRUE, 60000.0, 2080.0)
+            ) t(employee_id, employee_hire_date, employee_termination_date, active,
+                employee_gross_compensation, hours_worked)
+        """)
+        cols = [r[0] for r in conn.execute("DESCRIBE census").fetchall()]
+        solo = compute_hours_distribution(conn, cols)
+    solo_band = next(b for b in solo["distribution"] if b["label"] == "500-599 hrs/yr")
+    assert solo_band["annual_hours"] == pytest.approx(599.99)
+    assert solo_band["annual_hours"] < 600.0
+
+
+def test_analyze_compensation_full_time_only_avoids_part_time_discount(
+    tmp_path,
+) -> None:
+    # H9: full_time_only=True restricts census compensation ranges to >= 1,750 hrs/yr.
+    from planalign_api.services.file_service import FileService
+
+    ws_id = "ws_fte_test"
+    ws_dir = tmp_path / ws_id / "data"
+    ws_dir.mkdir(parents=True)
+    parquet_path = ws_dir / "census.parquet"
+
+    rows = [
+        (f"FT_{i}", "2020-01-01", 1, 60000.0 + i * 1000.0, 2080.0) for i in range(15)
+    ] + [(f"PT_{i}", "2020-01-01", 1, 12000.0 + i * 500.0, 500.0) for i in range(15)]
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("""
+            CREATE TABLE census (
+              employee_id VARCHAR,
+              employee_hire_date DATE,
+              job_level INTEGER,
+              employee_gross_compensation DOUBLE,
+              hours_worked DOUBLE
+            )
+        """)
+        conn.executemany("INSERT INTO census VALUES (?, ?, ?, ?, ?)", rows)
+        conn.execute(f"COPY census TO '{parquet_path}' (FORMAT PARQUET)")
+
+    svc = FileService(tmp_path)
+    mixed = svc.analyze_compensation_by_level(
+        ws_id, "data/census.parquet", lookback_years=0, full_time_only=False
+    )
+    fte = svc.analyze_compensation_by_level(
+        ws_id, "data/census.parquet", lookback_years=0, full_time_only=True
+    )
+    assert mixed["total_employees"] == 30
+    assert fte["total_employees"] == 15
+    assert fte["levels"][0]["min_compensation"] >= 60000.0
+    assert mixed["levels"][0]["min_compensation"] < 30000.0

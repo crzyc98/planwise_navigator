@@ -274,10 +274,9 @@ entry_qualification AS (
                      AND ({{ 'FALSE' if core_entry_hours_period == 'cumulative' else 'TRUE' }} = FALSE OR hc.full_year_hours >= {{ core_entry_hours_threshold }})
                     THEN LEAST(
                         MAKE_DATE(hc.census_year, 12, 31),
-                        CAST(
-                            CAST(hc.employee_hire_date AS DATE)
-                            + INTERVAL (CAST(CEIL({{ core_entry_hours_threshold }} / (hc.full_year_hours / DATEDIFF('day', MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)), 1, 1), MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)) + 1, 1, 1))::DOUBLE)) AS INTEGER)) DAY
-                            AS DATE
+                        COALESCE(
+                            {{ hours_qualification_date('hc.employee_hire_date', 'hc.full_year_hours', core_entry_hours_threshold) }},
+                            MAKE_DATE(hc.census_year, 12, 31)
                         )
                     )
                     ELSE MAKE_DATE(hc.census_year, 12, 31)
@@ -286,11 +285,7 @@ entry_qualification AS (
             {% if core_entry_hours_period == 'annual' %}
             WHEN (hc.full_year_hours + 1e-9) < {{ core_entry_hours_threshold }} THEN NULL::DATE
             {% endif %}
-            ELSE CAST(
-                CAST(hc.employee_hire_date AS DATE)
-                + INTERVAL (CAST(CEIL({{ core_entry_hours_threshold }} / (hc.full_year_hours / DATEDIFF('day', MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)), 1, 1), MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)) + 1, 1, 1))::DOUBLE)) AS INTEGER)) DAY
-                AS DATE
-            )
+            ELSE {{ hours_qualification_date('hc.employee_hire_date', 'hc.full_year_hours', core_entry_hours_threshold) }}
             {% else %}
             ELSE CAST(hc.employee_hire_date AS DATE)
             {% endif %}
@@ -328,10 +323,9 @@ entry_qualification AS (
                      AND ({{ 'FALSE' if match_entry_hours_period == 'cumulative' else 'TRUE' }} = FALSE OR hc.full_year_hours >= {{ match_entry_hours_threshold }})
                     THEN LEAST(
                         MAKE_DATE(hc.census_year, 12, 31),
-                        CAST(
-                            CAST(hc.employee_hire_date AS DATE)
-                            + INTERVAL (CAST(CEIL({{ match_entry_hours_threshold }} / (hc.full_year_hours / DATEDIFF('day', MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)), 1, 1), MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)) + 1, 1, 1))::DOUBLE)) AS INTEGER)) DAY
-                            AS DATE
+                        COALESCE(
+                            {{ hours_qualification_date('hc.employee_hire_date', 'hc.full_year_hours', match_entry_hours_threshold) }},
+                            MAKE_DATE(hc.census_year, 12, 31)
                         )
                     )
                     ELSE MAKE_DATE(hc.census_year, 12, 31)
@@ -340,11 +334,7 @@ entry_qualification AS (
             {% if match_entry_hours_period == 'annual' %}
             WHEN (hc.full_year_hours + 1e-9) < {{ match_entry_hours_threshold }} THEN NULL::DATE
             {% endif %}
-            ELSE CAST(
-                CAST(hc.employee_hire_date AS DATE)
-                + INTERVAL (CAST(CEIL({{ match_entry_hours_threshold }} / (hc.full_year_hours / DATEDIFF('day', MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)), 1, 1), MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)) + 1, 1, 1))::DOUBLE)) AS INTEGER)) DAY
-                AS DATE
-            )
+            ELSE {{ hours_qualification_date('hc.employee_hire_date', 'hc.full_year_hours', match_entry_hours_threshold) }}
             {% else %}
             ELSE CAST(hc.employee_hire_date AS DATE)
             {% endif %}

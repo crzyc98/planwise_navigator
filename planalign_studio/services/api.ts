@@ -1214,14 +1214,22 @@ export type CompensationAnalysis = Schemas['CompensationByLevelResponse'];
 export async function analyzeCompensation(
   workspaceId: string,
   filePath: string,
-  lookbackYears: number = 4
+  lookbackYears: number = 4,
+  fullTimeOnly: boolean = false
 ): Promise<CompensationAnalysis> {
+  const payload: Record<string, unknown> = {
+    file_path: filePath,
+    lookback_years: lookbackYears,
+  };
+  if (fullTimeOnly) {
+    payload.full_time_only = true;
+  }
   const response = await fetchWithAuth(
     `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-compensation-by-level`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file_path: filePath, lookback_years: lookbackYears }),
+      body: JSON.stringify(payload),
     }
   );
   return handleResponse<CompensationAnalysis>(response);

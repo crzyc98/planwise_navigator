@@ -198,7 +198,7 @@ eligible_for_enrollment AS (
       WHEN {{ is_reenrollment_sweep_candidate('aw', 'pe') }} THEN true
       WHEN aw.auto_enrollment_scope = 'all_eligible_employees' THEN true
       WHEN aw.auto_enrollment_scope = 'new_hires_only'
-           AND ({{ is_eligible_for_auto_enrollment_scope('aw.employee_hire_date', 'aw.simulation_year', 'aw.auto_enrollment_scope') }})
+           AND ({{ is_eligible_for_auto_enrollment_scope('aw.employee_hire_date', 'aw.simulation_year', 'aw.auto_enrollment_scope', 'aw.plan_eligibility_date') }})
         THEN true
       ELSE false
     END AS is_auto_enrollment_row,

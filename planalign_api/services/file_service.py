@@ -1598,7 +1598,12 @@ class FileService:
             conn.close()
 
     def analyze_compensation_by_level(
-        self, workspace_id: str, file_path: str, lookback_years: int = 4
+        self,
+        workspace_id: str,
+        file_path: str,
+        lookback_years: int = 4,
+        *,
+        full_time_only: bool = False,
     ) -> Dict:
         """
         Analyze compensation ranges from census data.
@@ -1795,6 +1800,59 @@ class FileService:
             conn.execute(
                 "DELETE FROM census WHERE _compensation <= 0 OR _compensation >= 2000000"
             )
+
+            # Optionally restrict to full-time employees (>= 1,750 annual hours)
+            # so ranges are FTE-normalized when hours-based pay scaling is enabled.
+            if full_time_only:
+                sched_col = next(
+                    (
+                        validate_column_name_from_set(
+                            c,
+                            set(CENSUS_SCHEDULED_HOURS_COLUMNS),
+                            "scheduled hours column",
+                        )
+                        for c in CENSUS_SCHEDULED_HOURS_COLUMNS
+                        if c in columns
+                    ),
+                    None,
+                )
+                worked_col = next(
+                    (
+                        validate_column_name_from_set(
+                            c,
+                            set(CENSUS_HOURS_WORKED_COLUMNS),
+                            "hours worked column",
+                        )
+                        for c in CENSUS_HOURS_WORKED_COLUMNS
+                        if c in columns
+                    ),
+                    None,
+                )
+                ft_pred: Optional[str] = None
+                if sched_col:
+                    ft_pred = f"(TRY_CAST({sched_col} AS DOUBLE) IS NULL OR TRY_CAST({sched_col} AS DOUBLE) * 52.0 >= 1750.0)"
+                elif worked_col:
+                    worked_expr = (
+                        f"CASE WHEN _days_worked < 365 AND _days_worked >= 30 "
+                        f"THEN LEAST(2080.0, TRY_CAST({worked_col} AS DOUBLE) * 365.0 / _days_worked) "
+                        f"ELSE TRY_CAST({worked_col} AS DOUBLE) END"
+                        if annualized
+                        else f"TRY_CAST({worked_col} AS DOUBLE)"
+                    )
+                    ft_pred = f"(TRY_CAST({worked_col} AS DOUBLE) IS NULL OR TRY_CAST({worked_col} AS DOUBLE) <= 0 OR ({worked_expr}) >= 1750.0)"
+
+                if ft_pred:
+                    ft_count = _fetchone_scalar(
+                        conn.execute(f"SELECT COUNT(*) FROM census WHERE {ft_pred}")
+                    )
+                    if ft_count and ft_count >= 10:
+                        conn.execute(f"DELETE FROM census WHERE NOT ({ft_pred})")
+                        suffix_note = "full-time only (>= 1,750 hrs/yr)"
+                        lookback_description = (
+                            f"{lookback_description}; {suffix_note}"
+                            if lookback_description
+                            else f"All employees ({suffix_note})"
+                        )
 
             total_count = _fetchone_scalar(conn.execute("SELECT COUNT(*) FROM census"))
             if total_count == 0:
