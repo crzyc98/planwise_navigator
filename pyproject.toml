@@ -14,7 +14,7 @@ dependencies = [
     # rationale and SECURITY.md for the advisories this clears.
     "duckdb==2.0.1",
     "dbt-core==1.12.8",
-    "dbt-duckdb==1.11.1",
+    "dbt-duckdb==1.12.0",
     "pydantic==2.14.4",
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0.0",
