@@ -1162,13 +1162,25 @@ def _validate_eligibility_block(
     for field in _ELIGIBILITY_BOOL_FIELDS:
         if field in eligibility and not isinstance(eligibility[field], bool):
             problems.append(_problem(f"{prefix}.{field}", "must be a boolean"))
+    int_max: dict[str, int] = {
+        "waiting_period_months": 120,
+        "entry_hours_threshold": 3120,
+    }
     for field in _ELIGIBILITY_INT_FIELDS:
-        if field in eligibility and (
-            not _is_whole_number(eligibility[field]) or eligibility[field] < 0
-        ):
-            problems.append(
-                _problem(f"{prefix}.{field}", "must be a non-negative integer")
-            )
+        if field in eligibility:
+            val = eligibility[field]
+            max_bound = int_max.get(field)
+            if not _is_whole_number(val) or val < 0:
+                problems.append(
+                    _problem(f"{prefix}.{field}", "must be a non-negative integer")
+                )
+            elif max_bound is not None and val > max_bound:
+                problems.append(
+                    _problem(
+                        f"{prefix}.{field}",
+                        f"must be an integer between 0 and {max_bound}",
+                    )
+                )
     if "hired_on_or_after" in eligibility:
         date_err = _date_problem(eligibility["hired_on_or_after"])
         if date_err:

@@ -28,6 +28,7 @@ employee_candidates AS (
   SELECT
     employee_id,
     employee_ssn,
+    CAST(employee_birth_date AS DATE) AS employee_birth_date,
     employee_hire_date::DATE AS employee_hire_date,
     current_age,
     current_tenure,
@@ -47,6 +48,7 @@ employee_candidates AS (
   SELECT
     employee_id,
     employee_ssn,
+    CAST('{{ simulation_year }}-01-01' AS DATE) - INTERVAL (COALESCE(employee_age, 21) * 365) DAY AS employee_birth_date,
     effective_date::DATE AS employee_hire_date,
     employee_age AS current_age,
     -- 0 for organic hires; acquired members carry their credited service
@@ -112,23 +114,36 @@ eligibility_dates AS (
     CAST(
       employee.employee_hire_date + INTERVAL (employee.waiting_period_days) DAY
       AS DATE
-    ) AS raw_eligibility_date,
-    {{ next_entry_date(
-      'CAST(employee.employee_hire_date + INTERVAL (employee.waiting_period_days) DAY AS DATE)',
-      'employee.entry_date_frequency'
-    ) }} AS plan_eligibility_date
+    ) AS raw_service_date,
+    CASE
+      WHEN {{ minimum_age }} > 0
+       AND employee.employee_birth_date IS NOT NULL
+       AND employee.current_age < {{ minimum_age }}
+      THEN CAST(employee.employee_birth_date + INTERVAL ({{ minimum_age }} * 12) MONTH AS DATE)
+      ELSE CAST(employee.employee_hire_date + INTERVAL (employee.waiting_period_days) DAY AS DATE)
+    END AS raw_age_date
   FROM employee_waiting_periods employee
+),
+
+eligibility_snapped AS (
+  SELECT
+    ed.*,
+    {{ next_entry_date(
+      'GREATEST(ed.raw_service_date, ed.raw_age_date)',
+      'ed.entry_date_frequency'
+    ) }} AS plan_eligibility_date
+  FROM eligibility_dates ed
 ),
 
 eligibility_calculation AS (
   SELECT
-    ed.*,
-    ed.current_age >= ed.minimum_age AS meets_age_requirement,
+    es.*,
+    es.current_age >= es.minimum_age AS meets_age_requirement,
     CASE
-      WHEN ed.waiting_period_days = 0 AND ed.entry_date_frequency = 'immediate' THEN TRUE
-      ELSE ed.plan_eligibility_date <= MAKE_DATE(ed.simulation_year::INTEGER, 12, 31)
+      WHEN es.waiting_period_days = 0 AND es.entry_date_frequency = 'immediate' THEN TRUE
+      ELSE es.plan_eligibility_date <= MAKE_DATE(es.simulation_year::INTEGER, 12, 31)
     END AS meets_tenure_requirement
-  FROM eligibility_dates ed
+  FROM eligibility_snapped es
 )
 
 SELECT

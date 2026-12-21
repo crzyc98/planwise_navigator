@@ -135,13 +135,13 @@
     {% endif %}
 {% endfor %}
 {% if hours_credited %}
-    {% set meets_match_hours = '(annual_hours_worked >= ' ~ match_minimum_hours ~ ' OR join_year_hours_credited)' %}
-    {% set meets_core_hours = '(annual_hours_worked >= ' ~ core_minimum_hours ~ ' OR join_year_hours_credited)' %}
-    {% set meets_simple_hours = '(annual_hours_worked >= 1000 OR join_year_hours_credited)' %}
+    {% set meets_match_hours = '(annual_hours_worked_int >= ' ~ match_minimum_hours ~ ' OR join_year_hours_credited)' %}
+    {% set meets_core_hours = '(annual_hours_worked_int >= ' ~ core_minimum_hours ~ ' OR join_year_hours_credited)' %}
+    {% set meets_simple_hours = '(annual_hours_worked_int >= 1000 OR join_year_hours_credited)' %}
 {% else %}
-    {% set meets_match_hours = 'annual_hours_worked >= ' ~ match_minimum_hours %}
-    {% set meets_core_hours = 'annual_hours_worked >= ' ~ core_minimum_hours %}
-    {% set meets_simple_hours = 'annual_hours_worked >= 1000' %}
+    {% set meets_match_hours = 'annual_hours_worked_int >= ' ~ match_minimum_hours %}
+    {% set meets_core_hours = 'annual_hours_worked_int >= ' ~ core_minimum_hours %}
+    {% set meets_simple_hours = 'annual_hours_worked_int >= 1000' %}
 {% endif %}
 
 -- Eligibility consumes canonical end-of-year workforce state. It no longer
@@ -161,6 +161,12 @@ WITH hours_calculation AS (
     workforce.detailed_status_code = 'experienced_termination'
         AS has_experienced_termination,
     workforce.scheduled_hours_per_week,
+    COALESCE(
+        workforce.scheduled_annual_hours,
+        COALESCE(CAST(workforce.scheduled_hours_per_week AS DOUBLE), 40.0) * 52.0
+    ) AS full_year_hours,
+    workforce.census_hours_worked,
+    workforce.census_year,
 
     -- Identify new hires within the simulation year
     EXTRACT(YEAR FROM workforce.employee_hire_date) = {{ simulation_year }}
@@ -178,7 +184,8 @@ WITH hours_calculation AS (
     FALSE AS join_year_hours_credited,
     {% endif %}
 
-    -- Calculate prorated annual hours based on actual employment period
+    -- Calculate prorated annual hours based on actual employment period using
+    -- full-precision annualized hours and exact simulation-year calendar days.
     CASE
         WHEN EXTRACT(YEAR FROM workforce.employee_hire_date) = {{ simulation_year }}
              AND (
@@ -190,7 +197,12 @@ WITH hours_calculation AS (
                     workforce.employee_hire_date::DATE,
                     '{{ simulation_year }}-12-31'::DATE
                 ) + 1
-            ) * (COALESCE(workforce.scheduled_hours_per_week, 40.0) * 52.0 / 365.0)
+            ) * (
+                COALESCE(
+                    workforce.scheduled_annual_hours,
+                    COALESCE(CAST(workforce.scheduled_hours_per_week AS DOUBLE), 40.0) * 52.0
+                ) / DATEDIFF('day', MAKE_DATE({{ simulation_year }}, 1, 1), MAKE_DATE({{ simulation_year }} + 1, 1, 1))::DOUBLE
+            )
 
         WHEN workforce.termination_date IS NOT NULL
              AND workforce.termination_date::DATE <= '{{ simulation_year }}-12-31'::DATE THEN
@@ -202,9 +214,17 @@ WITH hours_calculation AS (
                     ),
                     workforce.termination_date::DATE
                 ) + 1
-            ) * (COALESCE(workforce.scheduled_hours_per_week, 40.0) * 52.0 / 365.0)
+            ) * (
+                COALESCE(
+                    workforce.scheduled_annual_hours,
+                    COALESCE(CAST(workforce.scheduled_hours_per_week AS DOUBLE), 40.0) * 52.0
+                ) / DATEDIFF('day', MAKE_DATE({{ simulation_year }}, 1, 1), MAKE_DATE({{ simulation_year }} + 1, 1, 1))::DOUBLE
+            )
 
-        ELSE COALESCE(workforce.scheduled_hours_per_week, 40.0) * 52.0
+        ELSE COALESCE(
+            workforce.scheduled_annual_hours,
+            COALESCE(CAST(workforce.scheduled_hours_per_week AS DOUBLE), 40.0) * 52.0
+        )
     END AS annual_hours_worked
 FROM {{ ref('int_workforce_state_accumulator') }} workforce
 WHERE workforce.scenario_id = '{{ scenario_id }}'
@@ -215,6 +235,9 @@ WHERE workforce.scenario_id = '{{ scenario_id }}'
 entry_qualification AS (
     SELECT
         hc.*,
+        -- Authoritative integer annual hours used for BOTH threshold comparisons
+        -- and output display so eligibility reasons and annual_hours_worked never disagree.
+        CAST(FLOOR(hc.annual_hours_worked + 1e-9) AS INTEGER) AS annual_hours_worked_int,
         GREATEST(
             COALESCE(CAST(hc.employee_hire_date AS DATE), '{{ simulation_year }}-01-01'::DATE),
             '{{ simulation_year }}-01-01'::DATE
@@ -232,24 +255,40 @@ entry_qualification AS (
             ELSE CAST(hc.employee_hire_date AS DATE)
             {% endif %}
         END AS core_service_qual_date,
+        {% if core_minimum_age_months is not none %}
         CASE
-            WHEN hc.employee_hire_date IS NULL THEN NULL::DATE
-            {% if core_minimum_age_months is not none %}
-            WHEN hc.employee_birth_date IS NOT NULL
-              THEN CAST(CAST(hc.employee_birth_date AS DATE) + INTERVAL ({{ core_minimum_age_months }}) MONTH AS DATE)
-            {% endif %}
-            ELSE CAST(hc.employee_hire_date AS DATE)
+            WHEN hc.employee_birth_date IS NULL THEN NULL::DATE
+            ELSE CAST(CAST(hc.employee_birth_date AS DATE) + INTERVAL ({{ core_minimum_age_months }}) MONTH AS DATE)
         END AS core_age_qual_date,
+        {% else %}
+        CAST(hc.employee_hire_date AS DATE) AS core_age_qual_date,
+        {% endif %}
         CASE
             WHEN hc.employee_hire_date IS NULL THEN NULL::DATE
             {% if core_entry_hours_threshold > 0 %}
-            WHEN COALESCE(hc.scheduled_hours_per_week, 40.0) <= 0 THEN NULL::DATE
+            WHEN hc.census_hours_worked IS NOT NULL
+             AND hc.census_year IS NOT NULL
+             AND hc.census_hours_worked >= {{ core_entry_hours_threshold }} THEN
+                CASE
+                    WHEN hc.full_year_hours > 0
+                     AND ({{ 'FALSE' if core_entry_hours_period == 'cumulative' else 'TRUE' }} = FALSE OR hc.full_year_hours >= {{ core_entry_hours_threshold }})
+                    THEN LEAST(
+                        MAKE_DATE(hc.census_year, 12, 31),
+                        CAST(
+                            CAST(hc.employee_hire_date AS DATE)
+                            + INTERVAL (CAST(CEIL({{ core_entry_hours_threshold }} / (hc.full_year_hours / DATEDIFF('day', MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)), 1, 1), MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)) + 1, 1, 1))::DOUBLE)) AS INTEGER)) DAY
+                            AS DATE
+                        )
+                    )
+                    ELSE MAKE_DATE(hc.census_year, 12, 31)
+                END
+            WHEN hc.full_year_hours <= 0 THEN NULL::DATE
             {% if core_entry_hours_period == 'annual' %}
-            WHEN (COALESCE(hc.scheduled_hours_per_week, 40.0) * 52.0) < {{ core_entry_hours_threshold }} THEN NULL::DATE
+            WHEN (hc.full_year_hours + 1e-9) < {{ core_entry_hours_threshold }} THEN NULL::DATE
             {% endif %}
             ELSE CAST(
                 CAST(hc.employee_hire_date AS DATE)
-                + INTERVAL (CAST(CEIL({{ core_entry_hours_threshold }} / ((COALESCE(hc.scheduled_hours_per_week, 40.0) * 52.0) / 365.0)) AS INTEGER)) DAY
+                + INTERVAL (CAST(CEIL({{ core_entry_hours_threshold }} / (hc.full_year_hours / DATEDIFF('day', MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)), 1, 1), MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)) + 1, 1, 1))::DOUBLE)) AS INTEGER)) DAY
                 AS DATE
             )
             {% else %}
@@ -270,24 +309,40 @@ entry_qualification AS (
             ELSE CAST(hc.employee_hire_date AS DATE)
             {% endif %}
         END AS match_service_qual_date,
+        {% if match_minimum_age_months is not none %}
         CASE
-            WHEN hc.employee_hire_date IS NULL THEN NULL::DATE
-            {% if match_minimum_age_months is not none %}
-            WHEN hc.employee_birth_date IS NOT NULL
-              THEN CAST(CAST(hc.employee_birth_date AS DATE) + INTERVAL ({{ match_minimum_age_months }}) MONTH AS DATE)
-            {% endif %}
-            ELSE CAST(hc.employee_hire_date AS DATE)
+            WHEN hc.employee_birth_date IS NULL THEN NULL::DATE
+            ELSE CAST(CAST(hc.employee_birth_date AS DATE) + INTERVAL ({{ match_minimum_age_months }}) MONTH AS DATE)
         END AS match_age_qual_date,
+        {% else %}
+        CAST(hc.employee_hire_date AS DATE) AS match_age_qual_date,
+        {% endif %}
         CASE
             WHEN hc.employee_hire_date IS NULL THEN NULL::DATE
             {% if match_entry_hours_threshold > 0 %}
-            WHEN COALESCE(hc.scheduled_hours_per_week, 40.0) <= 0 THEN NULL::DATE
+            WHEN hc.census_hours_worked IS NOT NULL
+             AND hc.census_year IS NOT NULL
+             AND hc.census_hours_worked >= {{ match_entry_hours_threshold }} THEN
+                CASE
+                    WHEN hc.full_year_hours > 0
+                     AND ({{ 'FALSE' if match_entry_hours_period == 'cumulative' else 'TRUE' }} = FALSE OR hc.full_year_hours >= {{ match_entry_hours_threshold }})
+                    THEN LEAST(
+                        MAKE_DATE(hc.census_year, 12, 31),
+                        CAST(
+                            CAST(hc.employee_hire_date AS DATE)
+                            + INTERVAL (CAST(CEIL({{ match_entry_hours_threshold }} / (hc.full_year_hours / DATEDIFF('day', MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)), 1, 1), MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)) + 1, 1, 1))::DOUBLE)) AS INTEGER)) DAY
+                            AS DATE
+                        )
+                    )
+                    ELSE MAKE_DATE(hc.census_year, 12, 31)
+                END
+            WHEN hc.full_year_hours <= 0 THEN NULL::DATE
             {% if match_entry_hours_period == 'annual' %}
-            WHEN (COALESCE(hc.scheduled_hours_per_week, 40.0) * 52.0) < {{ match_entry_hours_threshold }} THEN NULL::DATE
+            WHEN (hc.full_year_hours + 1e-9) < {{ match_entry_hours_threshold }} THEN NULL::DATE
             {% endif %}
             ELSE CAST(
                 CAST(hc.employee_hire_date AS DATE)
-                + INTERVAL (CAST(CEIL({{ match_entry_hours_threshold }} / ((COALESCE(hc.scheduled_hours_per_week, 40.0) * 52.0) / 365.0)) AS INTEGER)) DAY
+                + INTERVAL (CAST(CEIL({{ match_entry_hours_threshold }} / (hc.full_year_hours / DATEDIFF('day', MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)), 1, 1), MAKE_DATE(YEAR(CAST(hc.employee_hire_date AS DATE)) + 1, 1, 1))::DOUBLE)) AS INTEGER)) DAY
                 AS DATE
             )
             {% else %}
@@ -307,26 +362,38 @@ entry_dates AS (
         eq.*,
         {% if core_has_entry_gate %}
         CASE
-            WHEN eq.employee_hire_date IS NULL OR eq.core_hours_qual_date IS NULL THEN NULL::DATE
+            WHEN eq.employee_hire_date IS NULL
+              OR eq.core_hours_qual_date IS NULL
+              OR eq.core_age_qual_date IS NULL THEN NULL::DATE
             ELSE {{ next_entry_date("GREATEST(eq.core_service_qual_date, eq.core_age_qual_date, eq.core_hours_qual_date)", "'" ~ core_entry_date_frequency ~ "'") }}
         END AS core_entry_date,
+        {% if core_minimum_age_months is not none %}
         CASE
-            WHEN eq.employee_hire_date IS NULL OR eq.core_age_qual_date IS NULL THEN NULL::DATE
+            WHEN eq.core_age_qual_date IS NULL THEN NULL::DATE
             ELSE {{ next_entry_date("eq.core_age_qual_date", "'" ~ core_entry_date_frequency ~ "'") }}
         END AS core_age_entry_date,
+        {% else %}
+        NULL::DATE AS core_age_entry_date,
+        {% endif %}
         {% else %}
         NULL::DATE AS core_entry_date,
         NULL::DATE AS core_age_entry_date,
         {% endif %}
         {% if match_has_entry_gate %}
         CASE
-            WHEN eq.employee_hire_date IS NULL OR eq.match_hours_qual_date IS NULL THEN NULL::DATE
+            WHEN eq.employee_hire_date IS NULL
+              OR eq.match_hours_qual_date IS NULL
+              OR eq.match_age_qual_date IS NULL THEN NULL::DATE
             ELSE {{ next_entry_date("GREATEST(eq.match_service_qual_date, eq.match_age_qual_date, eq.match_hours_qual_date)", "'" ~ match_entry_date_frequency ~ "'") }}
         END AS match_entry_date,
+        {% if match_minimum_age_months is not none %}
         CASE
-            WHEN eq.employee_hire_date IS NULL OR eq.match_age_qual_date IS NULL THEN NULL::DATE
+            WHEN eq.match_age_qual_date IS NULL THEN NULL::DATE
             ELSE {{ next_entry_date("eq.match_age_qual_date", "'" ~ match_entry_date_frequency ~ "'") }}
         END AS match_age_entry_date
+        {% else %}
+        NULL::DATE AS match_age_entry_date
+        {% endif %}
         {% else %}
         NULL::DATE AS match_entry_date,
         NULL::DATE AS match_age_entry_date
@@ -396,7 +463,7 @@ SELECT
     employment_status_eoy AS employment_status,
     current_tenure,
     scheduled_hours_per_week,
-    ROUND(annual_hours_worked, 0)::INTEGER AS annual_hours_worked,
+    annual_hours_worked_int AS annual_hours_worked,
 
     -- Epic E058: Match eligibility with backward compatibility and sophisticated logic.
     -- Design/run-wide exclusion (#1430) and hire-date cutoff (#1425) apply on top of
@@ -473,7 +540,9 @@ SELECT
         {% if match_has_entry_gate %}
         WHEN employee_hire_date IS NULL THEN 'missing_hire_date'
         WHEN match_hours_qual_date IS NULL THEN 'entry_hours_unmet'
-        WHEN NOT match_meets_entry_gate AND match_age_entry_date > '{{ simulation_year }}-12-31'::DATE THEN 'insufficient_age'
+        {% if match_minimum_age_months is not none %}
+        WHEN NOT match_meets_entry_gate AND (match_age_entry_date IS NULL OR match_age_entry_date > '{{ simulation_year }}-12-31'::DATE) THEN 'insufficient_age'
+        {% endif %}
         WHEN NOT match_meets_entry_gate THEN 'before_entry_date'
         {% endif %}
         -- Backward compatibility mode
@@ -568,7 +637,9 @@ SELECT
         {% if core_has_entry_gate %}
         WHEN employee_hire_date IS NULL THEN 'missing_hire_date'
         WHEN core_hours_qual_date IS NULL THEN 'entry_hours_unmet'
-        WHEN NOT core_meets_entry_gate AND core_age_entry_date > '{{ simulation_year }}-12-31'::DATE THEN 'insufficient_age'
+        {% if core_minimum_age_months is not none %}
+        WHEN NOT core_meets_entry_gate AND (core_age_entry_date IS NULL OR core_age_entry_date > '{{ simulation_year }}-12-31'::DATE) THEN 'insufficient_age'
+        {% endif %}
         WHEN NOT core_meets_entry_gate THEN 'before_entry_date'
         {% endif %}
         WHEN NOT {{ meets_core_hours }} THEN 'insufficient_hours'
@@ -597,7 +668,7 @@ SELECT
 
     -- Combined eligibility flag for convenience (uses match criteria for backward compatibility)
     CASE
-        WHEN employment_status_eoy = 'active' AND annual_hours_worked >= 1000 THEN TRUE
+        WHEN employment_status_eoy = 'active' AND annual_hours_worked_int >= 1000 THEN TRUE
         ELSE FALSE
     END AS eligible_for_contributions,
 

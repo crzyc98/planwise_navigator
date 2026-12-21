@@ -15,6 +15,8 @@ export interface InputFieldProps {
   readonly max?: number;
   readonly placeholder?: string;
   readonly disabled?: boolean;
+  readonly integer?: boolean;
+  readonly allowEmpty?: boolean;
 }
 
 export const InputField: React.FC<InputFieldProps> = ({
@@ -31,11 +33,14 @@ export const InputField: React.FC<InputFieldProps> = ({
   max,
   placeholder,
   disabled = false,
+  integer,
+  allowEmpty,
 }) => {
   const generatedId = useId();
   const inputId = `input-${name}-${generatedId}`;
   const numeric = type === 'number';
   const duration = /^(Days|Months|Years|Hours)$/i.test(suffix);
+  const isInteger = integer ?? (duration || ['seed', 'startYear', 'endYear'].includes(name));
   const Input = numeric ? NumericInput : 'input';
   return (
   <div className={`sm:${width}`}>
@@ -53,7 +58,7 @@ export const InputField: React.FC<InputFieldProps> = ({
         max={max}
         placeholder={placeholder}
         disabled={disabled}
-        {...(numeric ? { showStepper: duration, integer: duration || ['seed', 'startYear', 'endYear'].includes(name) } : {})}
+        {...(numeric ? { showStepper: duration && isInteger, integer: isInteger, allowEmpty } : {})}
         aria-describedby={[suffix ? `${inputId}-unit` : '', helper ? `${inputId}-help` : ''].filter(Boolean).join(' ') || undefined}
         className="shadow-sm focus:ring-brand-green focus:border-brand-green block w-full sm:text-sm border-border-strong rounded-md p-2 border disabled:bg-surface-disabled disabled:text-ink-muted disabled:cursor-not-allowed"
       />

@@ -13,7 +13,7 @@
   ) }}
 {% endmacro %}
 
-{% macro is_eligible_for_auto_enrollment_scope(hire_date_column, simulation_year_value, scope_expression) %}
+{% macro is_eligible_for_auto_enrollment_scope(hire_date_column, simulation_year_value, scope_expression, plan_eligibility_date_column=none) %}
   {% set cutoff = get_hire_date_cutoff() %}
   {% set start_year = var('start_year', 2025) | int %}
 
@@ -24,8 +24,16 @@
           -- First year: eligible if hired after the cutoff date
           {{ hire_date_column }} >= '{{ cutoff }}'::DATE
         ELSE
-          -- Subsequent years: eligible if hired in the current simulation year
+          -- Subsequent years: eligible if hired in the current simulation year,
+          -- or (for deferred entry dates / waiting periods crossing Dec 31) reaching
+          -- first plan eligibility in the current simulation year.
           EXTRACT(YEAR FROM {{ hire_date_column }}) = {{ simulation_year_value }}
+          {% if plan_eligibility_date_column is not none %}
+          OR (
+            {{ hire_date_column }} >= '{{ cutoff }}'::DATE
+            AND EXTRACT(YEAR FROM {{ plan_eligibility_date_column }}) = {{ simulation_year_value }}
+          )
+          {% endif %}
       END
     WHEN {{ scope_expression }} = 'all_eligible_employees' THEN
       -- All eligible: hired on or after cutoff date (inclusive)

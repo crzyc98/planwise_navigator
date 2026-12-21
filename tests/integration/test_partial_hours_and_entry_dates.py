@@ -128,6 +128,52 @@ def _write_hours_census(path: Path) -> Path:
                 2080.0,
             )
         )
+    # B2 boundary cohort: exact 1,000 hours (must PASS Baseline 1,000-hr test)
+    for i in range(4):
+        rows.append(
+            (
+                f"EMP_EXACT1000_{i:03d}",
+                f"SSN-10060{i:04d}",
+                "1988-05-10",
+                "2020-01-15",
+                None,
+                30000.0,
+                True,
+                0.04,
+                1000.0,
+            )
+        )
+    # B2 boundary cohort: 599.9 hours (must FAIL Proposed 600-hr test)
+    for i in range(4):
+        rows.append(
+            (
+                f"EMP_5999_{i:03d}",
+                f"SSN-10070{i:04d}",
+                "1989-07-12",
+                "2020-01-15",
+                None,
+                18000.0,
+                True,
+                0.03,
+                599.9,
+            )
+        )
+    # B3 cohort: Sep 18, 2024 hire who actually worked 600 hrs in 2024
+    # (must enter Proposed ARC on Jan 1, 2025, not delayed to Jan 1, 2026)
+    for i in range(4):
+        rows.append(
+            (
+                f"EMP_SEP24_600_{i:03d}",
+                f"SSN-10080{i:04d}",
+                "1990-02-20",
+                "2024-09-18",
+                None,
+                20000.0,
+                True,
+                0.04,
+                600.0,
+            )
+        )
 
     with duckdb.connect(":memory:") as conn:
         conn.execute("""
@@ -362,7 +408,44 @@ def test_baseline_vs_proposed_arc_eligibility_rules(
             """).fetchone()
             assert pre12 is not None and pre12[0] == 0
 
-        # 6. Proposed total core cost is strictly higher than Baseline.
+        # 6. B2 exact boundary checks: 1,000 hrs passes Baseline; 599.9 hrs fails Proposed.
+        b_exact1000 = bconn.execute("""
+            SELECT COUNT(*) FILTER (WHERE eligible_for_core),
+                   COUNT(*) FILTER (WHERE NOT eligible_for_core)
+            FROM int_employer_eligibility
+            WHERE employee_id LIKE 'EMP_EXACT1000_%'
+              AND employment_status = 'active'
+        """).fetchone()
+        assert b_exact1000 is not None
+        assert b_exact1000[0] > 0 and b_exact1000[1] == 0
+
+        p_5999 = pconn.execute("""
+            SELECT COUNT(*) FILTER (WHERE eligible_for_core)
+            FROM int_employer_eligibility
+            WHERE employee_id LIKE 'EMP_5999_%'
+              AND employment_status = 'active'
+        """).fetchone()
+        assert p_5999 is not None and p_5999[0] == 0
+
+        # 7. B3 actual census-year service: Sep 18, 2024 hire with 600 actual hrs enters Proposed in 2025.
+        p_sep24 = pconn.execute("""
+            SELECT COUNT(*) FILTER (WHERE eligible_for_core)
+            FROM int_employer_eligibility
+            WHERE employee_id LIKE 'EMP_SEP24_600_%'
+              AND simulation_year = 2025
+              AND employment_status = 'active'
+        """).fetchone()
+        assert p_sep24 is not None and p_sep24[0] > 0
+
+        # 8. M1: Proposed has no minimum_age, so insufficient_age must NEVER be emitted.
+        p_age_reasons = pconn.execute("""
+            SELECT COUNT(*)
+            FROM int_employer_eligibility
+            WHERE core_eligibility_reason = 'insufficient_age'
+        """).fetchone()
+        assert p_age_reasons is not None and p_age_reasons[0] == 0
+
+        # 9. Proposed total core cost is strictly higher than Baseline.
         b_cost = bconn.execute(
             "SELECT SUM(employer_core_amount) FROM fct_workforce_snapshot"
         ).fetchone()[0]

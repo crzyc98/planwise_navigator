@@ -146,6 +146,7 @@ population AS (
         workforce.plan_design_id,
         workforce.simulation_year,
         workforce.prorated_annual_compensation,
+        workforce.comp_periods,
         CASE
             WHEN workforce.detailed_status_code = 'experienced_termination'
                 THEN 'active'
@@ -170,6 +171,7 @@ eligibility_check AS (
         eligible_for_core,
         eligible_for_contributions,
         annual_hours_worked,
+        core_entry_date,
         COALESCE(core_entry_proration_factor, 1.0) AS core_entry_proration_factor
     FROM {{ ref('int_employer_eligibility') }}
     WHERE simulation_year = {{ simulation_year }}
@@ -206,9 +208,30 @@ SELECT
     pop.employee_id,
     pop.plan_design_id,
     pop.simulation_year,
-    -- Actual earned compensation from canonical workforce state,
-    -- prorated from mid-year entry date when applicable.
+    -- Actual earned compensation from canonical workforce state; for mid-year
+    -- entrants with proration enabled, intersect compensation segments with
+    -- [core_entry_date, Dec 31] to preserve exact raise/promotion timing.
     CASE
+        WHEN COALESCE(elig.core_entry_proration_factor, 1.0) < 1.0
+         AND elig.core_entry_date IS NOT NULL
+         AND pop.comp_periods IS NOT NULL
+        THEN ROUND(
+            COALESCE(
+                LIST_SUM(
+                    LIST_TRANSFORM(
+                        pop.comp_periods,
+                        lambda seg: CASE
+                            WHEN seg.e >= elig.core_entry_date AND seg.sal > 0
+                            THEN seg.sal * (DATEDIFF('day', GREATEST(seg.s, elig.core_entry_date), seg.e) + 1)
+                                / DATEDIFF('day', MAKE_DATE({{ simulation_year }}, 1, 1), MAKE_DATE({{ simulation_year }} + 1, 1, 1))::DOUBLE
+                            ELSE 0.0
+                        END
+                    )
+                ),
+                0.0
+            ),
+            2
+        )
         WHEN COALESCE(elig.core_entry_proration_factor, 1.0) < 1.0
         THEN ROUND(pop.prorated_annual_compensation * elig.core_entry_proration_factor, 2)
         ELSE pop.prorated_annual_compensation
@@ -222,6 +245,26 @@ SELECT
     (
         CASE
             WHEN COALESCE(elig.core_entry_proration_factor, 1.0) < 1.0
+             AND elig.core_entry_date IS NOT NULL
+             AND pop.comp_periods IS NOT NULL
+            THEN ROUND(
+                COALESCE(
+                    LIST_SUM(
+                        LIST_TRANSFORM(
+                            pop.comp_periods,
+                            lambda seg: CASE
+                                WHEN seg.e >= elig.core_entry_date AND seg.sal > 0
+                                THEN seg.sal * (DATEDIFF('day', GREATEST(seg.s, elig.core_entry_date), seg.e) + 1)
+                                    / DATEDIFF('day', MAKE_DATE({{ simulation_year }}, 1, 1), MAKE_DATE({{ simulation_year }} + 1, 1, 1))::DOUBLE
+                                ELSE 0.0
+                            END
+                        )
+                    ),
+                    0.0
+                ),
+                2
+            )
+            WHEN COALESCE(elig.core_entry_proration_factor, 1.0) < 1.0
             THEN ROUND(pop.prorated_annual_compensation * elig.core_entry_proration_factor, 2)
             ELSE pop.prorated_annual_compensation
         END
@@ -229,6 +272,26 @@ SELECT
     lim.social_security_wage_base AS ss_wage_base,
     LEAST(
         CASE
+            WHEN COALESCE(elig.core_entry_proration_factor, 1.0) < 1.0
+             AND elig.core_entry_date IS NOT NULL
+             AND pop.comp_periods IS NOT NULL
+            THEN ROUND(
+                COALESCE(
+                    LIST_SUM(
+                        LIST_TRANSFORM(
+                            pop.comp_periods,
+                            lambda seg: CASE
+                                WHEN seg.e >= elig.core_entry_date AND seg.sal > 0
+                                THEN seg.sal * (DATEDIFF('day', GREATEST(seg.s, elig.core_entry_date), seg.e) + 1)
+                                    / DATEDIFF('day', MAKE_DATE({{ simulation_year }}, 1, 1), MAKE_DATE({{ simulation_year }} + 1, 1, 1))::DOUBLE
+                                ELSE 0.0
+                            END
+                        )
+                    ),
+                    0.0
+                ),
+                2
+            )
             WHEN COALESCE(elig.core_entry_proration_factor, 1.0) < 1.0
             THEN ROUND(pop.prorated_annual_compensation * elig.core_entry_proration_factor, 2)
             ELSE pop.prorated_annual_compensation
@@ -275,6 +338,26 @@ SELECT
             -- E026: Use LEAST(compensation, 401a17_limit) to cap at IRS limit
             LEAST(
                 CASE
+                    WHEN COALESCE(elig.core_entry_proration_factor, 1.0) < 1.0
+                     AND elig.core_entry_date IS NOT NULL
+                     AND pop.comp_periods IS NOT NULL
+                    THEN ROUND(
+                        COALESCE(
+                            LIST_SUM(
+                                LIST_TRANSFORM(
+                                    pop.comp_periods,
+                                    lambda seg: CASE
+                                        WHEN seg.e >= elig.core_entry_date AND seg.sal > 0
+                                        THEN seg.sal * (DATEDIFF('day', GREATEST(seg.s, elig.core_entry_date), seg.e) + 1)
+                                            / DATEDIFF('day', MAKE_DATE({{ simulation_year }}, 1, 1), MAKE_DATE({{ simulation_year }} + 1, 1, 1))::DOUBLE
+                                        ELSE 0.0
+                                    END
+                                )
+                            ),
+                            0.0
+                        ),
+                        2
+                    )
                     WHEN COALESCE(elig.core_entry_proration_factor, 1.0) < 1.0
                     THEN ROUND(pop.prorated_annual_compensation * elig.core_entry_proration_factor, 2)
                     ELSE pop.prorated_annual_compensation

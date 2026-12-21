@@ -115,18 +115,30 @@ employee_contributions AS (
         ec.employee_id,
         ec.plan_design_id,
         ec.simulation_year,
-        CASE
-            WHEN COALESCE(elig.match_entry_proration_factor, 1.0) < 1.0
-            THEN ROUND(ec.annual_contribution_amount * elig.match_entry_proration_factor, 2)
-            ELSE ec.annual_contribution_amount
-        END AS annual_deferrals,
+        ec.annual_contribution_amount AS annual_deferrals,
         -- Feature 101: use the active-enrollment-window base so employer match follows
-        -- the windowed contribution for same-year enroll→opt-out employees
-        -- (equals prorated_annual_compensation for everyone else), further prorated
-        -- when match has a mid-year entry date later than plan entry.
+        -- the windowed contribution for same-year enroll→opt-out employees.
+        -- When match has a mid-year entry date STRICTLY AFTER enrollment started,
+        -- prorate ONLY by the overlap of [match_entry_date, enroll_end] over
+        -- [enroll_start, enroll_end] (0 when opted out/terminated before match entry;
+        -- 1.0 when enrolled on or after match entry so deferrals are never double-discounted).
         CASE
             WHEN COALESCE(elig.match_entry_proration_factor, 1.0) < 1.0
-            THEN ROUND(ec.total_contribution_base_compensation * elig.match_entry_proration_factor, 2)
+             AND elig.match_entry_date IS NOT NULL
+             AND ec.first_contribution_date IS NOT NULL
+             AND elig.match_entry_date > CAST(ec.first_contribution_date AS DATE)
+            THEN
+                CASE
+                    WHEN CAST(COALESCE(ec.last_contribution_date, MAKE_DATE({{ simulation_year }}, 12, 31)) AS DATE) < elig.match_entry_date
+                    THEN 0.0
+                    ELSE ROUND(
+                        ec.total_contribution_base_compensation * GREATEST(0.0, LEAST(1.0,
+                            (DATEDIFF('day', elig.match_entry_date, CAST(COALESCE(ec.last_contribution_date, MAKE_DATE({{ simulation_year }}, 12, 31)) AS DATE)) + 1)::DOUBLE
+                            / NULLIF((DATEDIFF('day', CAST(ec.first_contribution_date AS DATE), CAST(COALESCE(ec.last_contribution_date, MAKE_DATE({{ simulation_year }}, 12, 31)) AS DATE)) + 1)::DOUBLE, 0.0)
+                        )),
+                        2
+                    )
+                END
             ELSE ec.total_contribution_base_compensation
         END AS eligible_compensation,
         ec.effective_annual_deferral_rate AS deferral_rate,

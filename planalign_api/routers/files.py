@@ -428,11 +428,25 @@ def analyze_hours_distribution(
 ) -> HoursDistributionResponse:
     """Analyze annual-hours bands from census data for new-hire schedule fitting."""
     service = get_file_service()
+    pay_basis = "earnings"
+    try:
+        storage = WorkspaceStorage(get_settings().workspaces_dir)
+        workspace = storage.get_workspace(workspace_id)
+        if workspace is not None:
+            setup = workspace.base_config.get("setup", {})
+            if (
+                isinstance(setup, dict)
+                and setup.get("census_pay_basis") == "annual_rate"
+            ):
+                pay_basis = "annual_rate"
+    except Exception:
+        pay_basis = "earnings"
 
     try:
         result = service.analyze_hours_distribution(
             workspace_id=workspace_id,
             file_path=request.file_path,
+            census_pay_basis=pay_basis,
         )
         return HoursDistributionResponse(**result)
     except SQLSecurityError as e:

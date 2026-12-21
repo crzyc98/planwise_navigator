@@ -145,10 +145,12 @@ function applyEnrollment(variables: Variables, form: FormData): FormData {
 
 function applyEligibility(variables: Variables, form: FormData): FormData {
   const changes: Record<string, unknown> = {};
-  const fields = {
+  const allocationFields = {
     MinTenureYears: 'minimum_tenure_years', RequireYearEndActive: 'require_active_at_year_end',
     MinHoursAnnual: 'minimum_hours_annual', AllowTerminatedNewHires: 'allow_terminated_new_hires',
     AllowExperiencedTerminations: 'allow_experienced_terminations',
+  };
+  const entryGateFields = {
     WaitingPeriodMonths: 'waiting_period_months',
     EntryHoursThreshold: 'entry_hours_threshold',
     EntryHoursPeriod: 'entry_hours_period',
@@ -157,8 +159,8 @@ function applyEligibility(variables: Variables, form: FormData): FormData {
   };
   for (const family of ['Match', 'Core'] as const) {
     const settings = variables[family === 'Match' ? 'employer_match' : 'employer_core_contribution'];
-    // Legacy matching ignores stored detailed rules. Show the rules actually
-    // consumed by int_employer_eligibility, not dormant saved values.
+    // Legacy matching ignores stored detailed allocation rules. Show the rules
+    // actually consumed by int_employer_eligibility, not dormant saved values.
     const nested = asVariables(settings);
     const rawEligibility = asVariables(nested.eligibility);
     const eligibility = family === 'Match' && nested.apply_eligibility === false
@@ -166,10 +168,13 @@ function applyEligibility(variables: Variables, form: FormData): FormData {
     // int_employer_eligibility consumes nested values only; flat core aliases
     // do not override this model's defaults.
     const defaults: Record<string, number | boolean | string> = ELIGIBILITY_DEFAULTS[family];
-    for (const [suffix, key] of Object.entries(fields)) {
+    for (const [suffix, key] of Object.entries(allocationFields)) {
       changes[`dc${family}${suffix}`] = eligibility[key] ?? defaults[key];
     }
-    // The hire-date cutoff applies even in legacy match mode (apply_eligibility: false).
+    // Entry gates and hire-date cutoffs apply even in legacy match mode (apply_eligibility: false).
+    for (const [suffix, key] of Object.entries(entryGateFields)) {
+      changes[`dc${family}${suffix}`] = rawEligibility[key] ?? defaults[key];
+    }
     changes[`dc${family}HiredOnOrAfter`] = typeof rawEligibility.hired_on_or_after === 'string'
       ? rawEligibility.hired_on_or_after : '';
     changes[`dc${family}MinimumAge`] = typeof rawEligibility.minimum_age === 'number'

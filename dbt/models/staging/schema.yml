@@ -133,8 +133,8 @@ models:
         description: >
           Employee's effective scheduled weekly hours from the census file, or derived
           from annualized hours_worked when scheduled_hours_per_week is absent (capped
-          at 40 hrs/wk when derived). NULL means neither column was provided and full-time
-          (40 hrs/wk) is assumed downstream.
+          at 40 hrs/wk when derived). NULL means neither column was provided (or
+          hours_worked <= 0 for a full-year row) and full-time (40 hrs/wk) is assumed.
         data_type: decimal(5,2)
         data_tests:
           - dbt_utils.accepted_range:
@@ -143,6 +143,11 @@ models:
                 max_value: 40
               config:
                 where: "scheduled_hours_per_week IS NOT NULL"
+      - name: scheduled_annual_hours
+        description: >
+          Authoritative full-precision annualized annual hours (DOUBLE) used for
+          eligibility comparisons without weekly rounding drift.
+        data_type: double
       - name: scheduled_hours_source
         description: >
           Provenance of scheduled_hours_per_week: explicit scheduled_hours_per_week,
@@ -156,6 +161,9 @@ models:
       - name: hours_worked
         description: "Raw paid hours worked in the census year from the census file. NULL when not provided."
         data_type: double
+      - name: census_year
+        description: "Calendar year of the census derived from census_plan_calendar."
+        data_type: integer
       - name: census_hourly_rate
         description: >
           Hourly rate in dollars (#1230), from the census's hourly_rate, else census-year

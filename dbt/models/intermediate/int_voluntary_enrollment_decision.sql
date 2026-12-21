@@ -385,7 +385,7 @@ enrollment_decisions AS (
         -- Feature 096: hire-year new hires enroll effective their eligibility date
         -- (hire date + waiting period), which drives correct hire-year proration.
         THEN CAST(plan_eligibility_date AS TIMESTAMP)
-      ELSE CAST((simulation_year || '-01-15 10:00:00') AS TIMESTAMP)
+      ELSE CAST(GREATEST(MAKE_DATE(simulation_year, 1, 15), plan_eligibility_date) AS TIMESTAMP) + INTERVAL '10 hours'
     END as proposed_effective_date,
 
     -- Audit and tracking fields

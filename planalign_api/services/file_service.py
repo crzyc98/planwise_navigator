@@ -1573,21 +1573,27 @@ class FileService:
     def analyze_part_time_pct(self, workspace_id: str, file_path: str) -> Dict:
         """Analyze the part-time percentage (<1,000 annualized hours) of a census file."""
         result = self.analyze_hours_distribution(workspace_id, file_path)
-        headcount = result["headcount"]
-        pt_count = result["part_time_count"]
         return {
             "column_present": result["column_present"],
-            "headcount": headcount,
-            "part_time_count": pt_count,
-            "part_time_pct": round(pt_count / headcount, 4) if headcount else 0.0,
+            "headcount": result["headcount"],
+            "part_time_count": result["part_time_count"],
+            "part_time_pct": result["part_time_pct"],
         }
 
-    def analyze_hours_distribution(self, workspace_id: str, file_path: str) -> Dict:
+    def analyze_hours_distribution(
+        self,
+        workspace_id: str,
+        file_path: str,
+        *,
+        census_pay_basis: str = "earnings",
+    ) -> Dict:
         """Analyze annual-hours bands and empirical pay factors from census data."""
         conn = duckdb.connect(":memory:")
         try:
-            columns = self._load_active_census(conn, workspace_id, file_path)
-            return compute_hours_distribution(conn, columns)
+            columns = self._load_census_table(conn, workspace_id, file_path)
+            return compute_hours_distribution(
+                conn, columns, census_pay_basis=census_pay_basis
+            )
         finally:
             conn.close()
 

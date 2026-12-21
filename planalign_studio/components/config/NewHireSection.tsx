@@ -21,13 +21,13 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
   const [compLookbackYears, setCompLookbackYears] = useState<number>(4);
   const [compScaleFactor, setCompScaleFactor] = useState<number>(1.5);
   const [compScaleLocal, setCompScaleLocal] = useState<string>('1.5');
+  const [hoursPayFactorMode, setHoursPayFactorMode] = useState<'empirical' | 'proportional'>('empirical');
   const preview = useSuggestionPreview<{
     update: Partial<FormData>; description: string; before: string; after: string;
     analysis?: CompensationAnalysis;
-  }>(JSON.stringify([formData, compLookbackYears, compScaleLocal, scenarioLoading]), JSON.stringify([activeWorkspace?.id, scenarioId]));
+  }>(JSON.stringify([formData, compLookbackYears, compScaleLocal, hoursPayFactorMode, scenarioLoading]), JSON.stringify([activeWorkspace?.id, scenarioId]));
   // The suggestion buttons share one preview; show it beside the button that requested it.
   const [suggestionSource, setSuggestionSource] = useState<'age' | 'partTime' | 'hours' | 'comp' | null>(null);
-  const [hoursPayFactorMode, setHoursPayFactorMode] = useState<'empirical' | 'proportional'>('empirical');
   const suggest = (source: typeof suggestionSource, calculateValue: Parameters<typeof preview.calculate>[0]) => {
     setSuggestionSource(source);
     return preview.calculate(calculateValue);
@@ -91,9 +91,8 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
       update: {
         newHireHoursDistribution: rows,
         scaleNewHirePayByHours: true,
-        partTimeNewHirePct: Math.round(result.part_time_pct * 1000) / 10,
       },
-      description: `Hours distribution from ${result.hours_source} (${result.analyzed_count} active employees; ${result.part_time_count} under 1,000 hrs/yr). Pay scaling enabled (${hoursPayFactorMode}).`,
+      description: `Hours distribution from ${result.hours_source} (${result.analyzed_count} of ${result.headcount} active employees with hours; ${result.part_time_count} under 1,000 hrs/yr). Pay scaling enabled (${hoursPayFactorMode}).`,
       before: summarize(formData.newHireHoursDistribution),
       after: summarize(rows),
     };

@@ -34,7 +34,7 @@ export const ENTRY_DATE_FREQUENCY_OPTIONS = [
   { value: 'monthly', label: 'Monthly (1st of month)' },
   { value: 'quarterly', label: 'Quarterly (Jan 1, Apr 1, Jul 1, Oct 1)' },
   { value: 'semi_annual', label: 'Semi-annual (Jan 1, Jul 1)' },
-  { value: 'annual', label: 'First day of plan year (Jan 1)' },
+  { value: 'annual', label: 'Annual (Jan 1 — calendar plan year)' },
 ] as const;
 
 // Helper to calculate match cap from tiers: sum of (tier_width * match_rate)

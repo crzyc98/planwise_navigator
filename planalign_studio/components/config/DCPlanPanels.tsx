@@ -176,7 +176,7 @@ export function EmployerEligibilityEditor({ kind, config }: { kind: Contribution
       </select>
       <p className="mt-1 text-xs text-ink-muted">Annual excludes employees whose schedule cannot reach the threshold in 12 months.</p>
     </div>
-    <InputField label={`${kind} minimum entry age`} {...inputProps(`${prefix}MinimumAge`)} type="number" step="0.5" suffix="Years" helper="Optional minimum age prior to entry (e.g. 20.5). Leave blank for no age gate." min={0} max={65} />
+    <InputField label={`${kind} minimum entry age`} {...inputProps(`${prefix}MinimumAge`)} type="number" step="0.5" integer={false} allowEmpty suffix="Years" helper="Optional minimum age prior to entry (e.g. 20.5). Leave blank for no age gate." min={0} max={65} />
     {(['monthly', 'quarterly', 'semi_annual'] as const).includes(formData[`${prefix}EntryDateFrequency`] as 'monthly' | 'quarterly' | 'semi_annual') && (
       <div className="sm:col-span-6">
         <label htmlFor={`${prefix}ProrateCompFromEntryDate`} className="flex items-center gap-2 text-sm text-ink-muted">

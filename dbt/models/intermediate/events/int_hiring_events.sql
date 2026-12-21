@@ -162,6 +162,12 @@ hire_with_age AS (
      LIMIT 1
     ) AS assigned_age,
     {% if hours_dist_var is not none and hours_dist_var | length > 0 %}
+    (SELECT hd.annual_hours
+     FROM hours_distribution_normalized hd
+     WHERE hd.normalized_cumulative_weight >= hsr.hours_random_value
+     ORDER BY hd.normalized_cumulative_weight, hd.band_idx
+     LIMIT 1
+    ) AS assigned_annual_hours,
     (SELECT hd.weekly_hours
      FROM hours_distribution_normalized hd
      WHERE hd.normalized_cumulative_weight >= hsr.hours_random_value
@@ -175,6 +181,12 @@ hire_with_age AS (
      LIMIT 1
     ) AS assigned_pay_factor
     {% else %}
+    CASE
+      WHEN ABS(MOD(PLANALIGN_HASH(CONCAT(CAST(hsr.hire_sequence_num AS VARCHAR), '_pt_', CAST({{ simulation_year }} AS VARCHAR), '_seed_', '{{ subsystem_seed('hiring') }}'))::DOUBLE, 1000000.0)) / 1000000.0
+           < {{ require_number(var('part_time_new_hire_pct', 0.0), 'part_time_new_hire_pct') }}
+      THEN 1040.0::DOUBLE
+      ELSE NULL::DOUBLE
+    END AS assigned_annual_hours,
     CASE
       WHEN ABS(MOD(PLANALIGN_HASH(CONCAT(CAST(hsr.hire_sequence_num AS VARCHAR), '_pt_', CAST({{ simulation_year }} AS VARCHAR), '_seed_', '{{ subsystem_seed('hiring') }}'))::DOUBLE, 1000000.0)) / 1000000.0
            < {{ require_number(var('part_time_new_hire_pct', 0.0), 'part_time_new_hire_pct') }}
@@ -228,7 +240,8 @@ new_hire_assignments AS (
       {% endif %}
     , 2) AS compensation_amount,
 
-    hwa.assigned_weekly_hours AS scheduled_hours_per_week
+    hwa.assigned_weekly_hours AS scheduled_hours_per_week,
+    hwa.assigned_annual_hours AS scheduled_annual_hours
 
   FROM hire_with_age hwa
 ),
@@ -255,6 +268,7 @@ hire_rows AS (
     1.0 AS event_probability,
     'hire' AS event_category,
     nha.scheduled_hours_per_week,
+    nha.scheduled_annual_hours,
     -- #1226: set only on acquired-group members; NULL marks an organic hire
     NULL::VARCHAR AS acquisition_id,
     NULL::VARCHAR AS donor_employee_id

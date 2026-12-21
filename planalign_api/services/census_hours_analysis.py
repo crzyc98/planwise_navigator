@@ -6,11 +6,13 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import duckdb
 
+from .census_schema import active_filter_sql
 from .sql_security import (
     CENSUS_COMPENSATION_COLUMNS,
     CENSUS_HIRE_DATE_COLUMNS,
     CENSUS_HOURS_WORKED_COLUMNS,
     CENSUS_SCHEDULED_HOURS_COLUMNS,
+    CENSUS_TERMINATION_DATE_COLUMNS,
     validate_column_name_from_set,
 )
 
@@ -25,6 +27,7 @@ HOURS_BANDS: Tuple[Tuple[float, Optional[float], str], ...] = (
 )
 
 MIN_ANNUALIZATION_DAYS = 30
+_EMPLOYEE_ID_COLUMNS = frozenset({"employee_id"})
 
 
 def _pick_column(
@@ -36,13 +39,17 @@ def _pick_column(
     return None
 
 
-def _build_annual_hours_cte(
+def _build_starting_workforce_cte(
+    columns: Sequence[str],
     scheduled_col: Optional[str],
     hours_worked_col: Optional[str],
     hire_col: Optional[str],
     comp_col: Optional[str],
+    term_col: Optional[str],
+    census_pay_basis: str,
 ) -> str:
-    """Build DuckDB CTE computing effective annualized hours & pay per census row."""
+    """Build DuckDB CTE matching stg_census_data deduplication, active filter, and annualization."""
+    id_col = _pick_column(columns, _EMPLOYEE_ID_COLUMNS, "employee id column")
     sched_expr = (
         f"TRY_CAST({scheduled_col} AS DOUBLE)" if scheduled_col else "NULL::DOUBLE"
     )
@@ -53,20 +60,80 @@ def _build_annual_hours_cte(
     )
     hire_expr = f"TRY_CAST({hire_col} AS DATE)" if hire_col else "NULL::DATE"
     comp_expr = f"TRY_CAST({comp_col} AS DOUBLE)" if comp_col else "NULL::DOUBLE"
+    term_expr = f"TRY_CAST({term_col} AS DATE)" if term_col else "NULL::DATE"
+    active_pred = (
+        active_filter_sql(list(columns))
+        if "active" in columns
+        else (
+            "LOWER(CAST(status AS VARCHAR)) = 'active'"
+            if "status" in columns
+            else "TRUE"
+        )
+    )
+
+    if id_col:
+        dedupe_cte = f"""
+        deduped AS (
+          SELECT
+            {sched_expr} AS sched_weekly,
+            {worked_expr} AS worked_annual,
+            {hire_expr} AS hire_date,
+            {comp_expr} AS pay,
+            {term_expr} AS term_date,
+            ({active_pred}) AS is_active,
+            ROW_NUMBER() OVER (
+              PARTITION BY {id_col}
+              ORDER BY {hire_expr} DESC NULLS LAST, {comp_expr} DESC NULLS LAST
+            ) AS rn
+          FROM census
+        ),
+        base AS (
+          SELECT sched_weekly, worked_annual, hire_date, pay
+          FROM deduped
+          WHERE rn = 1 AND is_active AND term_date IS NULL
+        )
+        """
+    else:
+        dedupe_cte = f"""
+        base AS (
+          SELECT
+            {sched_expr} AS sched_weekly,
+            {worked_expr} AS worked_annual,
+            {hire_expr} AS hire_date,
+            {comp_expr} AS pay
+          FROM census
+          WHERE ({active_pred}) AND ({term_expr}) IS NULL
+        )
+        """
+
+    annualize_pay_sql = (
+        "wd.pay"
+        if census_pay_basis == "annual_rate"
+        else f"""CASE
+          WHEN wd.pay IS NOT NULL AND wd.pay > 0 AND wd.is_census_hire
+           AND wd.days_employed >= {MIN_ANNUALIZATION_DAYS}
+          THEN wd.pay * wd.days_in_year / wd.days_employed
+          ELSE wd.pay
+        END"""
+    )
 
     return f"""
-    WITH base AS (
-      SELECT
-        {sched_expr} AS sched_weekly,
-        {worked_expr} AS worked_annual,
-        {hire_expr} AS hire_date,
-        {comp_expr} AS pay
-      FROM census
-    ),
-    census_year AS (
-      SELECT COALESCE(MAX(YEAR(hire_date)), 2024) AS yr
+    WITH {dedupe_cte},
+    hire_years AS (
+      SELECT YEAR(hire_date) AS hire_year, COUNT(*) AS hire_count
       FROM base
       WHERE hire_date IS NOT NULL
+      GROUP BY YEAR(hire_date)
+    ),
+    census_year AS (
+      SELECT COALESCE(
+        (
+          SELECT MAX(hire_year)
+          FROM hire_years
+          WHERE hire_count >= GREATEST(1, (SELECT COUNT(*) FROM base) * 0.01)
+        ),
+        2024
+      ) AS yr
     ),
     with_days AS (
       SELECT
@@ -93,12 +160,7 @@ def _build_annual_hours_cte(
            AND wd.days_employed >= {MIN_ANNUALIZATION_DAYS}
           THEN LEAST(2080.0, GREATEST(0.0, wd.worked_annual * wd.days_in_year / wd.days_employed))
         END AS qualifying_annual_hours,
-        CASE
-          WHEN wd.pay IS NOT NULL AND wd.pay > 0 AND wd.is_census_hire
-           AND wd.days_employed >= {MIN_ANNUALIZATION_DAYS}
-          THEN wd.pay * wd.days_in_year / wd.days_employed
-          ELSE wd.pay
-        END AS annualized_pay
+        {annualize_pay_sql} AS annualized_pay
       FROM with_days wd
     ),
     resolved AS (
@@ -106,13 +168,13 @@ def _build_annual_hours_cte(
         CASE
           WHEN sched_weekly IS NOT NULL THEN GREATEST(0.0, sched_weekly * 52.0)
           WHEN worked_annual IS NULL THEN NULL::DOUBLE
-          WHEN worked_annual <= 0 THEN 0.0
           WHEN is_census_hire THEN COALESCE(
             qualifying_annual_hours,
             MEDIAN(qualifying_annual_hours) OVER (),
-            LEAST(2080.0, worked_annual)
+            CASE WHEN worked_annual > 0 THEN LEAST(2080.0, worked_annual) ELSE NULL::DOUBLE END
           )
-          ELSE LEAST(2080.0, GREATEST(0.0, worked_annual))
+          WHEN worked_annual <= 0 THEN NULL::DOUBLE
+          ELSE LEAST(2080.0, worked_annual)
         END AS annual_hours,
         annualized_pay
       FROM with_qualifying
@@ -144,12 +206,12 @@ def _normalize_weights(counts: List[int], total: int) -> List[float]:
 
 
 def compute_hours_distribution(
-    conn: duckdb.DuckDBPyConnection, columns: Sequence[str]
+    conn: duckdb.DuckDBPyConnection,
+    columns: Sequence[str],
+    *,
+    census_pay_basis: str = "earnings",
 ) -> Dict[str, Any]:
     """Compute census annual-hours bands and empirical pay factors."""
-    headcount_row = conn.execute("SELECT COUNT(*) FROM census").fetchone()
-    headcount = int(headcount_row[0]) if headcount_row and headcount_row[0] else 0
-
     scheduled_col = _pick_column(
         columns, CENSUS_SCHEDULED_HOURS_COLUMNS, "scheduled hours column"
     )
@@ -158,6 +220,37 @@ def compute_hours_distribution(
     )
     hire_col = _pick_column(columns, CENSUS_HIRE_DATE_COLUMNS, "hire date column")
     comp_col = _pick_column(columns, CENSUS_COMPENSATION_COLUMNS, "compensation column")
+    term_col = _pick_column(
+        columns, CENSUS_TERMINATION_DATE_COLUMNS, "termination date column"
+    )
+
+    cte = _build_starting_workforce_cte(
+        columns,
+        scheduled_col,
+        hours_worked_col,
+        hire_col,
+        comp_col,
+        term_col,
+        census_pay_basis,
+    )
+
+    summary_row = conn.execute(f"""
+        {cte}
+        SELECT
+          COUNT(*) AS headcount,
+          COUNT(*) FILTER (WHERE annual_hours IS NOT NULL) AS analyzed_count,
+          COUNT(*) FILTER (WHERE annual_hours IS NOT NULL AND annual_hours < 1000.0) AS pt_count,
+          MEDIAN(annualized_pay) FILTER (
+            WHERE annual_hours >= 1750.0 AND annualized_pay > 0
+          ) AS ft_median_pay
+        FROM resolved
+        """).fetchone()
+    headcount = int(summary_row[0]) if summary_row and summary_row[0] else 0
+    analyzed_count = int(summary_row[1]) if summary_row and summary_row[1] else 0
+    pt_count = int(summary_row[2]) if summary_row and summary_row[2] else 0
+    ft_median_pay = (
+        float(summary_row[3]) if summary_row and summary_row[3] is not None else None
+    )
 
     if not scheduled_col and not hours_worked_col:
         return {
@@ -171,23 +264,6 @@ def compute_hours_distribution(
         }
 
     hours_source = "scheduled_hours_per_week" if scheduled_col else "hours_worked"
-    cte = _build_annual_hours_cte(scheduled_col, hours_worked_col, hire_col, comp_col)
-
-    summary_row = conn.execute(f"""
-        {cte}
-        SELECT
-          COUNT(*) FILTER (WHERE annual_hours IS NOT NULL) AS analyzed_count,
-          COUNT(*) FILTER (WHERE annual_hours IS NOT NULL AND annual_hours < 1000.0) AS pt_count,
-          MEDIAN(annualized_pay) FILTER (
-            WHERE annual_hours >= 1750.0 AND annualized_pay > 0
-          ) AS ft_median_pay
-        FROM resolved
-        """).fetchone()
-    analyzed_count = int(summary_row[0]) if summary_row and summary_row[0] else 0
-    pt_count = int(summary_row[1]) if summary_row and summary_row[1] else 0
-    ft_median_pay = (
-        float(summary_row[2]) if summary_row and summary_row[2] is not None else None
-    )
 
     band_rows = conn.execute(f"""
         {cte},
@@ -234,7 +310,7 @@ def compute_hours_distribution(
             }
         )
 
-    part_time_pct = round(pt_count / analyzed_count, 4) if analyzed_count > 0 else 0.0
+    part_time_pct = round(pt_count / headcount, 4) if headcount > 0 else 0.0
     return {
         "column_present": True,
         "hours_source": hours_source,

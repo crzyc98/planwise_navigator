@@ -227,7 +227,7 @@ enrollment_events AS (
       WHEN efo.is_reenrollment_sweep THEN {{ reenrollment_sweep_date('efo') }}
       WHEN EXTRACT(YEAR FROM efo.employee_hire_date) = efo.simulation_year
         THEN CAST(efo.plan_eligibility_date + efo.auto_enrollment_window_days * INTERVAL '1 day' AS TIMESTAMP)
-      ELSE CAST((efo.simulation_year || '-01-15 08:00:00') AS TIMESTAMP)
+      ELSE CAST(GREATEST(MAKE_DATE(efo.simulation_year, 1, 15), efo.plan_eligibility_date) AS TIMESTAMP) + INTERVAL '8 hours'
     END as effective_date,
 
     -- Event details based on enrollment type (Phase 2: E062 Fix)
@@ -424,7 +424,7 @@ year_over_year_enrollment_events AS (
     aw.employee_ssn,
     'enrollment' as event_type,
     aw.simulation_year,
-    CAST((aw.simulation_year || '-06-15 12:00:00') AS TIMESTAMP) as effective_date,  -- Mid-year enrollment
+    CAST(GREATEST(MAKE_DATE(aw.simulation_year, 6, 15), aw.plan_eligibility_date) AS TIMESTAMP) + INTERVAL '12 hours' as effective_date,  -- Mid-year enrollment, never before plan eligibility
 
     -- Event details for year-over-year conversions
     'Year-over-year voluntary enrollment - ' ||
@@ -493,6 +493,7 @@ year_over_year_enrollment_events AS (
     AND COALESCE(pes.ever_opted_out, false) = false
     -- Feature 103: never convert plan-ineligible employees
     AND aw.is_plan_ineligible_override = false
+    AND aw.is_plan_eligible = true
     -- Exclude recent hires (handled by new hire enrollment logic)
     AND aw.employee_hire_date < CAST(aw.simulation_year || '-01-01' AS DATE)
     -- Apply year-over-year conversion probability
@@ -594,7 +595,10 @@ opt_out_events AS (
           efo.plan_eligibility_date + INTERVAL '{{ require_number(var("auto_enrollment_opt_out_grace_period", 30), "auto_enrollment_opt_out_grace_period") }}' DAY)
       WHEN EXTRACT(YEAR FROM efo.employee_hire_date) = efo.simulation_year
         THEN CAST(efo.plan_eligibility_date + efo.auto_enrollment_window_days * INTERVAL '1 day' + INTERVAL '{{ require_number(var("auto_enrollment_opt_out_grace_period", 30), "auto_enrollment_opt_out_grace_period") }}' DAY AS TIMESTAMP)
-      ELSE CAST((efo.simulation_year || '-06-15 14:00:00') AS TIMESTAMP)
+      ELSE GREATEST(
+        CAST((efo.simulation_year || '-06-15 14:00:00') AS TIMESTAMP),
+        CAST(efo.plan_eligibility_date + INTERVAL '{{ require_number(var("auto_enrollment_opt_out_grace_period", 30), "auto_enrollment_opt_out_grace_period") }}' DAY AS TIMESTAMP)
+      )
     END as effective_date,
 
     -- Opt-out event details
