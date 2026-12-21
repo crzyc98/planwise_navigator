@@ -217,6 +217,121 @@ def _normalize_weights(counts: List[int], total: int) -> List[float]:
     return weights
 
 
+def attach_resolved_annual_hours(
+    conn: duckdb.DuckDBPyConnection,
+    columns: Sequence[str],
+    *,
+    column_name: str = "_annual_hours",
+) -> bool:
+    """Attach per-row resolved annual hours onto `census` using the shared staging logic.
+
+    Uses `scheduled_hours_per_week * 52` whenever non-null on a row, falling back
+    to annualized `hours_worked` (matching `stg_census_data` and `compute_hours_distribution`)
+    when `scheduled_hours_per_week` is null or absent. Returns True if at least one
+    row resolved to a non-null annual hours figure.
+    """
+    scheduled_col = _pick_column(
+        columns, CENSUS_SCHEDULED_HOURS_COLUMNS, "scheduled hours column"
+    )
+    hours_worked_col = _pick_column(
+        columns, CENSUS_HOURS_WORKED_COLUMNS, "hours worked column"
+    )
+    hire_col = _pick_column(columns, CENSUS_HIRE_DATE_COLUMNS, "hire date column")
+
+    conn.execute(f"ALTER TABLE census ADD COLUMN {column_name} DOUBLE")
+    if not scheduled_col and not hours_worked_col:
+        return False
+
+    sched_expr = (
+        f"TRY_CAST({scheduled_col} AS DOUBLE)" if scheduled_col else "NULL::DOUBLE"
+    )
+    worked_expr = (
+        f"TRY_CAST({hours_worked_col} AS DOUBLE)"
+        if hours_worked_col
+        else "NULL::DOUBLE"
+    )
+    hire_expr = f"TRY_CAST({hire_col} AS DATE)" if hire_col else "NULL::DATE"
+
+    conn.execute(f"""
+        CREATE OR REPLACE TEMP TABLE _resolved_hours_map AS
+        WITH raw_rows AS (
+          SELECT
+            rowid AS _rid,
+            {sched_expr} AS sched_weekly,
+            {worked_expr} AS worked_annual,
+            {hire_expr} AS hire_date
+          FROM census
+        ),
+        hire_years AS (
+          SELECT YEAR(hire_date) AS hire_year, COUNT(*) AS hire_count
+          FROM raw_rows
+          GROUP BY YEAR(hire_date)
+        ),
+        census_year AS (
+          SELECT COALESCE(
+            (
+              SELECT MAX(hire_year)
+              FROM hire_years
+              WHERE hire_year IS NOT NULL
+                AND hire_count >= GREATEST(1, (SELECT COUNT(*) FROM raw_rows) * 0.01)
+            ),
+            2024
+          ) AS yr
+        ),
+        with_days AS (
+          SELECT
+            r.*,
+            (r.hire_date IS NOT NULL AND YEAR(r.hire_date) = cy.yr) AS is_census_hire,
+            DATE_DIFF('day', MAKE_DATE(cy.yr, 1, 1), MAKE_DATE(cy.yr + 1, 1, 1)) AS days_in_year,
+            CASE
+              WHEN r.hire_date IS NOT NULL AND YEAR(r.hire_date) = cy.yr
+              THEN GREATEST(0, DATE_DIFF('day', r.hire_date, MAKE_DATE(cy.yr, 12, 31)) + 1)
+              ELSE DATE_DIFF('day', MAKE_DATE(cy.yr, 1, 1), MAKE_DATE(cy.yr + 1, 1, 1))
+            END AS days_employed
+          FROM raw_rows r
+          CROSS JOIN census_year cy
+        ),
+        with_qualifying AS (
+          SELECT
+            wd.*,
+            CASE
+              WHEN wd.sched_weekly IS NULL
+               AND wd.worked_annual IS NOT NULL
+               AND wd.worked_annual > 0
+               AND wd.is_census_hire
+               AND wd.days_employed >= {MIN_ANNUALIZATION_DAYS}
+              THEN LEAST(2080.0, GREATEST(0.0, wd.worked_annual * wd.days_in_year / wd.days_employed))
+            END AS qualifying_annual_hours
+          FROM with_days wd
+        )
+        SELECT
+          _rid,
+          CASE
+            WHEN sched_weekly IS NOT NULL THEN GREATEST(0.0, sched_weekly * 52.0)
+            WHEN worked_annual IS NULL THEN NULL::DOUBLE
+            WHEN is_census_hire THEN COALESCE(
+              qualifying_annual_hours,
+              MEDIAN(qualifying_annual_hours) OVER (),
+              CASE WHEN worked_annual > 0 THEN LEAST(2080.0, worked_annual) ELSE NULL::DOUBLE END
+            )
+            WHEN worked_annual <= 0 THEN NULL::DOUBLE
+            ELSE LEAST(2080.0, worked_annual)
+          END AS annual_hours
+        FROM with_qualifying
+    """)
+    conn.execute(f"""
+        UPDATE census
+        SET {column_name} = m.annual_hours
+        FROM _resolved_hours_map m
+        WHERE census.rowid = m._rid
+    """)
+    conn.execute("DROP TABLE _resolved_hours_map")
+    non_null_row = conn.execute(
+        f"SELECT COUNT(*) FROM census WHERE {column_name} IS NOT NULL"
+    ).fetchone()
+    return bool(non_null_row and int(non_null_row[0]) > 0)
+
+
 def compute_hours_distribution(
     conn: duckdb.DuckDBPyConnection,
     columns: Sequence[str],

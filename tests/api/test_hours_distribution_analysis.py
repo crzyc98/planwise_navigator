@@ -174,4 +174,59 @@ def test_analyze_compensation_full_time_only_avoids_part_time_discount(
     assert mixed["total_employees"] == 30
     assert fte["total_employees"] == 15
     assert fte["levels"][0]["min_compensation"] >= 60000.0
+    assert "full-time only" in fte["analysis_type"]
     assert mixed["levels"][0]["min_compensation"] < 30000.0
+
+    # H9 edge case 1: NULL scheduled_hours_per_week with populated hours_worked must NOT treat PT as FT.
+    null_sched_path = ws_dir / "census_null_sched.parquet"
+    rows_null_sched = [
+        (f"FT_{i}", "2020-01-01", 1, 60000.0 + i * 1000.0, None, 2080.0)
+        for i in range(10)
+    ] + [
+        (f"PT_{i}", "2020-01-01", 1, 12000.0 + i * 500.0, None, 500.0)
+        for i in range(20)
+    ]
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("""
+            CREATE TABLE census (
+              employee_id VARCHAR,
+              employee_hire_date DATE,
+              job_level INTEGER,
+              employee_gross_compensation DOUBLE,
+              scheduled_hours_per_week DOUBLE,
+              hours_worked DOUBLE
+            )
+        """)
+        conn.executemany(
+            "INSERT INTO census VALUES (?, ?, ?, ?, ?, ?)", rows_null_sched
+        )
+        conn.execute(f"COPY census TO '{null_sched_path}' (FORMAT PARQUET)")
+
+    fte_null_sched = svc.analyze_compensation_by_level(
+        ws_id, "data/census_null_sched.parquet", lookback_years=0, full_time_only=True
+    )
+    assert fte_null_sched["total_employees"] == 10
+    assert fte_null_sched["levels"][0]["min_compensation"] >= 60000.0
+
+    # H9 edge case 2: Fewer than 10 FT employees must raise ValueError instead of silently mixing PT.
+    small_ft_path = ws_dir / "census_small_ft.parquet"
+    rows_small_ft = [
+        (f"FT_{i}", "2020-01-01", 1, 60000.0 + i * 1000.0, 2080.0) for i in range(9)
+    ] + [(f"PT_{i}", "2020-01-01", 1, 12000.0 + i * 500.0, 500.0) for i in range(20)]
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("""
+            CREATE TABLE census (
+              employee_id VARCHAR,
+              employee_hire_date DATE,
+              job_level INTEGER,
+              employee_gross_compensation DOUBLE,
+              hours_worked DOUBLE
+            )
+        """)
+        conn.executemany("INSERT INTO census VALUES (?, ?, ?, ?, ?)", rows_small_ft)
+        conn.execute(f"COPY census TO '{small_ft_path}' (FORMAT PARQUET)")
+
+    with pytest.raises(ValueError, match="Insufficient full-time sample"):
+        svc.analyze_compensation_by_level(
+            ws_id, "data/census_small_ft.parquet", lookback_years=0, full_time_only=True
+        )

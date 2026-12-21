@@ -42,7 +42,7 @@
   END
 {% endmacro %}
 
-{% macro get_eligibility_reason(hire_date_column, simulation_year_value, employment_status_column, already_enrolled_flag, scope_expression=none) %}
+{% macro get_eligibility_reason(hire_date_column, simulation_year_value, employment_status_column, already_enrolled_flag, scope_expression=none, plan_eligibility_date_column=none) %}
   CASE
     WHEN {{ employment_status_column }} != 'active' THEN 'not_active'
     WHEN COALESCE({{ already_enrolled_flag }}, false) = true THEN 'already_enrolled'
@@ -50,7 +50,7 @@
       {% if scope_expression is none %}
       {{ is_eligible_for_auto_enrollment(hire_date_column, simulation_year_value) }}
       {% else %}
-      {{ is_eligible_for_auto_enrollment_scope(hire_date_column, simulation_year_value, scope_expression) }}
+      {{ is_eligible_for_auto_enrollment_scope(hire_date_column, simulation_year_value, scope_expression, plan_eligibility_date_column) }}
       {% endif %}
     ) THEN 'outside_scope'
     ELSE 'eligible'

@@ -151,27 +151,6 @@ employee_contributions AS (
                 CASE
                     WHEN COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31)) < elig.match_entry_date
                     THEN 0.0
-                    WHEN workforce.comp_periods IS NOT NULL
-                    THEN ROUND(
-                        COALESCE(
-                            LIST_SUM(
-                                LIST_TRANSFORM(
-                                    workforce.comp_periods,
-                                    lambda seg: CASE
-                                        WHEN seg.e >= elig.match_entry_date
-                                         AND seg.s <= COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))
-                                         AND seg.sal > 0
-                                        THEN seg.sal
-                                            * (DATEDIFF('day', GREATEST(seg.s, elig.match_entry_date), LEAST(seg.e, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31)))) + 1)
-                                            / DATEDIFF('day', MAKE_DATE({{ simulation_year }}, 1, 1), MAKE_DATE({{ simulation_year }} + 1, 1, 1))::DOUBLE
-                                        ELSE 0.0
-                                    END
-                                )
-                            ),
-                            0.0
-                        ),
-                        2
-                    )
                     ELSE ROUND(
                         ec.total_contribution_base_compensation * GREATEST(0.0, LEAST(1.0,
                             (DATEDIFF('day', elig.match_entry_date, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))) + 1)::DOUBLE

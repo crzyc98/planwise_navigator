@@ -1705,6 +1705,12 @@ class FileService:
                 conn.execute("ALTER TABLE census ADD COLUMN _level INTEGER")
                 conn.execute(f"UPDATE census SET _level = CAST({level_col} AS INTEGER)")
 
+            has_resolved_hours = False
+            if full_time_only:
+                from .census_hours_analysis import attach_resolved_annual_hours
+
+                has_resolved_hours = attach_resolved_annual_hours(conn, columns)
+
             # Filter to active employees if status column exists
             if "active" in columns:
                 conn.execute(
@@ -1801,58 +1807,35 @@ class FileService:
                 "DELETE FROM census WHERE _compensation <= 0 OR _compensation >= 2000000"
             )
 
-            # Optionally restrict to full-time employees (>= 1,750 annual hours)
+            # Optionally restrict to full-time employees (>= 1,750 resolved annual hours)
             # so ranges are FTE-normalized when hours-based pay scaling is enabled.
+            # Never silently fall back to mixed full-time + part-time rows.
             if full_time_only:
-                sched_col = next(
-                    (
-                        validate_column_name_from_set(
-                            c,
-                            set(CENSUS_SCHEDULED_HOURS_COLUMNS),
-                            "scheduled hours column",
-                        )
-                        for c in CENSUS_SCHEDULED_HOURS_COLUMNS
-                        if c in columns
-                    ),
-                    None,
-                )
-                worked_col = next(
-                    (
-                        validate_column_name_from_set(
-                            c,
-                            set(CENSUS_HOURS_WORKED_COLUMNS),
-                            "hours worked column",
-                        )
-                        for c in CENSUS_HOURS_WORKED_COLUMNS
-                        if c in columns
-                    ),
-                    None,
-                )
-                ft_pred: Optional[str] = None
-                if sched_col:
-                    ft_pred = f"(TRY_CAST({sched_col} AS DOUBLE) IS NULL OR TRY_CAST({sched_col} AS DOUBLE) * 52.0 >= 1750.0)"
-                elif worked_col:
-                    worked_expr = (
-                        f"CASE WHEN _days_worked < 365 AND _days_worked >= 30 "
-                        f"THEN LEAST(2080.0, TRY_CAST({worked_col} AS DOUBLE) * 365.0 / _days_worked) "
-                        f"ELSE TRY_CAST({worked_col} AS DOUBLE) END"
-                        if annualized
-                        else f"TRY_CAST({worked_col} AS DOUBLE)"
+                if not has_resolved_hours:
+                    raise ValueError(
+                        "Cannot fit full-time-only compensation ranges: census has no usable "
+                        "scheduled_hours_per_week or hours_worked data."
                     )
-                    ft_pred = f"(TRY_CAST({worked_col} AS DOUBLE) IS NULL OR TRY_CAST({worked_col} AS DOUBLE) <= 0 OR ({worked_expr}) >= 1750.0)"
-
-                if ft_pred:
-                    ft_count = _fetchone_scalar(
-                        conn.execute(f"SELECT COUNT(*) FROM census WHERE {ft_pred}")
+                ft_count = _fetchone_scalar(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM census WHERE _annual_hours IS NOT NULL AND _annual_hours >= 1750.0"
                     )
-                    if ft_count and ft_count >= 10:
-                        conn.execute(f"DELETE FROM census WHERE NOT ({ft_pred})")
-                        suffix_note = "full-time only (>= 1,750 hrs/yr)"
-                        lookback_description = (
-                            f"{lookback_description}; {suffix_note}"
-                            if lookback_description
-                            else f"All employees ({suffix_note})"
-                        )
+                )
+                if not ft_count or ft_count < 10:
+                    raise ValueError(
+                        f"Insufficient full-time sample for FTE-normalized compensation fitting: "
+                        f"found {int(ft_count or 0)} full-time employee(s) (>= 1,750 hrs/yr), "
+                        f"need at least 10. Enter full-time ranges manually or disable hours-based pay scaling."
+                    )
+                conn.execute(
+                    "DELETE FROM census WHERE _annual_hours IS NULL OR _annual_hours < 1750.0"
+                )
+                suffix_note = "full-time only (>= 1,750 hrs/yr)"
+                lookback_description = (
+                    f"{lookback_description}; {suffix_note}"
+                    if lookback_description
+                    else f"All employees ({suffix_note})"
+                )
 
             total_count = _fetchone_scalar(conn.execute("SELECT COUNT(*) FROM census"))
             if total_count == 0:

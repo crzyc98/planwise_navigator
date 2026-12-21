@@ -135,12 +135,9 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
       : result.suggested_levels?.map(row => ({ level: row.level, name: row.name, minComp: Math.round(row.suggested_min * compScaleFactor), maxComp: Math.round(row.suggested_max * compScaleFactor) }));
     if (!levels?.length) throw new Error(result.message || 'No compensation ranges could be derived.');
     const describe = (rows: typeof levels) => rows.map(row => `${row.name}: $${row.minComp.toLocaleString()}–$${row.maxComp.toLocaleString()}`).join('; ');
-    const fteNote = useFteCompFitting
-      ? ' Fitted from full-time employees (>= 1,750 hrs/yr) because hours-based pay scaling is enabled.'
-      : '';
     return {
       update: { jobLevelCompensation: levels }, analysis: result,
-      description: `${result.analysis_type}; ${result.total_employees} employees. Lookback: ${compLookbackYears === 0 ? 'all employees' : `last ${compLookbackYears} years`}; scaling: ${compScaleFactor}×.${fteNote} ${result.message || ''}`,
+      description: `${result.analysis_type}; ${result.total_employees} employees. Lookback: ${compLookbackYears === 0 ? 'all employees' : `last ${compLookbackYears} years`}; scaling: ${compScaleFactor}×. ${result.message || ''}`,
       before: describe(formData.jobLevelCompensation), after: describe(levels),
     };
   });

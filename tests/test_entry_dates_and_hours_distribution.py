@@ -319,7 +319,6 @@ def test_midyear_match_proration_excludes_pre_entry_optout_and_avoids_double_dis
                 0.5041::DOUBLE AS match_entry_proration_factor,
                 3100.0::DOUBLE AS total_contribution_base_compensation,
                 0.06::DOUBLE AS effective_annual_deferral_rate,
-                NULL::STRUCT(s DATE, e DATE, sal DOUBLE)[] AS comp_periods,
                 NULL::STRUCT(s DATE, e DATE, rate DOUBLE)[] AS rate_periods
               UNION ALL
               SELECT
@@ -333,24 +332,44 @@ def test_midyear_match_proration_excludes_pre_entry_optout_and_avoids_double_dis
                 0.5041::DOUBLE AS match_entry_proration_factor,
                 36500.0::DOUBLE AS total_contribution_base_compensation,
                 (0.06 * 184 / 365)::DOUBLE AS effective_annual_deferral_rate,
-                [{'s': DATE '2025-01-01', 'e': DATE '2025-12-31', 'sal': 36500.0}] AS comp_periods,
                 [
                   {'s': DATE '2025-01-01', 'e': DATE '2025-06-30', 'rate': 0.0},
                   {'s': DATE '2025-07-01', 'e': DATE '2025-12-31', 'rate': 0.06}
+                ] AS rate_periods
+              UNION ALL
+              SELECT
+                'jul_enroll_with_10pct_raise' AS emp,
+                FALSE AS is_same_year_enroll_optout,
+                DATE '2025-01-01' AS employment_start_date,
+                DATE '2025-12-31' AS employment_end_date,
+                DATE '2025-07-01' AS enroll_date,
+                NULL::DATE AS opt_out_date,
+                DATE '2025-07-01' AS match_entry_date,
+                0.5041::DOUBLE AS match_entry_proration_factor,
+                -- $36,500 for 181 days ($18,100) + $40,150 for 184 days ($20,240) = $38,340 earned
+                38340.0::DOUBLE AS total_contribution_base_compensation,
+                (0.03 * 184 / 365)::DOUBLE AS effective_annual_deferral_rate,
+                [
+                  {'s': DATE '2025-01-01', 'e': DATE '2025-06-30', 'rate': 0.0},
+                  {'s': DATE '2025-07-01', 'e': DATE '2025-12-31', 'rate': 0.03}
                 ] AS rate_periods
             ),
             evaled AS (
               SELECT
                 emp,
+                ROUND(total_contribution_base_compensation * effective_annual_deferral_rate, 2) AS annual_deferrals,
                 CASE
                   WHEN match_entry_proration_factor < 1.0 AND is_same_year_enroll_optout THEN
                     CASE WHEN LEAST(opt_out_date, employment_end_date) < match_entry_date THEN 0.0
                     ELSE total_contribution_base_compensation END
                   WHEN match_entry_proration_factor < 1.0 AND match_entry_date > employment_start_date THEN
-                    ROUND(LIST_SUM(LIST_TRANSFORM(comp_periods, lambda seg: CASE
-                      WHEN seg.e >= match_entry_date AND seg.s <= employment_end_date AND seg.sal > 0
-                      THEN seg.sal * (DATEDIFF('day', GREATEST(seg.s, match_entry_date), LEAST(seg.e, employment_end_date)) + 1) / 365.0
-                      ELSE 0.0 END)), 2)
+                    ROUND(
+                      total_contribution_base_compensation * GREATEST(0.0, LEAST(1.0,
+                        (DATEDIFF('day', match_entry_date, employment_end_date) + 1)::DOUBLE
+                        / NULLIF((DATEDIFF('day', employment_start_date, employment_end_date) + 1)::DOUBLE, 0.0)
+                      )),
+                      2
+                    )
                   ELSE total_contribution_base_compensation
                 END AS eligible_comp,
                 CASE
@@ -368,6 +387,7 @@ def test_midyear_match_proration_excludes_pre_entry_optout_and_avoids_double_dis
             )
             SELECT
               emp,
+              annual_deferrals,
               eligible_comp,
               eff_rate,
               ROUND(eligible_comp * LEAST(eff_rate, 0.06), 2) AS match_at_6pct_cap,
@@ -377,12 +397,22 @@ def test_midyear_match_proration_excludes_pre_entry_optout_and_avoids_double_dis
         """).fetchall()
     by_emp = {r[0]: r[1:] for r in rows}
     # Jan enroll/opt-out before Jul match entry: $0 comp, 0% rate, $0 match.
-    assert by_emp["jan_optout"] == (0.0, 0.0, 0.0, 0.0)
+    assert by_emp["jan_optout"][1:] == (0.0, 0.0, 0.0, 0.0)
     # Jul enroll at 6% + Jul match entry on $36,500/yr: $18,400 post-entry comp, 6% rate -> $1,104 match (NOT $556.54!).
-    assert by_emp["jul_enroll_and_match"][0] == pytest.approx(18400.0)
-    assert by_emp["jul_enroll_and_match"][1] == pytest.approx(0.06)
-    assert by_emp["jul_enroll_and_match"][2] == pytest.approx(1104.0)
-    assert by_emp["jul_enroll_and_match"][3] == pytest.approx(736.0)
+    assert by_emp["jul_enroll_and_match"][0] == pytest.approx(1104.0)
+    assert by_emp["jul_enroll_and_match"][1] == pytest.approx(18400.0)
+    assert by_emp["jul_enroll_and_match"][2] == pytest.approx(0.06)
+    assert by_emp["jul_enroll_and_match"][3] == pytest.approx(1104.0)
+    assert by_emp["jul_enroll_and_match"][4] == pytest.approx(736.0)
+    # Jul enroll at 3% + simultaneous 10% raise ($36.5k -> $40.15k): 100%-tier match equals actual deferrals ($579.83), never exceeds!
+    deferrals_raise, comp_raise, rate_raise, match_raise, _ = by_emp[
+        "jul_enroll_with_10pct_raise"
+    ]
+    assert deferrals_raise == pytest.approx(579.83)
+    assert rate_raise == pytest.approx(0.03)
+    assert match_raise == pytest.approx(579.83)
+    assert match_raise <= deferrals_raise + 0.01
+    assert comp_raise == pytest.approx(19327.56)
 
 
 @pytest.mark.parametrize("bad_age", [[], {}, float("nan"), float("inf")])
