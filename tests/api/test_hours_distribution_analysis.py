@@ -273,3 +273,65 @@ def test_analyze_compensation_full_time_only_avoids_part_time_discount(
     )
     assert fte_inactive["total_employees"] == 10
     assert fte_inactive["levels"][0]["min_compensation"] >= 60000.0
+
+    # H9 edge case 4: Superseded duplicate row must NOT inherit FT median and inflate FT count from 9 to 10.
+    dup_path = ws_dir / "census_dup_ft.parquet"
+    rows_dup = [
+        (f"FT_{i}", "2024-02-01", None, True, 1, 60000.0 + i * 1000.0, 2080.0)
+        for i in range(9)
+    ] + [
+        # Superseded duplicate of FT_0 with an earlier hire date & 300 hrs
+        ("FT_0", "2024-01-15", None, True, 1, 15000.0, 300.0),
+    ]
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("""
+            CREATE TABLE census (
+              employee_id VARCHAR,
+              employee_hire_date DATE,
+              employee_termination_date DATE,
+              active BOOLEAN,
+              job_level INTEGER,
+              employee_gross_compensation DOUBLE,
+              hours_worked DOUBLE
+            )
+        """)
+        conn.executemany("INSERT INTO census VALUES (?, ?, ?, ?, ?, ?, ?)", rows_dup)
+        conn.execute(f"COPY census TO '{dup_path}' (FORMAT PARQUET)")
+
+    with pytest.raises(ValueError, match="Insufficient full-time sample"):
+        svc.analyze_compensation_by_level(
+            ws_id, "data/census_dup_ft.parquet", lookback_years=0, full_time_only=True
+        )
+
+    # H9 edge case 5: Terminated row with active=True must NOT inherit FT median and inflate FT count from 9 to 10.
+    term_active_path = ws_dir / "census_term_active.parquet"
+    rows_term_active = [
+        (f"FT_{i}", "2024-02-01", None, True, 1, 60000.0 + i * 1000.0, 2080.0)
+        for i in range(9)
+    ] + [
+        ("TERM_ACT", "2024-01-15", "2024-06-01", True, 1, 20000.0, 300.0),
+    ]
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("""
+            CREATE TABLE census (
+              employee_id VARCHAR,
+              employee_hire_date DATE,
+              employee_termination_date DATE,
+              active BOOLEAN,
+              job_level INTEGER,
+              employee_gross_compensation DOUBLE,
+              hours_worked DOUBLE
+            )
+        """)
+        conn.executemany(
+            "INSERT INTO census VALUES (?, ?, ?, ?, ?, ?, ?)", rows_term_active
+        )
+        conn.execute(f"COPY census TO '{term_active_path}' (FORMAT PARQUET)")
+
+    with pytest.raises(ValueError, match="Insufficient full-time sample"):
+        svc.analyze_compensation_by_level(
+            ws_id,
+            "data/census_term_active.parquet",
+            lookback_years=0,
+            full_time_only=True,
+        )

@@ -332,6 +332,7 @@ def attach_resolved_annual_hours(
         SELECT
           _rid,
           CASE
+            WHEN NOT is_starting_workforce THEN NULL::DOUBLE
             WHEN sched_weekly IS NOT NULL THEN GREATEST(0.0, sched_weekly * 52.0)
             WHEN worked_annual IS NULL THEN NULL::DOUBLE
             WHEN is_census_hire THEN COALESCE(
