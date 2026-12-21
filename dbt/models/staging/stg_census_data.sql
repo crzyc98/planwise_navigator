@@ -238,6 +238,69 @@ hourly_rates AS (
   FROM hourly_rate_candidates
 ),
 
+-- Derive scheduled_hours_per_week from hours_worked when scheduled_hours_per_week is absent.
+-- Runs after hourly_rates so census_hourly_rate precedence is unchanged. Active census-year
+-- hires with at least census_pay_min_days are annualized by days_in_year / days_employed;
+-- shorter census-year hires fall back to the median annualized schedule of qualifying hires.
+hours_schedule_days AS (
+  SELECT
+    hr.*,
+    YEAR(hr.employee_hire_date) = YEAR(c.year_start)
+      AND hr.employee_termination_date IS NULL AS hours_census_year_active_hire,
+    DATE_DIFF('day', c.year_start, c.year_end) AS hours_days_in_year,
+    GREATEST(0, DATE_DIFF('day',
+      GREATEST(hr.employee_hire_date, c.year_start),
+      LEAST(COALESCE(hr.employee_termination_date, c.year_end - INTERVAL 1 DAY),
+        c.year_end - INTERVAL 1 DAY)
+    ) + 1) AS hours_days_employed
+  FROM hourly_rates hr
+  CROSS JOIN census_calendar c
+),
+hours_schedule_rates AS (
+  SELECT
+    hsd.*,
+    CASE
+      WHEN hsd.scheduled_hours_per_week IS NULL
+        AND hsd.hours_worked IS NOT NULL
+        AND hsd.hours_worked > 0
+        AND hsd.hours_census_year_active_hire
+        AND hsd.hours_days_employed >= {{ var('census_pay_min_days', 30) }}
+      THEN LEAST(40.0, GREATEST(0.0,
+        (hsd.hours_worked * hsd.hours_days_in_year / hsd.hours_days_employed) / 52.0
+      ))
+    END AS qualifying_annualized_weekly_hours
+  FROM hours_schedule_days hsd
+),
+hours_schedule AS (
+  SELECT
+    hsr.* EXCLUDE (scheduled_hours_per_week, hours_census_year_active_hire,
+      hours_days_in_year, hours_days_employed, qualifying_annualized_weekly_hours),
+    CASE
+      WHEN hsr.scheduled_hours_per_week IS NOT NULL THEN hsr.scheduled_hours_per_week
+      WHEN hsr.hours_worked IS NULL THEN NULL::DECIMAL(5,2)
+      WHEN hsr.hours_worked <= 0 THEN CAST(0.00 AS DECIMAL(5,2))
+      WHEN hsr.hours_census_year_active_hire THEN
+        CAST(ROUND(
+          COALESCE(
+            hsr.qualifying_annualized_weekly_hours,
+            MEDIAN(hsr.qualifying_annualized_weekly_hours) OVER (),
+            LEAST(40.0, GREATEST(0.0, hsr.hours_worked / 52.0))
+          ), 2
+        ) AS DECIMAL(5,2))
+      ELSE CAST(ROUND(LEAST(40.0, GREATEST(0.0, hsr.hours_worked / 52.0)), 2) AS DECIMAL(5,2))
+    END AS scheduled_hours_per_week,
+    CASE
+      WHEN hsr.scheduled_hours_per_week IS NOT NULL THEN 'scheduled_hours_per_week'
+      WHEN hsr.hours_worked IS NULL THEN NULL::VARCHAR
+      WHEN hsr.hours_worked <= 0 THEN 'hours_worked_full_year'
+      WHEN hsr.hours_census_year_active_hire
+        AND hsr.qualifying_annualized_weekly_hours IS NOT NULL THEN 'hours_worked_annualized'
+      WHEN hsr.hours_census_year_active_hire THEN 'hours_worked_hire_median'
+      ELSE 'hours_worked_full_year'
+    END AS scheduled_hours_source
+  FROM hours_schedule_rates hsr
+),
+
 -- Calculate eligibility and enrollment fields
 eligibility_data AS (
   SELECT
@@ -258,7 +321,7 @@ eligibility_data AS (
           THEN (SELECT plan_end FROM plan_calendar)
           ELSE NULL
       END AS employee_enrollment_date
-  FROM hourly_rates ad
+  FROM hours_schedule ad
 )
 
 -- **FIX**: Select only the first occurrence of each employee_id after deduplication
@@ -283,6 +346,8 @@ SELECT
     employer_match_contribution,
     eligibility_entry_date,
     scheduled_hours_per_week,
+    scheduled_hours_source,
+    hours_worked,
     census_hourly_rate,
     census_hourly_rate_source,
     employee_eligibility_date,

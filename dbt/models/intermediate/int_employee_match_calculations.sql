@@ -115,11 +115,20 @@ employee_contributions AS (
         ec.employee_id,
         ec.plan_design_id,
         ec.simulation_year,
-        ec.annual_contribution_amount AS annual_deferrals,
+        CASE
+            WHEN COALESCE(elig.match_entry_proration_factor, 1.0) < 1.0
+            THEN ROUND(ec.annual_contribution_amount * elig.match_entry_proration_factor, 2)
+            ELSE ec.annual_contribution_amount
+        END AS annual_deferrals,
         -- Feature 101: use the active-enrollment-window base so employer match follows
         -- the windowed contribution for same-year enroll→opt-out employees
-        -- (equals prorated_annual_compensation for everyone else).
-        ec.total_contribution_base_compensation AS eligible_compensation,
+        -- (equals prorated_annual_compensation for everyone else), further prorated
+        -- when match has a mid-year entry date later than plan entry.
+        CASE
+            WHEN COALESCE(elig.match_entry_proration_factor, 1.0) < 1.0
+            THEN ROUND(ec.total_contribution_base_compensation * elig.match_entry_proration_factor, 2)
+            ELSE ec.total_contribution_base_compensation
+        END AS eligible_compensation,
         ec.effective_annual_deferral_rate AS deferral_rate,
         ec.is_enrolled_flag AS is_enrolled,
         ec.first_contribution_date AS enrollment_date,

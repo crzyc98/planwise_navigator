@@ -35,6 +35,7 @@ const SCALARS: Mapping[] = [
   ['totalTerminationRate', 'total_termination_rate', 100],
   ['newHireTerminationRate', 'new_hire_termination_rate', 100],
   ['partTimeNewHirePct', 'part_time_new_hire_pct', 100],
+  ['scaleNewHirePayByHours', 'scale_new_hire_pay_by_hours'],
   ['meritBudget', 'merit_budget', 100], ['colaRate', 'cola_rate', 100],
   ['promoIncrease', 'promotion_base_increase_pct', 100],
   ['promoDistributionRange', 'promotion_distribution_range', 100],
@@ -110,6 +111,16 @@ function applyEnrollment(variables: Variables, form: FormData): FormData {
   return {
     ...form,
     ...(typeof waitingDays === 'number' ? { dcEligibilityMonths: scaled(waitingDays, 1 / 30) } : {}),
+    dcEligibilityEntryDateFrequency: (typeof variables.plan_eligibility_entry_date_frequency === 'string'
+      ? variables.plan_eligibility_entry_date_frequency : 'immediate') as FormData['dcEligibilityEntryDateFrequency'],
+    ...(rows<Variables>(variables.new_hire_hours_distribution) ? {
+      newHireHoursDistribution: rows<Variables>(variables.new_hire_hours_distribution)!.map(row => ({
+        annualHours: Number(row.annual_hours ?? 2080),
+        weight: Number(row.weight ?? 0),
+        payFactor: Number(row.pay_factor ?? Math.min(1, Number(row.annual_hours ?? 2080) / 2080)),
+        label: typeof row.label === 'string' ? row.label : `${Math.round(Number(row.annual_hours ?? 2080))} hrs/yr`,
+      })),
+    } : {}),
     ...(typeof scope === 'string' ? { dcAutoEnrollScope: scope === 'all_eligible_employees' ? 'all_eligible' : scope } : {}),
     dcVoluntaryEnrollmentRate: variables.voluntary_enrollment_rate == null ? '' : String(percent(variables.voluntary_enrollment_rate)),
     dcNewHireOptOutRate: variables.new_hire_opt_out_rate == null ? '' : String(percent(variables.new_hire_opt_out_rate)),
@@ -138,6 +149,11 @@ function applyEligibility(variables: Variables, form: FormData): FormData {
     MinTenureYears: 'minimum_tenure_years', RequireYearEndActive: 'require_active_at_year_end',
     MinHoursAnnual: 'minimum_hours_annual', AllowTerminatedNewHires: 'allow_terminated_new_hires',
     AllowExperiencedTerminations: 'allow_experienced_terminations',
+    WaitingPeriodMonths: 'waiting_period_months',
+    EntryHoursThreshold: 'entry_hours_threshold',
+    EntryHoursPeriod: 'entry_hours_period',
+    EntryDateFrequency: 'entry_date_frequency',
+    ProrateCompFromEntryDate: 'prorate_comp_from_entry_date',
   };
   for (const family of ['Match', 'Core'] as const) {
     const settings = variables[family === 'Match' ? 'employer_match' : 'employer_core_contribution'];
@@ -149,13 +165,15 @@ function applyEligibility(variables: Variables, form: FormData): FormData {
       ? {} : rawEligibility;
     // int_employer_eligibility consumes nested values only; flat core aliases
     // do not override this model's defaults.
-    const defaults: Record<string, number | boolean> = ELIGIBILITY_DEFAULTS[family];
+    const defaults: Record<string, number | boolean | string> = ELIGIBILITY_DEFAULTS[family];
     for (const [suffix, key] of Object.entries(fields)) {
       changes[`dc${family}${suffix}`] = eligibility[key] ?? defaults[key];
     }
     // The hire-date cutoff applies even in legacy match mode (apply_eligibility: false).
     changes[`dc${family}HiredOnOrAfter`] = typeof rawEligibility.hired_on_or_after === 'string'
       ? rawEligibility.hired_on_or_after : '';
+    changes[`dc${family}MinimumAge`] = typeof rawEligibility.minimum_age === 'number'
+      ? String(rawEligibility.minimum_age) : '';
   }
   return { ...form, ...changes };
 }

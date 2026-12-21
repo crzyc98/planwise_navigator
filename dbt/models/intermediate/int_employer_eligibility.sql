@@ -55,6 +55,19 @@
     core_eligibility.get('hired_on_or_after', none),
     'employer_core_contribution.eligibility.hired_on_or_after'
 ) %}
+{% set core_waiting_period_months = core_eligibility.get('waiting_period_months', 0) | int %}
+{% set core_minimum_age = core_eligibility.get('minimum_age', none) %}
+{% set core_minimum_age_months = ((core_minimum_age | float) * 12) | round | int if core_minimum_age is not none else none %}
+{% set core_entry_hours_threshold = core_eligibility.get('entry_hours_threshold', 0) | int %}
+{% set core_entry_hours_period = core_eligibility.get('entry_hours_period', 'annual') %}
+{% set core_entry_date_frequency = core_eligibility.get('entry_date_frequency', 'immediate') %}
+{% set core_prorate_comp_from_entry_date = core_eligibility.get('prorate_comp_from_entry_date', true) %}
+{% set core_has_entry_gate = (
+    core_waiting_period_months > 0
+    or core_minimum_age_months is not none
+    or core_entry_hours_threshold > 0
+    or core_entry_date_frequency != 'immediate'
+) %}
 
 -- Epic E058: Read employer match eligibility configuration
 {% set employer_match_config = var('employer_match', {}) %}
@@ -77,6 +90,19 @@
 {% set match_hired_on_or_after = require_optional_iso_date(
     match_eligibility.get('hired_on_or_after', none),
     'employer_match.eligibility.hired_on_or_after'
+) %}
+{% set match_waiting_period_months = match_eligibility.get('waiting_period_months', 0) | int %}
+{% set match_minimum_age = match_eligibility.get('minimum_age', none) %}
+{% set match_minimum_age_months = ((match_minimum_age | float) * 12) | round | int if match_minimum_age is not none else none %}
+{% set match_entry_hours_threshold = match_eligibility.get('entry_hours_threshold', 0) | int %}
+{% set match_entry_hours_period = match_eligibility.get('entry_hours_period', 'annual') %}
+{% set match_entry_date_frequency = match_eligibility.get('entry_date_frequency', 'immediate') %}
+{% set match_prorate_comp_from_entry_date = match_eligibility.get('prorate_comp_from_entry_date', true) %}
+{% set match_has_entry_gate = (
+    match_waiting_period_months > 0
+    or match_minimum_age_months is not none
+    or match_entry_hours_threshold > 0
+    or match_entry_date_frequency != 'immediate'
 ) %}
 
 {# #1430: a run-wide status of 'none' excludes everyone; otherwise any design
@@ -127,6 +153,7 @@ WITH hours_calculation AS (
     {{ simulation_year }} AS simulation_year,
     -- Exact current-year completed service from the authoritative accumulator.
     workforce.current_tenure AS current_tenure,
+    workforce.employee_birth_date,
     workforce.employee_hire_date,
     workforce.termination_date,
     workforce.detailed_status_code = 'new_hire_termination'
@@ -183,6 +210,184 @@ FROM {{ ref('int_workforce_state_accumulator') }} workforce
 WHERE workforce.scenario_id = '{{ scenario_id }}'
   AND workforce.simulation_year = {{ simulation_year }}
   AND workforce.employee_id IS NOT NULL
+),
+
+entry_qualification AS (
+    SELECT
+        hc.*,
+        GREATEST(
+            COALESCE(CAST(hc.employee_hire_date AS DATE), '{{ simulation_year }}-01-01'::DATE),
+            '{{ simulation_year }}-01-01'::DATE
+        ) AS active_start_date,
+        LEAST(
+            COALESCE(CAST(hc.termination_date AS DATE), '{{ simulation_year }}-12-31'::DATE),
+            '{{ simulation_year }}-12-31'::DATE
+        ) AS active_end_date,
+        {% if core_has_entry_gate %}
+        CASE
+            WHEN hc.employee_hire_date IS NULL THEN NULL::DATE
+            {% if core_waiting_period_months > 0 %}
+            ELSE CAST(CAST(hc.employee_hire_date AS DATE) + INTERVAL ({{ core_waiting_period_months }}) MONTH AS DATE)
+            {% else %}
+            ELSE CAST(hc.employee_hire_date AS DATE)
+            {% endif %}
+        END AS core_service_qual_date,
+        CASE
+            WHEN hc.employee_hire_date IS NULL THEN NULL::DATE
+            {% if core_minimum_age_months is not none %}
+            WHEN hc.employee_birth_date IS NOT NULL
+              THEN CAST(CAST(hc.employee_birth_date AS DATE) + INTERVAL ({{ core_minimum_age_months }}) MONTH AS DATE)
+            {% endif %}
+            ELSE CAST(hc.employee_hire_date AS DATE)
+        END AS core_age_qual_date,
+        CASE
+            WHEN hc.employee_hire_date IS NULL THEN NULL::DATE
+            {% if core_entry_hours_threshold > 0 %}
+            WHEN COALESCE(hc.scheduled_hours_per_week, 40.0) <= 0 THEN NULL::DATE
+            {% if core_entry_hours_period == 'annual' %}
+            WHEN (COALESCE(hc.scheduled_hours_per_week, 40.0) * 52.0) < {{ core_entry_hours_threshold }} THEN NULL::DATE
+            {% endif %}
+            ELSE CAST(
+                CAST(hc.employee_hire_date AS DATE)
+                + INTERVAL (CAST(CEIL({{ core_entry_hours_threshold }} / ((COALESCE(hc.scheduled_hours_per_week, 40.0) * 52.0) / 365.0)) AS INTEGER)) DAY
+                AS DATE
+            )
+            {% else %}
+            ELSE CAST(hc.employee_hire_date AS DATE)
+            {% endif %}
+        END AS core_hours_qual_date,
+        {% else %}
+        NULL::DATE AS core_service_qual_date,
+        NULL::DATE AS core_age_qual_date,
+        NULL::DATE AS core_hours_qual_date,
+        {% endif %}
+        {% if match_has_entry_gate %}
+        CASE
+            WHEN hc.employee_hire_date IS NULL THEN NULL::DATE
+            {% if match_waiting_period_months > 0 %}
+            ELSE CAST(CAST(hc.employee_hire_date AS DATE) + INTERVAL ({{ match_waiting_period_months }}) MONTH AS DATE)
+            {% else %}
+            ELSE CAST(hc.employee_hire_date AS DATE)
+            {% endif %}
+        END AS match_service_qual_date,
+        CASE
+            WHEN hc.employee_hire_date IS NULL THEN NULL::DATE
+            {% if match_minimum_age_months is not none %}
+            WHEN hc.employee_birth_date IS NOT NULL
+              THEN CAST(CAST(hc.employee_birth_date AS DATE) + INTERVAL ({{ match_minimum_age_months }}) MONTH AS DATE)
+            {% endif %}
+            ELSE CAST(hc.employee_hire_date AS DATE)
+        END AS match_age_qual_date,
+        CASE
+            WHEN hc.employee_hire_date IS NULL THEN NULL::DATE
+            {% if match_entry_hours_threshold > 0 %}
+            WHEN COALESCE(hc.scheduled_hours_per_week, 40.0) <= 0 THEN NULL::DATE
+            {% if match_entry_hours_period == 'annual' %}
+            WHEN (COALESCE(hc.scheduled_hours_per_week, 40.0) * 52.0) < {{ match_entry_hours_threshold }} THEN NULL::DATE
+            {% endif %}
+            ELSE CAST(
+                CAST(hc.employee_hire_date AS DATE)
+                + INTERVAL (CAST(CEIL({{ match_entry_hours_threshold }} / ((COALESCE(hc.scheduled_hours_per_week, 40.0) * 52.0) / 365.0)) AS INTEGER)) DAY
+                AS DATE
+            )
+            {% else %}
+            ELSE CAST(hc.employee_hire_date AS DATE)
+            {% endif %}
+        END AS match_hours_qual_date
+        {% else %}
+        NULL::DATE AS match_service_qual_date,
+        NULL::DATE AS match_age_qual_date,
+        NULL::DATE AS match_hours_qual_date
+        {% endif %}
+    FROM hours_calculation hc
+),
+
+entry_dates AS (
+    SELECT
+        eq.*,
+        {% if core_has_entry_gate %}
+        CASE
+            WHEN eq.employee_hire_date IS NULL OR eq.core_hours_qual_date IS NULL THEN NULL::DATE
+            ELSE {{ next_entry_date("GREATEST(eq.core_service_qual_date, eq.core_age_qual_date, eq.core_hours_qual_date)", "'" ~ core_entry_date_frequency ~ "'") }}
+        END AS core_entry_date,
+        CASE
+            WHEN eq.employee_hire_date IS NULL OR eq.core_age_qual_date IS NULL THEN NULL::DATE
+            ELSE {{ next_entry_date("eq.core_age_qual_date", "'" ~ core_entry_date_frequency ~ "'") }}
+        END AS core_age_entry_date,
+        {% else %}
+        NULL::DATE AS core_entry_date,
+        NULL::DATE AS core_age_entry_date,
+        {% endif %}
+        {% if match_has_entry_gate %}
+        CASE
+            WHEN eq.employee_hire_date IS NULL OR eq.match_hours_qual_date IS NULL THEN NULL::DATE
+            ELSE {{ next_entry_date("GREATEST(eq.match_service_qual_date, eq.match_age_qual_date, eq.match_hours_qual_date)", "'" ~ match_entry_date_frequency ~ "'") }}
+        END AS match_entry_date,
+        CASE
+            WHEN eq.employee_hire_date IS NULL OR eq.match_age_qual_date IS NULL THEN NULL::DATE
+            ELSE {{ next_entry_date("eq.match_age_qual_date", "'" ~ match_entry_date_frequency ~ "'") }}
+        END AS match_age_entry_date
+        {% else %}
+        NULL::DATE AS match_entry_date,
+        NULL::DATE AS match_age_entry_date
+        {% endif %}
+    FROM entry_qualification eq
+),
+
+entry_evaluated AS (
+    SELECT
+        ed.*,
+        {% if core_has_entry_gate %}
+        (
+            ed.core_entry_date IS NOT NULL
+            AND ed.core_entry_date <= '{{ simulation_year }}-12-31'::DATE
+            AND (ed.termination_date IS NULL OR CAST(ed.termination_date AS DATE) >= ed.core_entry_date)
+        ) AS core_meets_entry_gate,
+        {% if core_prorate_comp_from_entry_date %}
+        CASE
+            WHEN ed.core_entry_date IS NOT NULL
+             AND ed.core_entry_date > '{{ simulation_year }}-01-01'::DATE
+             AND ed.core_entry_date <= '{{ simulation_year }}-12-31'::DATE
+             AND ed.active_end_date >= GREATEST(ed.core_entry_date, ed.active_start_date)
+            THEN GREATEST(0.0, LEAST(1.0,
+                (DATEDIFF('day', GREATEST(ed.core_entry_date, ed.active_start_date), ed.active_end_date) + 1)::DOUBLE
+                / NULLIF((DATEDIFF('day', ed.active_start_date, ed.active_end_date) + 1)::DOUBLE, 0.0)
+            ))
+            ELSE 1.0::DOUBLE
+        END AS core_entry_proration_factor,
+        {% else %}
+        1.0::DOUBLE AS core_entry_proration_factor,
+        {% endif %}
+        {% else %}
+        TRUE AS core_meets_entry_gate,
+        1.0::DOUBLE AS core_entry_proration_factor,
+        {% endif %}
+        {% if match_has_entry_gate %}
+        (
+            ed.match_entry_date IS NOT NULL
+            AND ed.match_entry_date <= '{{ simulation_year }}-12-31'::DATE
+            AND (ed.termination_date IS NULL OR CAST(ed.termination_date AS DATE) >= ed.match_entry_date)
+        ) AS match_meets_entry_gate,
+        {% if match_prorate_comp_from_entry_date %}
+        CASE
+            WHEN ed.match_entry_date IS NOT NULL
+             AND ed.match_entry_date > '{{ simulation_year }}-01-01'::DATE
+             AND ed.match_entry_date <= '{{ simulation_year }}-12-31'::DATE
+             AND ed.active_end_date >= GREATEST(ed.match_entry_date, ed.active_start_date)
+            THEN GREATEST(0.0, LEAST(1.0,
+                (DATEDIFF('day', GREATEST(ed.match_entry_date, ed.active_start_date), ed.active_end_date) + 1)::DOUBLE
+                / NULLIF((DATEDIFF('day', ed.active_start_date, ed.active_end_date) + 1)::DOUBLE, 0.0)
+            ))
+            ELSE 1.0::DOUBLE
+        END AS match_entry_proration_factor
+        {% else %}
+        1.0::DOUBLE AS match_entry_proration_factor
+        {% endif %}
+        {% else %}
+        TRUE AS match_meets_entry_gate,
+        1.0::DOUBLE AS match_entry_proration_factor
+        {% endif %}
+    FROM entry_dates ed
 )
 
 SELECT
@@ -206,6 +411,9 @@ SELECT
         WHEN employee_hire_date IS NULL
           OR CAST(employee_hire_date AS DATE) < CAST('{{ match_hired_on_or_after }}' AS DATE)
         THEN FALSE
+        {% endif %}
+        {% if match_has_entry_gate %}
+        WHEN NOT match_meets_entry_gate THEN FALSE
         {% endif %}
         -- Backward compatibility mode: use simple logic when apply_eligibility is false
         WHEN NOT {{ match_apply_eligibility }} THEN
@@ -262,6 +470,12 @@ SELECT
         WHEN employee_hire_date IS NULL THEN 'missing_hire_date'
         WHEN CAST(employee_hire_date AS DATE) < CAST('{{ match_hired_on_or_after }}' AS DATE) THEN 'hired_before_cutoff'
         {% endif %}
+        {% if match_has_entry_gate %}
+        WHEN employee_hire_date IS NULL THEN 'missing_hire_date'
+        WHEN match_hours_qual_date IS NULL THEN 'entry_hours_unmet'
+        WHEN NOT match_meets_entry_gate AND match_age_entry_date > '{{ simulation_year }}-12-31'::DATE THEN 'insufficient_age'
+        WHEN NOT match_meets_entry_gate THEN 'before_entry_date'
+        {% endif %}
         -- Backward compatibility mode
         WHEN NOT {{ match_apply_eligibility }} THEN
             CASE
@@ -295,6 +509,9 @@ SELECT
         WHEN TRUE THEN FALSE
         {% elif core_excluded_designs %}
         WHEN plan_design_id IN ('{{ core_excluded_designs | join("', '") }}') THEN FALSE
+        {% endif %}
+        {% if core_has_entry_gate %}
+        WHEN NOT core_meets_entry_gate THEN FALSE
         {% endif %}
         WHEN {{ meets_core_hours }}
          {% if core_hired_on_or_after is not none %}
@@ -347,6 +564,12 @@ SELECT
         {% if core_hired_on_or_after is not none %}
         WHEN employee_hire_date IS NULL THEN 'missing_hire_date'
         WHEN CAST(employee_hire_date AS DATE) < CAST('{{ core_hired_on_or_after }}' AS DATE) THEN 'hired_before_cutoff'
+        {% endif %}
+        {% if core_has_entry_gate %}
+        WHEN employee_hire_date IS NULL THEN 'missing_hire_date'
+        WHEN core_hours_qual_date IS NULL THEN 'entry_hours_unmet'
+        WHEN NOT core_meets_entry_gate AND core_age_entry_date > '{{ simulation_year }}-12-31'::DATE THEN 'insufficient_age'
+        WHEN NOT core_meets_entry_gate THEN 'before_entry_date'
         {% endif %}
         WHEN NOT {{ meets_core_hours }} THEN 'insufficient_hours'
         WHEN current_tenure < {{ core_minimum_tenure_years }}
@@ -408,9 +631,15 @@ SELECT
     CAST(NULL AS DATE) AS match_hired_on_or_after,
     {% endif %}
 
+    -- Entry-date metadata and mid-year compensation proration factors
+    core_entry_date,
+    core_entry_proration_factor,
+    match_entry_date,
+    match_entry_proration_factor,
+
     CURRENT_TIMESTAMP AS created_at,
     '{{ var("scenario_id", "default") }}' AS scenario_id,
     plan_design_id
 
-FROM hours_calculation
+FROM entry_evaluated
 ORDER BY employee_id

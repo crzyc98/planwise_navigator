@@ -1,0 +1,246 @@
+"""Census annual-hours distribution analysis for new-hire schedule fitting."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import duckdb
+
+from .sql_security import (
+    CENSUS_COMPENSATION_COLUMNS,
+    CENSUS_HIRE_DATE_COLUMNS,
+    CENSUS_HOURS_WORKED_COLUMNS,
+    CENSUS_SCHEDULED_HOURS_COLUMNS,
+    validate_column_name_from_set,
+)
+
+HOURS_BANDS: Tuple[Tuple[float, Optional[float], str], ...] = (
+    (0.0, 500.0, "0-499 hrs/yr"),
+    (500.0, 600.0, "500-599 hrs/yr"),
+    (600.0, 750.0, "600-749 hrs/yr"),
+    (750.0, 1000.0, "750-999 hrs/yr"),
+    (1000.0, 1500.0, "1,000-1,499 hrs/yr"),
+    (1500.0, 2000.0, "1,500-1,999 hrs/yr"),
+    (2000.0, None, "2,000+ hrs/yr (Full-time)"),
+)
+
+MIN_ANNUALIZATION_DAYS = 30
+
+
+def _pick_column(
+    columns: Sequence[str], allowed: frozenset[str], label: str
+) -> Optional[str]:
+    for col in allowed:
+        if col in columns:
+            return validate_column_name_from_set(col, set(allowed), label)
+    return None
+
+
+def _build_annual_hours_cte(
+    scheduled_col: Optional[str],
+    hours_worked_col: Optional[str],
+    hire_col: Optional[str],
+    comp_col: Optional[str],
+) -> str:
+    """Build DuckDB CTE computing effective annualized hours & pay per census row."""
+    sched_expr = (
+        f"TRY_CAST({scheduled_col} AS DOUBLE)" if scheduled_col else "NULL::DOUBLE"
+    )
+    worked_expr = (
+        f"TRY_CAST({hours_worked_col} AS DOUBLE)"
+        if hours_worked_col
+        else "NULL::DOUBLE"
+    )
+    hire_expr = f"TRY_CAST({hire_col} AS DATE)" if hire_col else "NULL::DATE"
+    comp_expr = f"TRY_CAST({comp_col} AS DOUBLE)" if comp_col else "NULL::DOUBLE"
+
+    return f"""
+    WITH base AS (
+      SELECT
+        {sched_expr} AS sched_weekly,
+        {worked_expr} AS worked_annual,
+        {hire_expr} AS hire_date,
+        {comp_expr} AS pay
+      FROM census
+    ),
+    census_year AS (
+      SELECT COALESCE(MAX(YEAR(hire_date)), 2024) AS yr
+      FROM base
+      WHERE hire_date IS NOT NULL
+    ),
+    with_days AS (
+      SELECT
+        b.*,
+        cy.yr,
+        (b.hire_date IS NOT NULL AND YEAR(b.hire_date) = cy.yr) AS is_census_hire,
+        DATE_DIFF('day', MAKE_DATE(cy.yr, 1, 1), MAKE_DATE(cy.yr + 1, 1, 1)) AS days_in_year,
+        CASE
+          WHEN b.hire_date IS NOT NULL AND YEAR(b.hire_date) = cy.yr
+          THEN GREATEST(0, DATE_DIFF('day', b.hire_date, MAKE_DATE(cy.yr, 12, 31)) + 1)
+          ELSE DATE_DIFF('day', MAKE_DATE(cy.yr, 1, 1), MAKE_DATE(cy.yr + 1, 1, 1))
+        END AS days_employed
+      FROM base b
+      CROSS JOIN census_year cy
+    ),
+    with_qualifying AS (
+      SELECT
+        wd.*,
+        CASE
+          WHEN wd.sched_weekly IS NULL
+           AND wd.worked_annual IS NOT NULL
+           AND wd.worked_annual > 0
+           AND wd.is_census_hire
+           AND wd.days_employed >= {MIN_ANNUALIZATION_DAYS}
+          THEN LEAST(2080.0, GREATEST(0.0, wd.worked_annual * wd.days_in_year / wd.days_employed))
+        END AS qualifying_annual_hours,
+        CASE
+          WHEN wd.pay IS NOT NULL AND wd.pay > 0 AND wd.is_census_hire
+           AND wd.days_employed >= {MIN_ANNUALIZATION_DAYS}
+          THEN wd.pay * wd.days_in_year / wd.days_employed
+          ELSE wd.pay
+        END AS annualized_pay
+      FROM with_days wd
+    ),
+    resolved AS (
+      SELECT
+        CASE
+          WHEN sched_weekly IS NOT NULL THEN GREATEST(0.0, sched_weekly * 52.0)
+          WHEN worked_annual IS NULL THEN NULL::DOUBLE
+          WHEN worked_annual <= 0 THEN 0.0
+          WHEN is_census_hire THEN COALESCE(
+            qualifying_annual_hours,
+            MEDIAN(qualifying_annual_hours) OVER (),
+            LEAST(2080.0, worked_annual)
+          )
+          ELSE LEAST(2080.0, GREATEST(0.0, worked_annual))
+        END AS annual_hours,
+        annualized_pay
+      FROM with_qualifying
+    )
+    """
+
+
+def _band_case_sql() -> str:
+    clauses = []
+    for idx, (low, high, _label) in enumerate(HOURS_BANDS):
+        if high is None:
+            clauses.append(f"WHEN annual_hours >= {low} THEN {idx}")
+        else:
+            clauses.append(
+                f"WHEN annual_hours >= {low} AND annual_hours < {high} THEN {idx}"
+            )
+    return "CASE " + " ".join(clauses) + " END"
+
+
+def _normalize_weights(counts: List[int], total: int) -> List[float]:
+    if not counts or total <= 0:
+        return []
+    weights = [round(c / total, 4) for c in counts]
+    diff = round(1.0 - sum(weights), 4)
+    if diff != 0.0:
+        max_idx = max(range(len(counts)), key=lambda i: counts[i])
+        weights[max_idx] = round(weights[max_idx] + diff, 4)
+    return weights
+
+
+def compute_hours_distribution(
+    conn: duckdb.DuckDBPyConnection, columns: Sequence[str]
+) -> Dict[str, Any]:
+    """Compute census annual-hours bands and empirical pay factors."""
+    headcount_row = conn.execute("SELECT COUNT(*) FROM census").fetchone()
+    headcount = int(headcount_row[0]) if headcount_row and headcount_row[0] else 0
+
+    scheduled_col = _pick_column(
+        columns, CENSUS_SCHEDULED_HOURS_COLUMNS, "scheduled hours column"
+    )
+    hours_worked_col = _pick_column(
+        columns, CENSUS_HOURS_WORKED_COLUMNS, "hours worked column"
+    )
+    hire_col = _pick_column(columns, CENSUS_HIRE_DATE_COLUMNS, "hire date column")
+    comp_col = _pick_column(columns, CENSUS_COMPENSATION_COLUMNS, "compensation column")
+
+    if not scheduled_col and not hours_worked_col:
+        return {
+            "column_present": False,
+            "hours_source": "none",
+            "headcount": headcount,
+            "analyzed_count": 0,
+            "part_time_count": 0,
+            "part_time_pct": 0.0,
+            "distribution": [],
+        }
+
+    hours_source = "scheduled_hours_per_week" if scheduled_col else "hours_worked"
+    cte = _build_annual_hours_cte(scheduled_col, hours_worked_col, hire_col, comp_col)
+
+    summary_row = conn.execute(f"""
+        {cte}
+        SELECT
+          COUNT(*) FILTER (WHERE annual_hours IS NOT NULL) AS analyzed_count,
+          COUNT(*) FILTER (WHERE annual_hours IS NOT NULL AND annual_hours < 1000.0) AS pt_count,
+          MEDIAN(annualized_pay) FILTER (
+            WHERE annual_hours >= 1750.0 AND annualized_pay > 0
+          ) AS ft_median_pay
+        FROM resolved
+        """).fetchone()
+    analyzed_count = int(summary_row[0]) if summary_row and summary_row[0] else 0
+    pt_count = int(summary_row[1]) if summary_row and summary_row[1] else 0
+    ft_median_pay = (
+        float(summary_row[2]) if summary_row and summary_row[2] is not None else None
+    )
+
+    band_rows = conn.execute(f"""
+        {cte},
+        banded AS (
+          SELECT
+            {_band_case_sql()} AS band_idx,
+            annual_hours,
+            annualized_pay
+          FROM resolved
+          WHERE annual_hours IS NOT NULL
+        )
+        SELECT
+          band_idx,
+          COUNT(*) AS band_count,
+          MEDIAN(annual_hours) AS median_hours,
+          MEDIAN(annualized_pay) FILTER (WHERE annualized_pay > 0) AS median_pay
+        FROM banded
+        WHERE band_idx IS NOT NULL
+        GROUP BY band_idx
+        ORDER BY band_idx
+        """).fetchall()
+
+    counts = [int(row[1]) for row in band_rows]
+    weights = _normalize_weights(counts, analyzed_count)
+    distribution: List[Dict[str, Any]] = []
+    for (band_idx, count, median_hours, median_pay), weight in zip(
+        band_rows, weights, strict=True
+    ):
+        rep_hours = round(float(median_hours), 1)
+        proportional = round(min(1.0, max(0.01, rep_hours / 2080.0)), 4)
+        if ft_median_pay and ft_median_pay > 0 and median_pay is not None:
+            empirical = round(min(2.0, max(0.01, float(median_pay) / ft_median_pay)), 4)
+        else:
+            empirical = proportional
+        distribution.append(
+            {
+                "annual_hours": rep_hours,
+                "weight": weight,
+                "count": int(count),
+                "label": HOURS_BANDS[int(band_idx)][2],
+                "pay_factor": empirical,
+                "empirical_pay_factor": empirical,
+                "proportional_pay_factor": proportional,
+            }
+        )
+
+    part_time_pct = round(pt_count / analyzed_count, 4) if analyzed_count > 0 else 0.0
+    return {
+        "column_present": True,
+        "hours_source": hours_source,
+        "headcount": headcount,
+        "analyzed_count": analyzed_count,
+        "part_time_count": pt_count,
+        "part_time_pct": part_time_pct,
+        "distribution": distribution,
+    }

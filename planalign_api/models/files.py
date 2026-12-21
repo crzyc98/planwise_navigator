@@ -278,15 +278,40 @@ class PartTimePctResponse(APIModel):
     """Response from part-time percentage census analysis."""
 
     column_present: bool = Field(
-        ..., description="Whether the census file has a scheduled hours column"
+        ...,
+        description="Whether the census file has a scheduled hours or hours worked column",
     )
     headcount: int = Field(..., description="Total (active) employees analyzed")
     part_time_count: int = Field(
-        ..., description="Employees whose scheduled annual hours fall below 1,000"
+        ..., description="Employees whose annualized hours fall below 1,000"
     )
     part_time_pct: float = Field(
         ..., description="Fraction of employees who are part-time (0.0-1.0)"
     )
+
+
+class HoursBandAnalysis(APIModel):
+    """One annual-hours band derived from the census for new-hire schedule fitting."""
+
+    annual_hours: float
+    weight: float
+    count: int
+    label: str
+    pay_factor: float
+    empirical_pay_factor: float
+    proportional_pay_factor: float
+
+
+class HoursDistributionResponse(APIModel):
+    """Empirical annual-hours distribution from the census."""
+
+    column_present: bool
+    hours_source: Literal["scheduled_hours_per_week", "hours_worked", "none"]
+    headcount: int
+    analyzed_count: int
+    part_time_count: int
+    part_time_pct: float
+    distribution: List[HoursBandAnalysis]
 
 
 class AgeBucket(APIModel):

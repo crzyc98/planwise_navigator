@@ -47,6 +47,15 @@ export function buildConfigPayload(
       total_termination_rate: Number(formData.totalTerminationRate) / 100,
       new_hire_termination_rate: Number(formData.newHireTerminationRate) / 100,
       part_time_new_hire_pct: Number(formData.partTimeNewHirePct) / 100,
+      new_hire_hours_distribution: formData.newHireHoursDistribution.length > 0
+        ? formData.newHireHoursDistribution.map(row => ({
+            annual_hours: Number(row.annualHours),
+            weight: Number(row.weight),
+            pay_factor: Number(row.payFactor),
+            label: row.label,
+          }))
+        : null,
+      scale_new_hire_pay_by_hours: Boolean(formData.scaleNewHirePayByHours),
       // Saves only apply what changed, so an untouched empty list is never written.
       acquisitions: acquisitionsPayload(formData.acquisitions),
     },
@@ -99,6 +108,7 @@ export function buildConfigPayload(
     },
     dc_plan: {
       eligibility_months: Number(formData.dcEligibilityMonths),
+      eligibility_entry_date_frequency: formData.dcEligibilityEntryDateFrequency,
       auto_enroll: Boolean(formData.dcAutoEnroll),
       ...(formData.dcReenrollmentSweepOptionsEdited || formData.dcReenrollmentSweepOptionsPresent.includes('reenrollment_sweep_method') ? {
         reenrollment_sweep_method: formData.dcReenrollmentSweepMethod,
@@ -201,6 +211,12 @@ export function buildConfigPayload(
         })),
       })),
       match_min_tenure_years: Number(formData.dcMatchMinTenureYears),
+      match_waiting_period_months: Number(formData.dcMatchWaitingPeriodMonths),
+      match_minimum_age: formData.dcMatchMinimumAge.trim() === '' ? null : Number(formData.dcMatchMinimumAge),
+      match_entry_hours_threshold: Number(formData.dcMatchEntryHoursThreshold),
+      match_entry_hours_period: formData.dcMatchEntryHoursPeriod,
+      match_entry_date_frequency: formData.dcMatchEntryDateFrequency,
+      match_prorate_comp_from_entry_date: Boolean(formData.dcMatchProrateCompFromEntryDate),
       match_require_year_end_active: Boolean(formData.dcMatchRequireYearEndActive),
       match_min_hours_annual: Number(formData.dcMatchMinHoursAnnual),
       match_allow_terminated_new_hires: Boolean(formData.dcMatchAllowTerminatedNewHires),
@@ -238,6 +254,12 @@ export function buildConfigPayload(
       core_integration_disparity_rate:
         Number(formData.dcCoreIntegrationDisparityRate) / 100,
       core_min_tenure_years: Number(formData.dcCoreMinTenureYears),
+      core_waiting_period_months: Number(formData.dcCoreWaitingPeriodMonths),
+      core_minimum_age: formData.dcCoreMinimumAge.trim() === '' ? null : Number(formData.dcCoreMinimumAge),
+      core_entry_hours_threshold: Number(formData.dcCoreEntryHoursThreshold),
+      core_entry_hours_period: formData.dcCoreEntryHoursPeriod,
+      core_entry_date_frequency: formData.dcCoreEntryDateFrequency,
+      core_prorate_comp_from_entry_date: Boolean(formData.dcCoreProrateCompFromEntryDate),
       core_require_year_end_active: Boolean(formData.dcCoreRequireYearEndActive),
       core_min_hours_annual: Number(formData.dcCoreMinHoursAnnual),
       core_allow_terminated_new_hires: Boolean(formData.dcCoreAllowTerminatedNewHires),

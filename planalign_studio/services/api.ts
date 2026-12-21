@@ -1129,6 +1129,8 @@ export async function analyzeAgeDistribution(
 
 // 093: Analyze part-time percentage from census data
 export type PartTimePctAnalysis = Schemas['PartTimePctResponse'];
+export type HoursBandAnalysis = Schemas['HoursBandAnalysis'];
+export type HoursDistributionAnalysis = Schemas['HoursDistributionResponse'];
 
 export async function analyzePartTimePct(
   workspaceId: string,
@@ -1143,6 +1145,21 @@ export async function analyzePartTimePct(
     }
   );
   return handleResponse<PartTimePctAnalysis>(response);
+}
+
+export async function analyzeHoursDistribution(
+  workspaceId: string,
+  filePath: string
+): Promise<HoursDistributionAnalysis> {
+  const response = await fetchWithAuth(
+    `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analyze-hours-distribution`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file_path: filePath }),
+    }
+  );
+  return handleResponse<HoursDistributionAnalysis>(response);
 }
 
 export type MinimumWageStepInput = Schemas['MinimumWageStep'];

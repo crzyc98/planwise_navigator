@@ -100,6 +100,43 @@ age_distribution_normalized AS (
   FROM age_distribution
 ),
 
+{% set hours_dist_var = var('new_hire_hours_distribution', none) %}
+{% set scale_new_hire_pay_by_hours = var('scale_new_hire_pay_by_hours', false) %}
+{% if hours_dist_var is not none and hours_dist_var | length > 0 %}
+hours_distribution AS (
+  SELECT
+    band_idx,
+    annual_hours,
+    hours_weight,
+    pay_factor,
+    SUM(hours_weight) OVER (ORDER BY band_idx ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cumulative_weight
+  FROM (
+    VALUES
+    {% for item in hours_dist_var %}
+      (
+        {{ loop.index }},
+        CAST({{ item.annual_hours | float }} AS DOUBLE),
+        CAST({{ item.weight | float }} AS DOUBLE),
+        {% if item.pay_factor is defined and item.pay_factor is not none -%}
+        CAST({{ item.pay_factor | float }} AS DOUBLE)
+        {%- else -%}
+        LEAST(1.0, CAST({{ item.annual_hours | float }} AS DOUBLE) / 2080.0)
+        {%- endif %}
+      ){% if not loop.last %},{% endif %}
+    {% endfor %}
+  ) AS hd(band_idx, annual_hours, hours_weight, pay_factor)
+  WHERE hours_weight > 0
+),
+hours_distribution_normalized AS (
+  SELECT
+    band_idx,
+    annual_hours,
+    ROUND(annual_hours / 52.0, 2)::DECIMAL(5,2) AS weekly_hours,
+    pay_factor,
+    cumulative_weight / MAX(cumulative_weight) OVER () AS normalized_cumulative_weight
+  FROM hours_distribution
+),
+{% endif %}
 
 -- E082: Assign ages using weighted selection from configurable seed
 -- Uses deterministic pseudo-random value based on sequence number for reproducibility
@@ -109,7 +146,8 @@ hire_sequence_with_random AS (
     -- Generate deterministic pseudo-random value between 0 and 1
     -- Uses modulo of hash to create reproducible distribution
     -- Cast to DOUBLE first to avoid integer overflow issues
-    ABS(MOD(PLANALIGN_HASH(CONCAT(CAST(hs.hire_sequence_num AS VARCHAR), '_age_', CAST({{ simulation_year }} AS VARCHAR), '_seed_', '{{ subsystem_seed('hiring') }}'))::DOUBLE, 1000000.0)) / 1000000.0 AS age_random_value
+    ABS(MOD(PLANALIGN_HASH(CONCAT(CAST(hs.hire_sequence_num AS VARCHAR), '_age_', CAST({{ simulation_year }} AS VARCHAR), '_seed_', '{{ subsystem_seed('hiring') }}'))::DOUBLE, 1000000.0)) / 1000000.0 AS age_random_value,
+    ABS(MOD(PLANALIGN_HASH(CONCAT(CAST(hs.hire_sequence_num AS VARCHAR), '_hours_', CAST({{ simulation_year }} AS VARCHAR), '_seed_', '{{ subsystem_seed('hiring') }}'))::DOUBLE, 1000000.0)) / 1000000.0 AS hours_random_value
   FROM hire_sequence hs
 ),
 
@@ -122,7 +160,34 @@ hire_with_age AS (
      WHERE ad.normalized_cumulative_weight >= hsr.age_random_value
      ORDER BY ad.normalized_cumulative_weight
      LIMIT 1
-    ) AS assigned_age
+    ) AS assigned_age,
+    {% if hours_dist_var is not none and hours_dist_var | length > 0 %}
+    (SELECT hd.weekly_hours
+     FROM hours_distribution_normalized hd
+     WHERE hd.normalized_cumulative_weight >= hsr.hours_random_value
+     ORDER BY hd.normalized_cumulative_weight, hd.band_idx
+     LIMIT 1
+    ) AS assigned_weekly_hours,
+    (SELECT hd.pay_factor
+     FROM hours_distribution_normalized hd
+     WHERE hd.normalized_cumulative_weight >= hsr.hours_random_value
+     ORDER BY hd.normalized_cumulative_weight, hd.band_idx
+     LIMIT 1
+    ) AS assigned_pay_factor
+    {% else %}
+    CASE
+      WHEN ABS(MOD(PLANALIGN_HASH(CONCAT(CAST(hsr.hire_sequence_num AS VARCHAR), '_pt_', CAST({{ simulation_year }} AS VARCHAR), '_seed_', '{{ subsystem_seed('hiring') }}'))::DOUBLE, 1000000.0)) / 1000000.0
+           < {{ require_number(var('part_time_new_hire_pct', 0.0), 'part_time_new_hire_pct') }}
+      THEN 20.0::DECIMAL(5,2)
+      ELSE NULL::DECIMAL(5,2)
+    END AS assigned_weekly_hours,
+    CASE
+      WHEN ABS(MOD(PLANALIGN_HASH(CONCAT(CAST(hsr.hire_sequence_num AS VARCHAR), '_pt_', CAST({{ simulation_year }} AS VARCHAR), '_seed_', '{{ subsystem_seed('hiring') }}'))::DOUBLE, 1000000.0)) / 1000000.0
+           < {{ require_number(var('part_time_new_hire_pct', 0.0), 'part_time_new_hire_pct') }}
+      THEN 0.5::DOUBLE
+      ELSE 1.0::DOUBLE
+    END AS assigned_pay_factor
+    {% endif %}
   FROM hire_sequence_with_random hsr
 ),
 
@@ -154,16 +219,16 @@ new_hire_assignments AS (
     -- Multipliers cycle 0.91..1.09 (mean exactly 1.00) so realized average
     -- comp matches new_hire_avg_compensation; the previous 0.9..1.08 cycle
     -- undershot the target by a systematic 1% (issue #384).
-    ROUND(hwa.new_hire_avg_compensation * (0.91 + (hwa.hire_sequence_num % 10) * 0.02), 2) AS compensation_amount,
+    -- When scale_new_hire_pay_by_hours is enabled, scale by the band's pay_factor.
+    ROUND(
+      hwa.new_hire_avg_compensation
+      * (0.91 + (hwa.hire_sequence_num % 10) * 0.02)
+      {% if scale_new_hire_pay_by_hours %}
+      * COALESCE(hwa.assigned_pay_factor, 1.0)
+      {% endif %}
+    , 2) AS compensation_amount,
 
-    -- Part-time assignment: deterministic hash selects part_time_new_hire_pct fraction
-    -- of each cohort for a 20 hrs/week schedule; NULL means full-time (40 hrs/wk)
-    CASE
-      WHEN ABS(MOD(PLANALIGN_HASH(CONCAT(CAST(hwa.hire_sequence_num AS VARCHAR), '_pt_', CAST({{ simulation_year }} AS VARCHAR), '_seed_', '{{ subsystem_seed('hiring') }}'))::DOUBLE, 1000000.0)) / 1000000.0
-           < {{ require_number(var('part_time_new_hire_pct', 0.0), 'part_time_new_hire_pct') }}
-      THEN 20.0::DECIMAL(5,2)
-      ELSE NULL::DECIMAL(5,2)
-    END AS scheduled_hours_per_week
+    hwa.assigned_weekly_hours AS scheduled_hours_per_week
 
   FROM hire_with_age hwa
 ),

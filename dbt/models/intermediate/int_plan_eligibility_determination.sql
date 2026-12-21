@@ -7,6 +7,7 @@
 {% set scenario_id = var('scenario_id', 'default') %}
 {% set minimum_age = var('plan_eligibility_minimum_age', var('minimum_age', 21)) | int %}
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
+{% set plan_entry_date_frequency = var('plan_eligibility_entry_date_frequency', 'immediate') %}
 {# #1227: members of these acquisitions enter on the acquisition date #}
 {% set enter_on_acquisition_date = acquisitions_where('plan_entry', 'acquisition_date', 'acquisition_date') %}
 
@@ -17,7 +18,9 @@ WITH parameter_rows AS (
   SELECT
     '{{ var('plan_design_id', 'default') }}'::VARCHAR AS plan_design_id,
     {{ require_number(var('plan_eligibility_waiting_period_days', 0), 'plan_eligibility_waiting_period_days') }}::INTEGER
-      AS eligibility_waiting_period_days
+      AS eligibility_waiting_period_days,
+    '{{ (plan_entry_date_frequency | string) | replace("'", "''") }}'::VARCHAR
+      AS eligibility_entry_date_frequency
 {% endif %}
 ),
 
@@ -82,9 +85,15 @@ employee_waiting_periods AS (
       WHEN {{ acquisition_id_of('employee.employee_id', enter_on_acquisition_date) }} IS NOT NULL
         THEN 0
       ELSE parameters.eligibility_waiting_period_days
-    END AS waiting_period_days
+    END AS waiting_period_days,
+    CASE
+      WHEN {{ acquisition_id_of('employee.employee_id', enter_on_acquisition_date) }} IS NOT NULL
+        THEN 'immediate'
+      ELSE parameters.eligibility_entry_date_frequency
+    END AS entry_date_frequency
     {% else %}
-    parameters.eligibility_waiting_period_days AS waiting_period_days
+    parameters.eligibility_waiting_period_days AS waiting_period_days,
+    parameters.eligibility_entry_date_frequency AS entry_date_frequency
     {% endif %}
   FROM employees employee
   INNER JOIN {{ ref('int_plan_design_assignment_accumulator') }} assignment
@@ -95,23 +104,31 @@ employee_waiting_periods AS (
     ON assignment.plan_design_id = parameters.plan_design_id
 ),
 
-eligibility_calculation AS (
+eligibility_dates AS (
   SELECT
     '{{ scenario_id }}'::VARCHAR AS scenario_id,
     employee.*,
     {{ minimum_age }}::INTEGER AS minimum_age,
-    employee.employee_hire_date
-      + INTERVAL (employee.waiting_period_days) DAY
-      AS plan_eligibility_date,
-    employee.current_age >= {{ minimum_age }} AS meets_age_requirement,
-    CASE
-      WHEN employee.waiting_period_days = 0 THEN TRUE
-      ELSE DATE_DIFF(
-        'day', employee.employee_hire_date,
-        MAKE_DATE(employee.simulation_year::INTEGER, 12, 31)
-      ) >= employee.waiting_period_days
-    END AS meets_tenure_requirement
+    CAST(
+      employee.employee_hire_date + INTERVAL (employee.waiting_period_days) DAY
+      AS DATE
+    ) AS raw_eligibility_date,
+    {{ next_entry_date(
+      'CAST(employee.employee_hire_date + INTERVAL (employee.waiting_period_days) DAY AS DATE)',
+      'employee.entry_date_frequency'
+    ) }} AS plan_eligibility_date
   FROM employee_waiting_periods employee
+),
+
+eligibility_calculation AS (
+  SELECT
+    ed.*,
+    ed.current_age >= ed.minimum_age AS meets_age_requirement,
+    CASE
+      WHEN ed.waiting_period_days = 0 AND ed.entry_date_frequency = 'immediate' THEN TRUE
+      ELSE ed.plan_eligibility_date <= MAKE_DATE(ed.simulation_year::INTEGER, 12, 31)
+    END AS meets_tenure_requirement
+  FROM eligibility_dates ed
 )
 
 SELECT
@@ -128,6 +145,7 @@ SELECT
   age_band,
   tenure_band,
   waiting_period_days,
+  entry_date_frequency,
   minimum_age,
   plan_eligibility_date,
   meets_age_requirement,
@@ -141,10 +159,8 @@ SELECT
   END AS eligibility_status,
   CASE
     WHEN current_age < minimum_age THEN (minimum_age - current_age) * 365
-    WHEN DATE_DIFF('day', employee_hire_date, MAKE_DATE(simulation_year::INTEGER, 12, 31))
-      < waiting_period_days
-    THEN waiting_period_days
-      - DATE_DIFF('day', employee_hire_date, MAKE_DATE(simulation_year::INTEGER, 12, 31))
+    WHEN plan_eligibility_date > MAKE_DATE(simulation_year::INTEGER, 12, 31)
+    THEN DATE_DIFF('day', MAKE_DATE(simulation_year::INTEGER, 12, 31), plan_eligibility_date)
     ELSE 0
   END AS days_until_eligible,
   CASE

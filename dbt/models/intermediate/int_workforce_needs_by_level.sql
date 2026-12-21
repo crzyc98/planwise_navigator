@@ -14,6 +14,7 @@
 {% set promotion_rate_multiplier = require_number(var('promotion_rate_multiplier', 1.0), 'promotion_rate_multiplier') %}
 {% set scenario_id = var('scenario_id', 'default') %}
 {% set hire_pay_ratio = require_number(var('hire_pay_ratio', none), 'hire_pay_ratio', allow_none=true) %}
+{% set scale_new_hire_pay_by_hours = var('scale_new_hire_pay_by_hours', false) %}
 
 WITH workforce_needs_summary AS (
   SELECT *
@@ -24,14 +25,32 @@ WITH workforce_needs_summary AS (
 
 anchor_shares AS (
   SELECT
-    level_id,
+    bw.level_id,
     COUNT(*) * 1.0 / SUM(COUNT(*)) OVER () AS anchor_share,
     COUNT(*) AS anchor_staff,
-    AVG(current_compensation) AS anchor_avg_pay
-  FROM {{ ref('int_baseline_workforce') }}
-  WHERE simulation_year = {{ start_year }}
-    AND employment_status = 'active'
-  GROUP BY level_id
+    {% if scale_new_hire_pay_by_hours %}
+    -- FTE-normalized baseline rate so downstream part-time pay scaling does not
+    -- double-discount compensation when the census includes part-time workers.
+    COALESCE(
+      AVG(
+        CASE
+          WHEN COALESCE(stg.scheduled_hours_per_week, 40.0) > 0
+          THEN bw.current_compensation / GREATEST(0.1, LEAST(1.0, COALESCE(stg.scheduled_hours_per_week, 40.0) / 40.0))
+        END
+      ),
+      AVG(bw.current_compensation)
+    ) AS anchor_avg_pay
+    {% else %}
+    AVG(bw.current_compensation) AS anchor_avg_pay
+    {% endif %}
+  FROM {{ ref('int_baseline_workforce') }} bw
+  {% if scale_new_hire_pay_by_hours %}
+  LEFT JOIN {{ ref('stg_census_data') }} stg
+    ON bw.employee_id = stg.employee_id
+  {% endif %}
+  WHERE bw.simulation_year = {{ start_year }}
+    AND bw.employment_status = 'active'
+  GROUP BY bw.level_id
 ),
 
 -- Current workforce by level (from previous year's ending state)

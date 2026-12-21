@@ -45,6 +45,15 @@ CORE_COPIES: dict[str, tuple[str, float | None]] = {
         None,
     ),
     "core_hired_on_or_after": ("eligibility.hired_on_or_after", None),
+    "core_waiting_period_months": ("eligibility.waiting_period_months", None),
+    "core_minimum_age": ("eligibility.minimum_age", None),
+    "core_entry_hours_threshold": ("eligibility.entry_hours_threshold", None),
+    "core_entry_hours_period": ("eligibility.entry_hours_period", None),
+    "core_entry_date_frequency": ("eligibility.entry_date_frequency", None),
+    "core_prorate_comp_from_entry_date": (
+        "eligibility.prorate_comp_from_entry_date",
+        None,
+    ),
     "core_integration_enabled": ("integration.enabled", None),
     "core_integration_level_mode": ("integration.level_mode", None),
     "core_integration_level_value": ("integration.level_value", None),
@@ -54,6 +63,15 @@ CORE_COPIES: dict[str, tuple[str, float | None]] = {
 # Studio's dc_plan.match_* settings mirrored into employer_match.* (#1425).
 MATCH_COPIES: dict[str, tuple[str, float | None]] = {
     "match_hired_on_or_after": ("eligibility.hired_on_or_after", None),
+    "match_waiting_period_months": ("eligibility.waiting_period_months", None),
+    "match_minimum_age": ("eligibility.minimum_age", None),
+    "match_entry_hours_threshold": ("eligibility.entry_hours_threshold", None),
+    "match_entry_hours_period": ("eligibility.entry_hours_period", None),
+    "match_entry_date_frequency": ("eligibility.entry_date_frequency", None),
+    "match_prorate_comp_from_entry_date": (
+        "eligibility.prorate_comp_from_entry_date",
+        None,
+    ),
 }
 
 _MATCH_RESPONSE_COPY = "dc_plan.deferral_match_response."

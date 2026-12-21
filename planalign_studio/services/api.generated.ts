@@ -1576,6 +1576,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/analyze-hours-distribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyze annual hours distribution from census
+         * @description Compute annual-hours bands and empirical pay factors from scheduled_hours_per_week or annualized hours_worked.
+         */
+        post: operations["analyze_hours_distribution_api_workspaces__workspace_id__analyze_hours_distribution_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/analyze-minimum-wage": {
         parameters: {
             query?: never;
@@ -1628,7 +1648,7 @@ export interface paths {
         put?: never;
         /**
          * Analyze part-time percentage from census
-         * @description Compute the fraction of census employees whose scheduled annual hours (scheduled_hours_per_week * 52) fall below 1,000. Returns column_present=false when the census file lacks a scheduled hours column.
+         * @description Compute the fraction of census employees whose annualized hours (scheduled_hours_per_week * 52 or annualized hours_worked) fall below 1,000. Returns column_present=false when the census file lacks both columns.
          */
         post: operations["analyze_part_time_pct_api_workspaces__workspace_id__analyze_part_time_pct_post"];
         delete?: never;
@@ -4016,10 +4036,7 @@ export interface components {
         Body_import_workspace_api_workspaces_import_post: {
             /** Conflict Resolution */
             conflict_resolution?: string | null;
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
             /** New Name */
             new_name?: string | null;
@@ -4043,17 +4060,13 @@ export interface components {
             date_formats?: string;
             /**
              * File
-             * Format: binary
              * @description Census file (.parquet or .csv)
              */
             file: string;
         };
         /** Body_upload_file_api_workspaces__workspace_id__imports_upload_post */
         Body_upload_file_api_workspaces__workspace_id__imports_upload_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_upload_fit_history_api_workspaces__workspace_id__fit_history_post */
@@ -4066,10 +4079,7 @@ export interface components {
         };
         /** Body_validate_import_api_workspaces_import_validate_post */
         Body_validate_import_api_workspaces_import_validate_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /**
@@ -8091,6 +8101,49 @@ export interface components {
             seed: number;
         };
         /**
+         * HoursBandAnalysis
+         * @description One annual-hours band derived from the census for new-hire schedule fitting.
+         */
+        HoursBandAnalysis: {
+            /** Annual Hours */
+            annual_hours: number;
+            /** Count */
+            count: number;
+            /** Empirical Pay Factor */
+            empirical_pay_factor: number;
+            /** Label */
+            label: string;
+            /** Pay Factor */
+            pay_factor: number;
+            /** Proportional Pay Factor */
+            proportional_pay_factor: number;
+            /** Weight */
+            weight: number;
+        };
+        /**
+         * HoursDistributionResponse
+         * @description Empirical annual-hours distribution from the census.
+         */
+        HoursDistributionResponse: {
+            /** Analyzed Count */
+            analyzed_count: number;
+            /** Column Present */
+            column_present: boolean;
+            /** Distribution */
+            distribution: components["schemas"]["HoursBandAnalysis"][];
+            /** Headcount */
+            headcount: number;
+            /**
+             * Hours Source
+             * @enum {string}
+             */
+            hours_source: "scheduled_hours_per_week" | "hours_worked" | "none";
+            /** Part Time Count */
+            part_time_count: number;
+            /** Part Time Pct */
+            part_time_pct: number;
+        };
+        /**
          * IRSLimitMetrics
          * @description IRS contribution limit metrics.
          */
@@ -8896,6 +8949,32 @@ export interface components {
             simulation_year: number;
         };
         /**
+         * NewHireHoursBand
+         * @description One hours-worked bucket in the simulated new-hire hours distribution.
+         */
+        NewHireHoursBand: {
+            /**
+             * Annual Hours
+             * @description Representative annual hours for hires in this band (0-3120).
+             */
+            annual_hours: number;
+            /**
+             * Label
+             * @description Optional display label for Studio (e.g. '600-749 hrs/yr').
+             */
+            label?: string | null;
+            /**
+             * Pay Factor
+             * @description Optional compensation multiplier relative to full-time level pay when scale_new_hire_pay_by_hours is enabled. Defaults to min(1.0, annual_hours / 2080).
+             */
+            pay_factor?: number | null;
+            /**
+             * Weight
+             * @description Fraction of simulated new hires assigned to this hours band.
+             */
+            weight: number;
+        };
+        /**
          * ObjectiveConstraintSpec
          * @description The objectives and hard constraints for a search.
          */
@@ -9490,7 +9569,7 @@ export interface components {
         PartTimePctResponse: {
             /**
              * Column Present
-             * @description Whether the census file has a scheduled hours column
+             * @description Whether the census file has a scheduled hours or hours worked column
              */
             column_present: boolean;
             /**
@@ -9500,7 +9579,7 @@ export interface components {
             headcount: number;
             /**
              * Part Time Count
-             * @description Employees whose scheduled annual hours fall below 1,000
+             * @description Employees whose annualized hours fall below 1,000
              */
             part_time_count: number;
             /**
@@ -11403,11 +11482,23 @@ export interface components {
              * @description Ordered below-default reductions in whole percentage points (pp); list weights must sum to 1 (±1e-6).
              */
             below_default_steps?: components["schemas"]["DeferralChangeStep"][] | null;
+            /** Core Entry Date Frequency */
+            core_entry_date_frequency?: ("immediate" | "monthly" | "quarterly" | "semi_annual" | "annual") | null;
+            /** Core Entry Hours Period */
+            core_entry_hours_period?: ("annual" | "cumulative") | null;
+            /** Core Entry Hours Threshold */
+            core_entry_hours_threshold?: number | null;
             /**
              * Core Hired On Or After
              * @description Optional ISO date (YYYY-MM-DD); when set, only employees hired on or after this date are eligible for the employer core contribution. Null or empty clears an inherited cutoff.
              */
             core_hired_on_or_after?: string | null;
+            /** Core Minimum Age */
+            core_minimum_age?: number | null;
+            /** Core Prorate Comp From Entry Date */
+            core_prorate_comp_from_entry_date?: boolean | null;
+            /** Core Waiting Period Months */
+            core_waiting_period_months?: number | null;
             /**
              * Deferral Rate Changes Decrease Shares
              * @description Shares of the current rate cut, strictly between 0 and 1; list weights must sum to 1 (±1e-6).
@@ -11523,6 +11614,8 @@ export interface components {
              * @description Ordered deferral packages; rates are decimals (0.06 = 6%) and shares must sum to 1 (±1e-6).
              */
             easy_enroll_packages?: components["schemas"]["EasyEnrollPackage"][] | null;
+            /** Eligibility Entry Date Frequency */
+            eligibility_entry_date_frequency?: ("immediate" | "monthly" | "quarterly" | "semi_annual" | "annual") | null;
             /**
              * Escalation Mode
              * @description Auto-increase program (AIP) membership mode when auto_escalation is enabled: automatic or participant_elected.
@@ -11533,6 +11626,12 @@ export interface components {
              * @description Probability per participant per year of signing up for escalation, 0–1.
              */
             escalation_participant_elected_signup_probability?: number | null;
+            /** Match Entry Date Frequency */
+            match_entry_date_frequency?: ("immediate" | "monthly" | "quarterly" | "semi_annual" | "annual") | null;
+            /** Match Entry Hours Period */
+            match_entry_hours_period?: ("annual" | "cumulative") | null;
+            /** Match Entry Hours Threshold */
+            match_entry_hours_threshold?: number | null;
             /**
              * Match Hired On Or After
              * @description Optional ISO date (YYYY-MM-DD); when set, only employees hired on or after this date are eligible for the employer match contribution. Null or empty clears an inherited cutoff.
@@ -11543,12 +11642,18 @@ export interface components {
              * @description Enable reducing above-ceiling enrollment rates to the match ceiling; uses the upward match magnet probability (snap_probability), 0–1.
              */
             match_magnet_downward_enabled?: boolean | null;
+            /** Match Minimum Age */
+            match_minimum_age?: number | null;
+            /** Match Prorate Comp From Entry Date */
+            match_prorate_comp_from_entry_date?: boolean | null;
             /** Match Status */
             match_status?: string | null;
             /** Match Template */
             match_template?: ("simple" | "tiered" | "stretch" | "safe_harbor" | "qaca") | null;
             /** Match Tiers */
             match_tiers?: components["schemas"]["StudioMatchTier"][] | null;
+            /** Match Waiting Period Months */
+            match_waiting_period_months?: number | null;
             /** Opt Out Multipliers Age */
             opt_out_multipliers_age?: components["schemas"]["DeferralChangeMultiplierBand"][] | null;
             /** Opt Out Multipliers Income */
@@ -11669,8 +11774,12 @@ export interface components {
         };
         /** StudioWorkforceConfig */
         StudioWorkforceConfig: {
+            /** New Hire Hours Distribution */
+            new_hire_hours_distribution?: components["schemas"]["NewHireHoursBand"][] | null;
             /** New Hire Termination Rate */
             new_hire_termination_rate?: number | null;
+            /** Scale New Hire Pay By Hours */
+            scale_new_hire_pay_by_hours?: boolean | null;
             /** Total Termination Rate */
             total_termination_rate?: number | null;
         } & {
@@ -15479,6 +15588,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HireDateSplitResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_hours_distribution_api_workspaces__workspace_id__analyze_hours_distribution_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileValidationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoursDistributionResponse"];
                 };
             };
             /** @description Validation Error */

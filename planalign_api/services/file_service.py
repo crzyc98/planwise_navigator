@@ -35,6 +35,7 @@ from .sql_security import (
     validate_integer,
 )
 from .census_as_of import resolve_as_of_date
+from .census_hours_analysis import compute_hours_distribution
 from .census_schema import (
     BOOLEAN_FALSE_ALIASES,
     BOOLEAN_TRUE_ALIASES,
@@ -1570,59 +1571,23 @@ class FileService:
         }
 
     def analyze_part_time_pct(self, workspace_id: str, file_path: str) -> Dict:
-        """
-        Analyze the part-time percentage of a census file.
+        """Analyze the part-time percentage (<1,000 annualized hours) of a census file."""
+        result = self.analyze_hours_distribution(workspace_id, file_path)
+        headcount = result["headcount"]
+        pt_count = result["part_time_count"]
+        return {
+            "column_present": result["column_present"],
+            "headcount": headcount,
+            "part_time_count": pt_count,
+            "part_time_pct": round(pt_count / headcount, 4) if headcount else 0.0,
+        }
 
-        Part-time is defined as employees whose scheduled annual hours
-        (scheduled_hours_per_week * 52) fall below 1,000 — they can never
-        satisfy a 1,000-hour annual eligibility requirement.
-
-        Args:
-            workspace_id: The workspace ID
-            file_path: File path (relative to workspace or absolute)
-
-        Returns:
-            Dict with column_present, headcount, part_time_count, part_time_pct
-        """
+    def analyze_hours_distribution(self, workspace_id: str, file_path: str) -> Dict:
+        """Analyze annual-hours bands and empirical pay factors from census data."""
         conn = duckdb.connect(":memory:")
-
         try:
             columns = self._load_active_census(conn, workspace_id, file_path)
-            headcount = _fetchone_scalar(conn.execute("SELECT COUNT(*) FROM census"))
-
-            # Find scheduled hours column (validate against allowlist)
-            hours_col = None
-            for col_name in CENSUS_SCHEDULED_HOURS_COLUMNS:
-                if col_name in columns:
-                    hours_col = validate_column_name_from_set(
-                        col_name,
-                        set(CENSUS_SCHEDULED_HOURS_COLUMNS),
-                        "scheduled hours column",
-                    )
-                    break
-
-            if not hours_col:
-                return {
-                    "column_present": False,
-                    "headcount": headcount,
-                    "part_time_count": 0,
-                    "part_time_pct": 0.0,
-                }
-
-            part_time_count = _fetchone_scalar(conn.execute(f"""
-                SELECT COUNT(*) FROM census
-                WHERE {hours_col} IS NOT NULL
-                  AND CAST({hours_col} AS DOUBLE) * 52 < 1000
-                """))
-
-            part_time_pct = round(part_time_count / headcount, 4) if headcount else 0.0
-
-            return {
-                "column_present": True,
-                "headcount": headcount,
-                "part_time_count": part_time_count,
-                "part_time_pct": part_time_pct,
-            }
+            return compute_hours_distribution(conn, columns)
         finally:
             conn.close()
 

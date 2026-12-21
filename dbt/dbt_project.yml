@@ -339,6 +339,11 @@ vars:
   executive_plan_window_days: 60                 # Longer window for executive plans
   executive_plan_default_deferral_rate: 0.10     # Higher default rate for executives
 
+  # Partial-hour new-hire distribution and plan entry date defaults
+  new_hire_hours_distribution: null
+  scale_new_hire_pay_by_hours: false
+  plan_eligibility_entry_date_frequency: "immediate"
+
   # Data quality thresholds
   accepted_diff_pct: 0.5
   max_termination_rate: 0.50

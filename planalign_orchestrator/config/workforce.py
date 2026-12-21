@@ -136,6 +136,36 @@ class AcquisitionSettings(BaseModel):
         return self
 
 
+class NewHireHoursBand(BaseModel):
+    """One hours-worked bucket in the simulated new-hire hours distribution."""
+
+    annual_hours: float = Field(
+        ...,
+        ge=0.0,
+        le=3120.0,
+        description="Representative annual hours for hires in this band (0-3120).",
+    )
+    weight: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Fraction of simulated new hires assigned to this hours band.",
+    )
+    pay_factor: Optional[float] = Field(
+        default=None,
+        gt=0.0,
+        le=2.0,
+        description=(
+            "Optional compensation multiplier relative to full-time level pay when "
+            "scale_new_hire_pay_by_hours is enabled. Defaults to min(1.0, annual_hours / 2080)."
+        ),
+    )
+    label: Optional[str] = Field(
+        default=None,
+        description="Optional display label for Studio (e.g. '600-749 hrs/yr').",
+    )
+
+
 class WorkforceSettings(BaseModel):
     """Workforce termination rate settings."""
 
@@ -147,11 +177,40 @@ class WorkforceSettings(BaseModel):
         le=1,
         description="Fraction of new simulation hires assigned a 20 hrs/week part-time schedule",
     )
+    new_hire_hours_distribution: Optional[List[NewHireHoursBand]] = Field(
+        default=None,
+        description=(
+            "Optional empirical annual-hours distribution for simulated new hires. "
+            "When provided, supersedes part_time_new_hire_pct."
+        ),
+    )
+    scale_new_hire_pay_by_hours: bool = Field(
+        default=False,
+        description=(
+            "When True, scales simulated new-hire compensation by each hours band's "
+            "pay_factor (or min(1.0, annual_hours / 2080))."
+        ),
+    )
     acquisitions: List[AcquisitionSettings] = Field(
         default_factory=list,
         max_length=99,
         description="Acquired groups added on top of organic hiring",
     )
+
+    @field_validator("new_hire_hours_distribution")
+    @classmethod
+    def validate_hours_distribution(
+        cls, value: Optional[List[NewHireHoursBand]]
+    ) -> Optional[List[NewHireHoursBand]]:
+        """Validate non-empty new-hire hours distributions sum to ~1.0."""
+        if not value:
+            return value
+        total_weight = sum(band.weight for band in value)
+        if total_weight <= 0 or abs(total_weight - 1.0) > 0.01:
+            raise ValueError(
+                f"new_hire_hours_distribution weights must sum to 1.0 (got {total_weight:.4f})"
+            )
+        return value
 
     @field_validator("acquisitions")
     @classmethod
@@ -414,11 +473,23 @@ class EnrollmentSettings(BaseModel):
 # Eligibility Settings
 # =============================================================================
 
+EntryDateFrequency = Literal[
+    "immediate", "monthly", "quarterly", "semi_annual", "annual"
+]
+EntryHoursPeriod = Literal["annual", "cumulative"]
+
 
 class EligibilitySettings(BaseModel):
     """Basic eligibility settings."""
 
     waiting_period_days: Optional[int] = None
+    entry_date_frequency: EntryDateFrequency = Field(
+        default="immediate",
+        description=(
+            "Plan entry date frequency coincident with or next following "
+            "satisfaction of the waiting period."
+        ),
+    )
     # Feature 103: configurable new-hire plan ineligibility.
     new_hire_ineligible_pct: float = Field(
         default=0.0,
@@ -455,6 +526,36 @@ class EmployerMatchEligibilitySettings(BaseModel):
 
     minimum_tenure_years: int = Field(
         default=0, ge=0, description="Minimum years of service"
+    )
+    waiting_period_months: int = Field(
+        default=0,
+        ge=0,
+        le=120,
+        description="Initial service waiting period in months (e.g., 6 for 6 months)",
+    )
+    minimum_age: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=65.0,
+        description="Optional minimum age required prior to entry (e.g., 20.5)",
+    )
+    entry_hours_threshold: int = Field(
+        default=0,
+        ge=0,
+        le=3120,
+        description="Hours of service required to qualify for initial entry (e.g., 600)",
+    )
+    entry_hours_period: EntryHoursPeriod = Field(
+        default="annual",
+        description="Whether entry_hours_threshold must be achievable in a 12-month period ('annual') or cumulatively ('cumulative')",
+    )
+    entry_date_frequency: EntryDateFrequency = Field(
+        default="immediate",
+        description="Entry date frequency once initial eligibility requirements are met",
+    )
+    prorate_comp_from_entry_date: bool = Field(
+        default=True,
+        description="Prorate eligible compensation from mid-year entry dates (monthly/quarterly/semi_annual)",
     )
     require_active_at_year_end: bool = Field(
         default=True, description="Must be active on Dec 31"

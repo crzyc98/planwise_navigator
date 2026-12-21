@@ -22,6 +22,7 @@ from ..models.files import (
     FileValidationResponse,
     HireDateSplitRequest,
     HireDateSplitResponse,
+    HoursDistributionResponse,
     LevelDistributionResponse,
     MinimumWagePreviewRequest,
     MinimumWagePreviewResponse,
@@ -381,9 +382,9 @@ def analyze_age_distribution(
     "/{workspace_id}/analyze-part-time-pct",
     summary="Analyze part-time percentage from census",
     description=(
-        "Compute the fraction of census employees whose scheduled annual hours "
-        "(scheduled_hours_per_week * 52) fall below 1,000. Returns column_present=false "
-        "when the census file lacks a scheduled hours column."
+        "Compute the fraction of census employees whose annualized hours "
+        "(scheduled_hours_per_week * 52 or annualized hours_worked) fall below 1,000. "
+        "Returns column_present=false when the census file lacks both columns."
     ),
 )
 def analyze_part_time_pct(
@@ -399,6 +400,41 @@ def analyze_part_time_pct(
             file_path=request.file_path,
         )
         return PartTimePctResponse(**result)
+    except SQLSecurityError as e:
+        raise _invalid_census_path_http_error(e) from e
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e),
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=sanitize_error(logger, "Failed to analyze census"),
+        ) from e
+
+
+@router.post(
+    "/{workspace_id}/analyze-hours-distribution",
+    summary="Analyze annual hours distribution from census",
+    description=(
+        "Compute annual-hours bands and empirical pay factors from "
+        "scheduled_hours_per_week or annualized hours_worked."
+    ),
+)
+def analyze_hours_distribution(
+    workspace_id: str,
+    request: FileValidationRequest,
+) -> HoursDistributionResponse:
+    """Analyze annual-hours bands from census data for new-hire schedule fitting."""
+    service = get_file_service()
+
+    try:
+        result = service.analyze_hours_distribution(
+            workspace_id=workspace_id,
+            file_path=request.file_path,
+        )
+        return HoursDistributionResponse(**result)
     except SQLSecurityError as e:
         raise _invalid_census_path_http_error(e) from e
     except ValueError as e:

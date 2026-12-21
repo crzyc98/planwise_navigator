@@ -167,7 +167,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['eligible', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy', 'backward_compatibility_simple_rule']
+                values: ['eligible', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'entry_hours_unmet', 'insufficient_age', 'before_entry_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy', 'backward_compatibility_simple_rule']
       - name: eligible_for_core
         description: Eligibility flag for employer core contributions
         data_tests:
@@ -180,7 +180,7 @@ models:
         data_tests:
           - accepted_values:
               arguments:
-                values: ['eligible', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy']
+                values: ['eligible', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'entry_hours_unmet', 'insufficient_age', 'before_entry_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy']
       - name: core_hired_on_or_after
         description: "Configured inclusive hire-date cutoff for employer core eligibility; NULL when unset (#1424)"
       - name: join_year_hours_credited
@@ -281,7 +281,7 @@ models:
           name: "e058_backward_compatibility_logic"
           arguments:
             expression: >
-              (match_apply_eligibility = false AND match_eligibility_reason IN ('backward_compatibility_simple_rule', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date')) OR
+              (match_apply_eligibility = false AND match_eligibility_reason IN ('backward_compatibility_simple_rule', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'entry_hours_unmet', 'insufficient_age', 'before_entry_date')) OR
               (match_apply_eligibility = true AND match_eligibility_reason != 'backward_compatibility_simple_rule')
           config:
             severity: error

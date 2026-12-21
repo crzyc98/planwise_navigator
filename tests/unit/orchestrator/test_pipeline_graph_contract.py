@@ -245,7 +245,8 @@ def test_employer_core_consumes_workforce_state_and_eligibility():
 
     source = path.read_text()
     assert "workforce.prorated_annual_compensation," in source
-    assert "pop.prorated_annual_compensation AS eligible_compensation" in source
+    assert "pop.prorated_annual_compensation" in source
+    assert "AS eligible_compensation" in source
     assert "starting_compensation" not in source
 
 
