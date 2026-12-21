@@ -144,7 +144,7 @@ new_hire_population AS (
     AND eligibility.is_plan_eligible
     AND COALESCE(ov.is_plan_ineligible_override, false) = false
     AND {{ is_eligible_for_auto_enrollment_scope(
-      'source.employee_hire_date', 'source.simulation_year', 'parameters.auto_enrollment_scope'
+      'source.employee_hire_date', 'source.simulation_year', 'parameters.auto_enrollment_scope', 'eligibility.plan_eligibility_date'
     ) }}
 ),
 

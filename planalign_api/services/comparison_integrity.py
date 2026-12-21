@@ -76,6 +76,7 @@ logger = logging.getLogger(__name__)
 CONFIG_GROUP_PREFIXES: dict[str, ConfigGroup] = {
     # Studio's flat DC plan form (planalign_studio/components/config/).
     "dc_plan.eligibility_months": "plan_design",
+    "dc_plan.eligibility_entry_date_frequency": "plan_design",
     "dc_plan.auto_enroll": "plan_design",
     "dc_plan.default_deferral_percent": "plan_design",
     "dc_plan.reenrollment_sweep": "plan_design",
@@ -108,6 +109,7 @@ CONFIG_GROUP_PREFIXES: dict[str, ConfigGroup] = {
     "plan_design_parameters": "plan_design",
     "plan_design_assignment": "plan_design",
     "eligibility.waiting_period_days": "plan_design",
+    "eligibility.entry_date_frequency": "plan_design",
     "setup.plan_year_start_date": "plan_design",
     "setup.plan_year_end_date": "plan_design",
     "setup.eligibility_waiting_period_days": "plan_design",

@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from .workforce import ReenrollmentSweepSettings
+from .workforce import EntryDateFrequency, ReenrollmentSweepSettings
 
 MatchFormulaFamily = Literal[
     "deferral_based", "graded_by_service", "tenure_graded", "points_based", "none"
@@ -291,9 +291,10 @@ class EscalationParameterSet(BaseModel):
 
 
 class EligibilityParameterSet(BaseModel):
-    """Per-design plan eligibility waiting-period terms."""
+    """Per-design plan eligibility waiting-period and entry-date terms."""
 
     waiting_period_days: int = Field(ge=0)
+    entry_date_frequency: EntryDateFrequency = "immediate"
 
 
 class PlanDesignParameters(BaseModel):
@@ -329,6 +330,9 @@ class PlanDesignParametersMap(RootModel[dict[str, PlanDesignParameters]]):
             for key in POINTS_MIN_SERVICE_FIELDS:
                 if core.get(key) is None:
                     core.pop(key, None)
+            eligibility = design["eligibility"]
+            if eligibility.get("entry_date_frequency") == "immediate":
+                eligibility.pop("entry_date_frequency", None)
             payload[design_id] = design
         return payload
 

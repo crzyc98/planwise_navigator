@@ -3,7 +3,7 @@ import type { ReactNode, SyntheticEvent } from 'react';
 import { useConfigContext } from './ConfigContext';
 import { HireDateSplitPreview } from './HireDateSplitPreview';
 import { InputField } from './InputField';
-import { calculateMatchCap, ELIGIBILITY_DEFAULTS } from './constants';
+import { calculateMatchCap, ELIGIBILITY_DEFAULTS, ENTRY_DATE_FREQUENCY_OPTIONS } from './constants';
 import type { FormData, MatchTier } from './types';
 
 type Config = Record<string, unknown>;
@@ -78,16 +78,30 @@ function isAfterLastSimulatedYear(date: string, endYear: number): boolean {
     && Number(date.slice(0, 4)) > Number(endYear);
 }
 
+const ENTRY_DATE_LABELS: Record<string, string> = {
+  immediate: 'immediate',
+  monthly: 'monthly',
+  quarterly: 'quarterly',
+  semi_annual: 'semi-annual (Jan 1 / Jul 1)',
+  annual: 'Jan 1 (first day of plan year)',
+};
+
 export function eligibilitySummary(form: FormData, kind: Contribution, config: Config = {}): string {
   const prefix = `dc${kind}` as const;
   const hiredOnOrAfter = form[`${prefix}HiredOnOrAfter`];
   const hireDate = hiredOnOrAfter ? `hired on or after ${hiredOnOrAfter}; ` : '';
+  const entryParts: string[] = [];
+  if (Number(form[`${prefix}WaitingPeriodMonths`]) > 0) entryParts.push(`${form[`${prefix}WaitingPeriodMonths`]} months service`);
+  if (Number(form[`${prefix}EntryHoursThreshold`]) > 0) entryParts.push(`${form[`${prefix}EntryHoursThreshold`]} entry hours (${form[`${prefix}EntryHoursPeriod`]})`);
+  if (form[`${prefix}MinimumAge`].trim() !== '') entryParts.push(`age ${form[`${prefix}MinimumAge`]}`);
+  if (form[`${prefix}EntryDateFrequency`] !== 'immediate') entryParts.push(`entry ${ENTRY_DATE_LABELS[form[`${prefix}EntryDateFrequency`]] ?? form[`${prefix}EntryDateFrequency`]}`);
+  const entrySummary = entryParts.length > 0 ? `Initial entry: ${entryParts.join(', ')}; ` : '';
   if (usesLegacyMatchPolicy(kind, config)) {
-    return `${hireDate}${ELIGIBILITY_DEFAULTS.Match.minimum_tenure_years} years service; ${ELIGIBILITY_DEFAULTS.Match.minimum_hours_annual} annual hours; year-end employment requirement on; ` +
+    return `${hireDate}${entrySummary}${ELIGIBILITY_DEFAULTS.Match.minimum_tenure_years} years service; ${ELIGIBILITY_DEFAULTS.Match.minimum_hours_annual} annual hours; year-end employment requirement on; ` +
       'terminated hire-year exception excluded; terminated experienced-employee exception excluded; ' +
       'new-hire service waiver not applicable (no service requirement).';
   }
-  return `${hireDate}${form[`${prefix}MinTenureYears`]} years service; ${form[`${prefix}MinHoursAnnual`]} annual hours; ` +
+  return `${hireDate}${entrySummary}${form[`${prefix}MinTenureYears`]} years service; ${form[`${prefix}MinHoursAnnual`]} annual hours; ` +
     `year-end employment requirement ${form[`${prefix}RequireYearEndActive`] ? 'on, subject to exceptions' : 'off'}; ` +
     `terminated hire-year exception ${form[`${prefix}AllowTerminatedNewHires`] ? 'allowed' : 'excluded'}; ` +
     `terminated experienced-employee exception ${form[`${prefix}AllowExperiencedTerminations`] ? 'allowed' : 'excluded'}; ` +
@@ -127,6 +141,57 @@ export function EmployerEligibilityEditor({ kind, config }: { kind: Contribution
       <p>Global Studio settings shown. {config.plan_design_parameters
         ? 'Per-design overrides are configured; each assigned design may resolve different eligibility rules.'
         : 'Inherited eligibility is shown from the loaded configuration; backend reconciliation remains authoritative.'}</p>
+    </div>
+    <div className="sm:col-span-6 border-t border-border pt-3">
+      <h5 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Initial entry gate</h5>
+      <p className="mt-0.5 text-xs text-ink-muted">Optional service, hours, age, and plan entry date required before receiving {benefitLabel}.</p>
+    </div>
+    <div className="sm:col-span-3">
+      <label htmlFor={`dcplan-${kind.toLowerCase()}-entry-date`} className="block text-sm font-medium text-ink-muted">{kind} entry date</label>
+      <select
+        id={`dcplan-${kind.toLowerCase()}-entry-date`}
+        name={`${prefix}EntryDateFrequency`}
+        value={formData[`${prefix}EntryDateFrequency`]}
+        onChange={handleChange}
+        className="mt-1 block w-full pl-3 pr-10 py-2 text-base border-border-strong focus:outline-none focus:ring-brand-green focus:border-brand-green sm:text-sm rounded-md border shadow-sm"
+      >
+        {ENTRY_DATE_FREQUENCY_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+      </select>
+      <p className="mt-1 text-xs text-ink-muted">Coincident with or next following satisfaction of initial entry rules.</p>
+    </div>
+    <InputField label={`${kind} initial waiting period`} {...inputProps(`${prefix}WaitingPeriodMonths`)} type="number" suffix="Months" helper="Sub-year or multi-month service wait prior to entry (0 = none)." min={0} max={120} />
+    <InputField label={`${kind} entry hours threshold`} {...inputProps(`${prefix}EntryHoursThreshold`)} type="number" suffix="Hours" helper="Hours required to qualify for initial entry (e.g. 600; 0 = none)." min={0} max={3120} />
+    <div className="sm:col-span-3">
+      <label htmlFor={`dcplan-${kind.toLowerCase()}-entry-hours-period`} className="block text-sm font-medium text-ink-muted">{kind} entry hours basis</label>
+      <select
+        id={`dcplan-${kind.toLowerCase()}-entry-hours-period`}
+        name={`${prefix}EntryHoursPeriod`}
+        value={formData[`${prefix}EntryHoursPeriod`]}
+        onChange={handleChange}
+        disabled={Number(formData[`${prefix}EntryHoursThreshold`]) <= 0}
+        className="mt-1 block w-full pl-3 pr-10 py-2 text-base border-border-strong focus:outline-none focus:ring-brand-green focus:border-brand-green sm:text-sm rounded-md border shadow-sm disabled:opacity-50"
+      >
+        <option value="annual">12-month period (standard ERISA)</option>
+        <option value="cumulative">Cumulative across years</option>
+      </select>
+      <p className="mt-1 text-xs text-ink-muted">Annual excludes employees whose schedule cannot reach the threshold in 12 months.</p>
+    </div>
+    <InputField label={`${kind} minimum entry age`} {...inputProps(`${prefix}MinimumAge`)} type="number" step="0.5" integer={false} allowEmpty suffix="Years" helper="Optional minimum age prior to entry (e.g. 20.5). Leave blank for no age gate." min={0} max={65} />
+    {((['monthly', 'quarterly', 'semi_annual'] as const).includes(formData[`${prefix}EntryDateFrequency`] as 'monthly' | 'quarterly' | 'semi_annual') ||
+      (formData[`${prefix}EntryDateFrequency`] === 'immediate' && (
+        Number(formData[`${prefix}WaitingPeriodMonths`]) > 0 ||
+        Number(formData[`${prefix}EntryHoursThreshold`]) > 0 ||
+        String(formData[`${prefix}MinimumAge`] ?? '').trim() !== ''
+      ))) && (
+      <div className="sm:col-span-6">
+        <label htmlFor={`${prefix}ProrateCompFromEntryDate`} className="flex items-center gap-2 text-sm text-ink-muted">
+          <input id={`${prefix}ProrateCompFromEntryDate`} name={`${prefix}ProrateCompFromEntryDate`} type="checkbox" checked={formData[`${prefix}ProrateCompFromEntryDate`]} onChange={handleChange} className="h-4 w-4 shrink-0 text-brand-ink rounded" />
+          Prorate eligible compensation from mid-year entry date
+        </label>
+      </div>
+    )}
+    <div className="sm:col-span-6 border-t border-border pt-3">
+      <h5 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Annual allocation requirements</h5>
     </div>
     <InputField label={`${kind} minimum service`} {...inputProps(`${prefix}MinTenureYears`)} type="number" suffix="Years" helper="Years of service required, subject to the new-hire waiver above." min={0} />
     <InputField label={`${kind} minimum annual hours`} {...inputProps(`${prefix}MinHoursAnnual`)} type="number" suffix="Hours" helper="Modeled annual hours, prorated for employment periods." min={0} />

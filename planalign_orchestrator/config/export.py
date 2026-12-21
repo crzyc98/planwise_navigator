@@ -6,6 +6,7 @@ E073: Config Module Refactoring - export module.
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 from types import SimpleNamespace
 import typing
@@ -249,6 +250,13 @@ def _export_simulation_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
         dbt_vars["plan_eligibility_waiting_period_days"] = (
             cfg.eligibility.waiting_period_days
         )
+    if (
+        getattr(cfg.eligibility, "entry_date_frequency", "immediate")
+        and cfg.eligibility.entry_date_frequency != "immediate"
+    ):
+        dbt_vars["plan_eligibility_entry_date_frequency"] = (
+            cfg.eligibility.entry_date_frequency
+        )
     if cfg.plan_eligibility.minimum_age is not None:
         dbt_vars["minimum_age"] = cfg.plan_eligibility.minimum_age
         dbt_vars["plan_eligibility_minimum_age"] = cfg.plan_eligibility.minimum_age
@@ -276,6 +284,25 @@ def _export_simulation_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
             )
         if getattr(cfg.workforce, "part_time_new_hire_pct", None):
             dbt_vars["part_time_new_hire_pct"] = cfg.workforce.part_time_new_hire_pct
+        hours_dist = getattr(cfg.workforce, "new_hire_hours_distribution", None)
+        if hours_dist:
+            # Preserve zero-weight rows and labels so Studio editor row indexes stay
+            # aligned with saved config; int_hiring_events filters weight > 0 on draw.
+            dbt_vars["new_hire_hours_distribution"] = [
+                {
+                    "annual_hours": float(band.annual_hours),
+                    "weight": float(band.weight),
+                    **(
+                        {"pay_factor": float(band.pay_factor)}
+                        if band.pay_factor is not None
+                        else {}
+                    ),
+                    **({"label": str(band.label)} if band.label is not None else {}),
+                }
+                for band in hours_dist
+            ]
+        if getattr(cfg.workforce, "scale_new_hire_pay_by_hours", False):
+            dbt_vars["scale_new_hire_pay_by_hours"] = True
         # Omitted when empty so configs without acquisitions keep their fingerprint.
         if cfg.workforce.acquisitions:
             dbt_vars["acquisitions"] = [
@@ -723,6 +750,12 @@ def _apply_dc_plan_enrollment_overrides(
         days = int(dc_plan_dict["eligibility_months"]) * 30
         dbt_vars["eligibility_waiting_period_days"] = days
         dbt_vars["plan_eligibility_waiting_period_days"] = days
+    if "eligibility_entry_date_frequency" in dc_plan_dict:
+        freq = dc_plan_dict.get("eligibility_entry_date_frequency")
+        if freq and str(freq) != "immediate":
+            dbt_vars["plan_eligibility_entry_date_frequency"] = str(freq)
+        else:
+            dbt_vars["plan_eligibility_entry_date_frequency"] = _REMOVE_KEY
 
 
 def _export_match_magnet(cfg: "SimulationConfig", dbt_vars: Dict[str, Any]) -> None:
@@ -858,6 +891,112 @@ def _compute_match_max_deferral_rate(emv: Dict[str, Any]) -> Optional[float]:
     return None
 
 
+_ENTRY_GATE_SUFFIXES: tuple[str, ...] = (
+    "waiting_period_months",
+    "minimum_age",
+    "entry_hours_threshold",
+    "entry_hours_period",
+    "entry_date_frequency",
+    "prorate_comp_from_entry_date",
+)
+_VALID_ENTRY_DATE_FREQUENCIES = frozenset(
+    {"immediate", "monthly", "quarterly", "semi_annual", "annual"}
+)
+_VALID_ENTRY_HOURS_PERIODS = frozenset({"annual", "cumulative"})
+
+
+def _has_entry_gate_keys(source: Dict[str, Any], *, prefix: str = "") -> bool:
+    return any(f"{prefix}{suffix}" in source for suffix in _ENTRY_GATE_SUFFIXES)
+
+
+def _export_entry_gate_fields(
+    source: Dict[str, Any], target: Dict[str, Any], *, prefix: str = ""
+) -> None:
+    """Validate and copy non-default entry-gate eligibility fields into a dbt dict."""
+    int_bounds = (
+        (f"{prefix}waiting_period_months", "waiting_period_months", 120),
+        (f"{prefix}entry_hours_threshold", "entry_hours_threshold", 3120),
+    )
+    for src_key, dst_key, max_val in int_bounds:
+        if src_key not in source or source[src_key] is None:
+            continue
+        raw = source[src_key]
+        if (
+            isinstance(raw, bool)
+            or not isinstance(raw, (int, float))
+            or int(raw) != raw
+        ):
+            raise ValueError(f"{src_key} must be an integer between 0 and {max_val}")
+        val = int(raw)
+        if not 0 <= val <= max_val:
+            raise ValueError(f"{src_key} must be between 0 and {max_val}")
+        if val > 0:
+            target[dst_key] = val
+
+    age_key = f"{prefix}minimum_age"
+    if (
+        age_key in source
+        and source[age_key] is not None
+        and (not isinstance(source[age_key], str) or source[age_key].strip() != "")
+    ):
+        raw_age = source[age_key]
+        if isinstance(raw_age, bool) or not isinstance(raw_age, (int, float, str)):
+            raise ValueError(f"{age_key} must be a number between 0 and 65")
+        try:
+            age = float(raw_age)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{age_key} must be a number between 0 and 65") from exc
+        if not math.isfinite(age) or not 0.0 <= age <= 65.0:
+            raise ValueError(f"{age_key} must be between 0 and 65")
+        target["minimum_age"] = age
+
+    period_key = f"{prefix}entry_hours_period"
+    if period_key in source and source[period_key] is not None:
+        period = str(source[period_key])
+        if period not in _VALID_ENTRY_HOURS_PERIODS:
+            raise ValueError(f"{period_key} must be 'annual' or 'cumulative'")
+        if period != "annual":
+            target["entry_hours_period"] = period
+
+    freq_key = f"{prefix}entry_date_frequency"
+    if freq_key in source and source[freq_key] is not None:
+        freq = str(source[freq_key])
+        if freq not in _VALID_ENTRY_DATE_FREQUENCIES:
+            raise ValueError(
+                f"{freq_key} must be immediate, monthly, quarterly, semi_annual, or annual"
+            )
+        if freq != "immediate":
+            target["entry_date_frequency"] = freq
+
+    prorate_key = f"{prefix}prorate_comp_from_entry_date"
+    if prorate_key in source and source[prorate_key] is not None:
+        if not isinstance(source[prorate_key], bool):
+            raise ValueError(f"{prorate_key} must be a boolean")
+        if source[prorate_key] is False:
+            target["prorate_comp_from_entry_date"] = False
+
+
+def _clear_reset_entry_gate_fields(
+    source: Dict[str, Any], target: Dict[str, Any], *, prefix: str
+) -> None:
+    """Remove inherited entry-gate keys when Studio explicitly resets them to default."""
+    if source.get(f"{prefix}waiting_period_months") == 0:
+        target.pop("waiting_period_months", None)
+    if source.get(f"{prefix}entry_hours_threshold") == 0:
+        target.pop("entry_hours_threshold", None)
+    if f"{prefix}minimum_age" in source and (
+        source.get(f"{prefix}minimum_age") is None
+        or str(source.get(f"{prefix}minimum_age")).strip() == ""
+    ):
+        target.pop("minimum_age", None)
+    if source.get(f"{prefix}entry_hours_period") == "annual":
+        target.pop("entry_hours_period", None)
+    if source.get(f"{prefix}entry_date_frequency") == "immediate":
+        target.pop("entry_date_frequency", None)
+    if source.get(f"{prefix}prorate_comp_from_entry_date") is True:
+        target.pop("prorate_comp_from_entry_date", None)
+
+
 def _export_employer_match_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
     """Export employer match configuration to dbt vars.
 
@@ -909,6 +1048,7 @@ def _export_employer_match_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
                     ),
                 },
             }
+            _export_entry_gate_fields(elig, dbt_employer_match["eligibility"])
             dbt_vars["employer_match"] = dbt_employer_match
 
             # E046: Export match mode and tier configurations from Pydantic model
@@ -1223,9 +1363,16 @@ def _export_employer_match_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
                 match_eligibility_overrides["allow_new_hires"] = dc_plan_dict[
                     "match_allow_new_hires"
                 ]
+            has_match_allocation_overrides = bool(match_eligibility_overrides)
+            has_match_entry_keys = _has_entry_gate_keys(dc_plan_dict, prefix="match_")
+            _export_entry_gate_fields(
+                dc_plan_dict, match_eligibility_overrides, prefix="match_"
+            )
 
-            # Merge dc_plan eligibility overrides into employer_match
-            if match_eligibility_overrides:
+            # Merge dc_plan eligibility overrides (and explicit entry-gate resets) into employer_match.
+            # Entry-gate-only edits do NOT flip apply_eligibility=False to True, avoiding
+            # resurrecting dormant annual allocation rules from legacy match configs.
+            if match_eligibility_overrides or has_match_entry_keys:
                 if "employer_match" not in dbt_vars:
                     dbt_vars["employer_match"] = employer_match_defaults.copy()
                 # Deep merge eligibility
@@ -1233,6 +1380,9 @@ def _export_employer_match_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
                     dbt_vars["employer_match"].get("eligibility", {}).copy()
                 )
                 current_eligibility.update(match_eligibility_overrides)
+                _clear_reset_entry_gate_fields(
+                    dc_plan_dict, current_eligibility, prefix="match_"
+                )
                 # If UI changed minimum_tenure_years but didn't explicitly set
                 # allow_new_hires, re-derive it from the new tenure value to
                 # avoid a stale True surviving from the original config
@@ -1244,8 +1394,8 @@ def _export_employer_match_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
                         current_eligibility["minimum_tenure_years"] == 0
                     )
                 dbt_vars["employer_match"]["eligibility"] = current_eligibility
-                # Enable eligibility when UI sets values
-                dbt_vars["employer_match"]["apply_eligibility"] = True
+                if has_match_allocation_overrides:
+                    dbt_vars["employer_match"]["apply_eligibility"] = True
 
     except Exception as e:
         raise ValueError(f"Invalid dc_plan match configuration: {e}") from e
@@ -1609,6 +1759,7 @@ def _export_core_contribution_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
             ):
                 if key in eligibility and eligibility.get(key) is not None:
                     nested_elig[key] = eligibility.get(key)
+            _export_entry_gate_fields(eligibility, nested_elig)
 
             # E047: Apply conditional allow_new_hires default when not explicitly set
             # Default tenure to 1 to match dbt's int_employer_eligibility.sql default
@@ -1621,6 +1772,8 @@ def _export_core_contribution_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
 
             if dbt_core_nested:
                 dbt_vars["employer_core_contribution"] = dbt_core_nested
+    except ValueError:
+        raise
     except Exception:
         pass
 
@@ -1666,6 +1819,9 @@ def _export_core_contribution_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
                 core_eligibility_overrides["allow_new_hires"] = bool(
                     dc_plan_dict["core_allow_new_hires"]
                 )
+            _export_entry_gate_fields(
+                dc_plan_dict, core_eligibility_overrides, prefix="core_"
+            )
 
             # Also handle core enabled, contribution rate, status and graded schedule from dc_plan
             core_top_level: Dict[str, Any] = {}
@@ -1782,8 +1938,9 @@ def _export_core_contribution_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
                     integration_settings["disparity_rate"]
                 )
 
-            # Merge dc_plan eligibility overrides into employer_core_contribution
-            if core_eligibility_overrides or core_top_level:
+            has_core_entry_keys = _has_entry_gate_keys(dc_plan_dict, prefix="core_")
+            # Merge dc_plan eligibility overrides (and explicit entry-gate resets) into employer_core_contribution
+            if core_eligibility_overrides or core_top_level or has_core_entry_keys:
                 if "employer_core_contribution" not in dbt_vars:
                     dbt_vars["employer_core_contribution"] = {}
                 # Merge top-level fields
@@ -1797,7 +1954,7 @@ def _export_core_contribution_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
                             key.removeprefix("employer_core_"), None
                         )
                 # Deep merge eligibility
-                if core_eligibility_overrides:
+                if core_eligibility_overrides or has_core_entry_keys:
                     current_eligibility = dbt_vars["employer_core_contribution"].get(
                         "eligibility", {}
                     )
@@ -1806,6 +1963,9 @@ def _export_core_contribution_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
                     else:
                         current_eligibility = {}
                     current_eligibility.update(core_eligibility_overrides)
+                    _clear_reset_entry_gate_fields(
+                        dc_plan_dict, current_eligibility, prefix="core_"
+                    )
                     # If UI changed minimum_tenure_years but didn't explicitly set
                     # allow_new_hires, re-derive it from the new tenure value
                     if (
@@ -1819,6 +1979,8 @@ def _export_core_contribution_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
                         "eligibility"
                     ] = current_eligibility
 
+    except ValueError:
+        raise
     except Exception as e:
         logger.warning(
             "Error processing dc_plan core configuration: %s", e, exc_info=True

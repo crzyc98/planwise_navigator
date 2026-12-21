@@ -35,6 +35,7 @@ from .sql_security import (
     validate_integer,
 )
 from .census_as_of import resolve_as_of_date
+from .census_hours_analysis import compute_hours_distribution
 from .census_schema import (
     BOOLEAN_FALSE_ALIASES,
     BOOLEAN_TRUE_ALIASES,
@@ -1570,64 +1571,39 @@ class FileService:
         }
 
     def analyze_part_time_pct(self, workspace_id: str, file_path: str) -> Dict:
-        """
-        Analyze the part-time percentage of a census file.
+        """Analyze the part-time percentage (<1,000 annualized hours) of a census file."""
+        result = self.analyze_hours_distribution(workspace_id, file_path)
+        return {
+            "column_present": result["column_present"],
+            "headcount": result["headcount"],
+            "part_time_count": result["part_time_count"],
+            "part_time_pct": result["part_time_pct"],
+        }
 
-        Part-time is defined as employees whose scheduled annual hours
-        (scheduled_hours_per_week * 52) fall below 1,000 — they can never
-        satisfy a 1,000-hour annual eligibility requirement.
-
-        Args:
-            workspace_id: The workspace ID
-            file_path: File path (relative to workspace or absolute)
-
-        Returns:
-            Dict with column_present, headcount, part_time_count, part_time_pct
-        """
+    def analyze_hours_distribution(
+        self,
+        workspace_id: str,
+        file_path: str,
+        *,
+        census_pay_basis: str = "earnings",
+    ) -> Dict:
+        """Analyze annual-hours bands and empirical pay factors from census data."""
         conn = duckdb.connect(":memory:")
-
         try:
-            columns = self._load_active_census(conn, workspace_id, file_path)
-            headcount = _fetchone_scalar(conn.execute("SELECT COUNT(*) FROM census"))
-
-            # Find scheduled hours column (validate against allowlist)
-            hours_col = None
-            for col_name in CENSUS_SCHEDULED_HOURS_COLUMNS:
-                if col_name in columns:
-                    hours_col = validate_column_name_from_set(
-                        col_name,
-                        set(CENSUS_SCHEDULED_HOURS_COLUMNS),
-                        "scheduled hours column",
-                    )
-                    break
-
-            if not hours_col:
-                return {
-                    "column_present": False,
-                    "headcount": headcount,
-                    "part_time_count": 0,
-                    "part_time_pct": 0.0,
-                }
-
-            part_time_count = _fetchone_scalar(conn.execute(f"""
-                SELECT COUNT(*) FROM census
-                WHERE {hours_col} IS NOT NULL
-                  AND CAST({hours_col} AS DOUBLE) * 52 < 1000
-                """))
-
-            part_time_pct = round(part_time_count / headcount, 4) if headcount else 0.0
-
-            return {
-                "column_present": True,
-                "headcount": headcount,
-                "part_time_count": part_time_count,
-                "part_time_pct": part_time_pct,
-            }
+            columns = self._load_census_table(conn, workspace_id, file_path)
+            return compute_hours_distribution(
+                conn, columns, census_pay_basis=census_pay_basis
+            )
         finally:
             conn.close()
 
     def analyze_compensation_by_level(
-        self, workspace_id: str, file_path: str, lookback_years: int = 4
+        self,
+        workspace_id: str,
+        file_path: str,
+        lookback_years: int = 4,
+        *,
+        full_time_only: bool = False,
     ) -> Dict:
         """
         Analyze compensation ranges from census data.
@@ -1729,6 +1705,12 @@ class FileService:
                 conn.execute("ALTER TABLE census ADD COLUMN _level INTEGER")
                 conn.execute(f"UPDATE census SET _level = CAST({level_col} AS INTEGER)")
 
+            has_resolved_hours = False
+            if full_time_only:
+                from .census_hours_analysis import attach_resolved_annual_hours
+
+                has_resolved_hours = attach_resolved_annual_hours(conn, columns)
+
             # Filter to active employees if status column exists
             if "active" in columns:
                 conn.execute(
@@ -1824,6 +1806,36 @@ class FileService:
             conn.execute(
                 "DELETE FROM census WHERE _compensation <= 0 OR _compensation >= 2000000"
             )
+
+            # Optionally restrict to full-time employees (>= 1,750 resolved annual hours)
+            # so ranges are FTE-normalized when hours-based pay scaling is enabled.
+            # Never silently fall back to mixed full-time + part-time rows.
+            if full_time_only:
+                if not has_resolved_hours:
+                    raise ValueError(
+                        "Cannot fit full-time-only compensation ranges: census has no usable "
+                        "scheduled_hours_per_week or hours_worked data."
+                    )
+                ft_count = _fetchone_scalar(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM census WHERE _annual_hours IS NOT NULL AND _annual_hours >= 1750.0"
+                    )
+                )
+                if not ft_count or ft_count < 10:
+                    raise ValueError(
+                        f"Insufficient full-time sample for FTE-normalized compensation fitting: "
+                        f"found {int(ft_count or 0)} full-time employee(s) (>= 1,750 hrs/yr), "
+                        f"need at least 10. Enter full-time ranges manually or disable hours-based pay scaling."
+                    )
+                conn.execute(
+                    "DELETE FROM census WHERE _annual_hours IS NULL OR _annual_hours < 1750.0"
+                )
+                suffix_note = "full-time only (>= 1,750 hrs/yr)"
+                lookback_description = (
+                    f"{lookback_description}; {suffix_note}"
+                    if lookback_description
+                    else f"All employees ({suffix_note})"
+                )
 
             total_count = _fetchone_scalar(conn.execute("SELECT COUNT(*) FROM census"))
             if total_count == 0:

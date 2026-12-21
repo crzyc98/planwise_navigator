@@ -97,6 +97,7 @@ BOOLEAN_VARS = frozenset(
         "core_require_active_eoy",
         "shared_pay_scale",
         "new_hire_eligibility_match_census",
+        "scale_new_hire_pay_by_hours",
         "enforce_contracts",
         # Added per model run by the parallel execution engine.
         "deterministic_execution",
@@ -197,6 +198,9 @@ NULLABLE_NUMBER_BOUNDS: dict[str, tuple[float | None, float | None]] = {
 }
 ENUM_VARS: dict[str, frozenset[str]] = {
     "census_pay_basis": frozenset({"annual_rate", "earnings"}),
+    "plan_eligibility_entry_date_frequency": frozenset(
+        {"immediate", "monthly", "quarterly", "semi_annual", "annual"}
+    ),
     "reenrollment_sweep_method": frozenset({"enroll_at_default", "into_aip"}),
     "match_template": frozenset({"simple", "tiered", "stretch", "safe_harbor", "qaca"}),
     "deferral_escalation_mode": frozenset({"automatic", "participant_elected"}),
@@ -311,13 +315,32 @@ _ELIGIBILITY_BOOL_FIELDS = frozenset(
         "allow_terminated_new_hires",
         "allow_experienced_terminations",
         "require_active_at_year_end",
+        "prorate_comp_from_entry_date",
     }
 )
-_ELIGIBILITY_INT_FIELDS = frozenset({"minimum_tenure_years", "minimum_hours_annual"})
+_ELIGIBILITY_INT_FIELDS = frozenset(
+    {
+        "minimum_tenure_years",
+        "minimum_hours_annual",
+        "waiting_period_months",
+        "entry_hours_threshold",
+    }
+)
+_ENTRY_DATE_FREQUENCIES = frozenset(
+    {"immediate", "monthly", "quarterly", "semi_annual", "annual"}
+)
+_ENTRY_HOURS_PERIODS = frozenset({"annual", "cumulative"})
 _ELIGIBILITY_KEYS = (
     _ELIGIBILITY_BOOL_FIELDS
     | _ELIGIBILITY_INT_FIELDS
-    | frozenset({"hired_on_or_after"})
+    | frozenset(
+        {
+            "hired_on_or_after",
+            "minimum_age",
+            "entry_date_frequency",
+            "entry_hours_period",
+        }
+    )
 )
 
 _ACQUISITION_REQUIRED = frozenset({"id", "headcount", "effective_date"})
@@ -383,7 +406,7 @@ _PLAN_DESIGN_SECTION_KEYS: dict[str, frozenset[str]] = {
         {"default_deferral_rate", "window_days", "scope", "reenrollment_sweep"}
     ),
     "deferral_escalation": frozenset({"increment", "cap"}),
-    "eligibility": frozenset({"waiting_period_days"}),
+    "eligibility": frozenset({"waiting_period_days", "entry_date_frequency"}),
 }
 _PLAN_DESIGN_SWEEP_KEYS = frozenset(
     {
@@ -1025,10 +1048,45 @@ def _file_path_problem(value: Any) -> str | None:
     return "must be a file path"
 
 
+def _new_hire_hours_problem(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or not value:
+        return "must be a non-empty list of hours bands"
+    required = frozenset({"annual_hours", "weight"})
+    allowed = frozenset({"annual_hours", "weight", "pay_factor", "label"})
+    total_weight = 0.0
+    for idx, item in enumerate(value):
+        if not isinstance(item, Mapping):
+            return f"item {idx} must be an object"
+        key_err = _check_keys(item, required, allowed)
+        if key_err:
+            return f"item {idx} has {key_err}"
+        annual_hours = item["annual_hours"]
+        weight = item["weight"]
+        if (
+            not _is_finite_number(annual_hours)
+            or not 0.0 <= float(annual_hours) <= 3120.0
+        ):
+            return f"item {idx}.annual_hours must be between 0 and 3120"
+        if not _is_finite_number(weight) or not 0.0 <= float(weight) <= 1.0:
+            return f"item {idx}.weight must be between 0 and 1"
+        pay_factor = item.get("pay_factor")
+        if pay_factor is not None and (
+            not _is_finite_number(pay_factor) or not 0.0 < float(pay_factor) <= 2.0
+        ):
+            return f"item {idx}.pay_factor must be > 0 and <= 2"
+        total_weight += float(weight)
+    if total_weight <= 0 or abs(total_weight - 1.0) > 0.01:
+        return "weights must sum to 1.0"
+    return None
+
+
 _SPECIAL_VALIDATORS: dict[str, _FieldCheck] = {
     "census_parquet_path": _census_path_problem,
     "contribution_wage_evidence_path": _file_path_problem,
     "new_hire_age_distribution": new_hire_age_problem,
+    "new_hire_hours_distribution": _new_hire_hours_problem,
     "minimum_age": _minimum_age_problem,
     "plan_eligibility_minimum_age": _minimum_age_problem,
     "reenrollment_sweep_interval_years": _sweep_interval_problem,
@@ -1104,17 +1162,55 @@ def _validate_eligibility_block(
     for field in _ELIGIBILITY_BOOL_FIELDS:
         if field in eligibility and not isinstance(eligibility[field], bool):
             problems.append(_problem(f"{prefix}.{field}", "must be a boolean"))
+    int_max: dict[str, int] = {
+        "waiting_period_months": 120,
+        "entry_hours_threshold": 3120,
+    }
     for field in _ELIGIBILITY_INT_FIELDS:
-        if field in eligibility and (
-            not _is_whole_number(eligibility[field]) or eligibility[field] < 0
-        ):
-            problems.append(
-                _problem(f"{prefix}.{field}", "must be a non-negative integer")
-            )
+        if field in eligibility:
+            val = eligibility[field]
+            max_bound = int_max.get(field)
+            if not _is_whole_number(val) or val < 0:
+                problems.append(
+                    _problem(f"{prefix}.{field}", "must be a non-negative integer")
+                )
+            elif max_bound is not None and val > max_bound:
+                problems.append(
+                    _problem(
+                        f"{prefix}.{field}",
+                        f"must be an integer between 0 and {max_bound}",
+                    )
+                )
     if "hired_on_or_after" in eligibility:
         date_err = _date_problem(eligibility["hired_on_or_after"])
         if date_err:
             problems.append(_problem(f"{prefix}.hired_on_or_after", date_err))
+    if "minimum_age" in eligibility and eligibility["minimum_age"] is not None:
+        age = eligibility["minimum_age"]
+        if not _is_finite_number(age) or not 0.0 <= float(age) <= 65.0:
+            problems.append(
+                _problem(f"{prefix}.minimum_age", "must be a number between 0 and 65")
+            )
+    if (
+        "entry_date_frequency" in eligibility
+        and eligibility["entry_date_frequency"] not in _ENTRY_DATE_FREQUENCIES
+    ):
+        problems.append(
+            _problem(
+                f"{prefix}.entry_date_frequency",
+                "must be immediate, monthly, quarterly, semi_annual, or annual",
+            )
+        )
+    if (
+        "entry_hours_period" in eligibility
+        and eligibility["entry_hours_period"] not in _ENTRY_HOURS_PERIODS
+    ):
+        problems.append(
+            _problem(
+                f"{prefix}.entry_hours_period",
+                "must be annual or cumulative",
+            )
+        )
 
 
 def _validate_employer_match_dict(value: Any, problems: list[DbtVarProblem]) -> None:

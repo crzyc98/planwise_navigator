@@ -10,8 +10,11 @@
 {% set scenario_id = var('scenario_id', 'default') %}
 {# A prior year written before #1226 has no acquisition_id; the column is added
    only after this query is built, so read NULL from it until then. #}
-{% set prior_has_acquisition_id = is_incremental()
-   and 'acquisition_id' in (adapter.get_columns_in_relation(this) | map(attribute='name') | map('lower') | list) %}
+{% set prior_cols = (adapter.get_columns_in_relation(this) | map(attribute='name') | map('lower') | list) if is_incremental() else [] %}
+{% set prior_has_acquisition_id = 'acquisition_id' in prior_cols %}
+{% set prior_has_scheduled_annual_hours = 'scheduled_annual_hours' in prior_cols %}
+{% set prior_has_census_hours_worked = 'census_hours_worked' in prior_cols %}
+{% set prior_has_census_year = 'census_year' in prior_cols %}
 
 -- Workforce-only state. Enrollment, deferral, eligibility, and benefit values
 -- remain owned by their dedicated accumulators/calculations.
@@ -29,6 +32,9 @@ WITH prior_workforce AS (
     CAST(NULL AS TIMESTAMP) AS termination_date,
     'active' AS employment_status,
     scheduled_hours_per_week,
+    {{ 'scheduled_annual_hours' if prior_has_scheduled_annual_hours else 'CAST(scheduled_hours_per_week AS DOUBLE) * 52.0 AS scheduled_annual_hours' }},
+    {{ 'census_hours_worked' if prior_has_census_hours_worked else 'CAST(NULL AS DOUBLE) AS census_hours_worked' }},
+    {{ 'census_year' if prior_has_census_year else 'CAST(NULL AS INTEGER) AS census_year' }},
     {{ 'acquisition_id' if prior_has_acquisition_id else 'CAST(NULL AS VARCHAR) AS acquisition_id' }}
   FROM {{ this }}
   WHERE scenario_id = '{{ scenario_id }}'
@@ -47,6 +53,9 @@ WITH prior_workforce AS (
     CAST(NULL AS TIMESTAMP) AS termination_date,
     CAST(NULL AS VARCHAR) AS employment_status,
     CAST(NULL AS DECIMAL(5,2)) AS scheduled_hours_per_week,
+    CAST(NULL AS DOUBLE) AS scheduled_annual_hours,
+    CAST(NULL AS DOUBLE) AS census_hours_worked,
+    CAST(NULL AS INTEGER) AS census_year,
     CAST(NULL AS VARCHAR) AS acquisition_id
   WHERE FALSE
   {% endif %}
@@ -66,6 +75,9 @@ base_workforce AS (
     CAST(baseline.termination_date AS TIMESTAMP) AS termination_date,
     baseline.employment_status,
     census.scheduled_hours_per_week,
+    census.scheduled_annual_hours,
+    census.hours_worked AS census_hours_worked,
+    census.census_year,
     CAST(NULL AS VARCHAR) AS acquisition_id
   FROM {{ ref('int_baseline_workforce') }} baseline
   LEFT JOIN {{ ref('stg_census_data') }} census
@@ -159,6 +171,9 @@ existing_workforce AS (
     e.termination_reason,
     FALSE AS is_new_hire,
     b.scheduled_hours_per_week,
+    b.scheduled_annual_hours,
+    b.census_hours_worked,
+    b.census_year,
     b.acquisition_id
   FROM base_workforce b
   LEFT JOIN employee_events e ON b.employee_id = e.employee_id
@@ -183,6 +198,9 @@ new_hires AS (
     e.termination_reason,
     TRUE AS is_new_hire,
     hiring.scheduled_hours_per_week,
+    hiring.scheduled_annual_hours,
+    CAST(NULL AS DOUBLE) AS census_hours_worked,
+    CAST(NULL AS INTEGER) AS census_year,
     e.hire_acquisition_id AS acquisition_id
   FROM employee_events e
   LEFT JOIN {{ ref('int_hiring_events') }} hiring
@@ -318,7 +336,9 @@ prorated_with_events AS (
     employee_id,
     SUM(period_salary * (DATE_DIFF('day', period_start, period_end) + 1)
       / DATE_DIFF('day', MAKE_DATE({{ simulation_year }}, 1, 1), MAKE_DATE({{ simulation_year }} + 1, 1, 1)))
-      AS prorated_annual_compensation
+      AS prorated_annual_compensation,
+    LIST({'s': CAST(period_start AS DATE), 'e': CAST(period_end AS DATE), 'sal': CAST(period_salary AS DOUBLE)})
+      AS comp_periods
   FROM all_compensation_periods
   WHERE period_start IS NOT NULL
     AND period_end IS NOT NULL
@@ -345,7 +365,12 @@ prorated_without_events AS (
             w.termination_date) + 1)
           / DATE_DIFF('day', MAKE_DATE({{ simulation_year }}, 1, 1), MAKE_DATE({{ simulation_year }} + 1, 1, 1))
       ELSE w.employee_gross_compensation
-    END AS prorated_annual_compensation
+    END AS prorated_annual_compensation,
+    [{
+      's': GREATEST(COALESCE(CAST(w.employee_hire_date AS DATE), '{{ simulation_year }}-01-01'::DATE), '{{ simulation_year }}-01-01'::DATE),
+      'e': LEAST(COALESCE(CAST(w.termination_date AS DATE), '{{ simulation_year }}-12-31'::DATE), '{{ simulation_year }}-12-31'::DATE),
+      'sal': CAST(w.employee_gross_compensation AS DOUBLE)
+    }] AS comp_periods
   FROM deduplicated_workforce w
   WHERE NOT EXISTS (
     SELECT 1
@@ -386,6 +411,7 @@ SELECT
   w.employee_gross_compensation AS current_compensation,
   COALESCE(p.prorated_annual_compensation, w.employee_gross_compensation)
     AS prorated_annual_compensation,
+  p.comp_periods,
   w.employee_gross_compensation AS full_year_equivalent_compensation,
   w.current_age,
   CASE
@@ -403,6 +429,9 @@ SELECT
   {{ assign_tenure_band('w.current_tenure') }} AS tenure_band,
   {{ simulation_year }}::INTEGER AS simulation_year,
   w.scheduled_hours_per_week,
+  w.scheduled_annual_hours,
+  w.census_hours_worked,
+  w.census_year,
   CAST(w.acquisition_id AS VARCHAR) AS acquisition_id
 FROM deduplicated_workforce w
 LEFT JOIN prorated_compensation p ON w.employee_id = p.employee_id

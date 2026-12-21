@@ -5,7 +5,7 @@ import { AlertTriangle, BarChart3, X } from 'lucide-react';
 import { useConfigContext } from './ConfigContext';
 import { InputField } from './InputField';
 import { DEFAULT_FORM_DATA, DEFAULT_VOLUNTARY_DEFERRAL_BASE_RATES,
-  DEFERRAL_SPREAD_MIN, DEFERRAL_SPREAD_MAX } from './constants';
+  DEFERRAL_SPREAD_MIN, DEFERRAL_SPREAD_MAX, ENTRY_DATE_FREQUENCY_OPTIONS } from './constants';
 import { analyzeOptOutRate, OptOutRateAnalysisResult } from '../../services/api';
 import { VoluntaryDeferralRatesEditor } from './VoluntaryDeferralRatesEditor';
 import { DCPlanPanel, EmployerEligibilityEditor, coreSummary, dcDisplayConfig, matchSummary } from './DCPlanPanels';
@@ -188,6 +188,19 @@ export function DCPlanSection() {
                <p className="mt-3 text-xs font-medium text-ink-muted">Plan rules</p>
              </div>
              <InputField label="Eligibility waiting period" {...inputProps('dcEligibilityMonths')} type="number" suffix="Months" helper={`Applies to plan eligibility for voluntary and automatic enrollment. ${waitingPeriodHelper}`} />
+             <div className="sm:col-span-3">
+               <label htmlFor="dcplan-eligibility-entry-date" className="block text-sm font-medium text-ink-muted">Plan entry date</label>
+               <select
+                 id="dcplan-eligibility-entry-date"
+                 name="dcEligibilityEntryDateFrequency"
+                 value={formData.dcEligibilityEntryDateFrequency}
+                 onChange={handleChange}
+                 className="mt-1 block w-full pl-3 pr-10 py-2 text-base border-border-strong focus:outline-none focus:ring-brand-green focus:border-brand-green sm:text-sm rounded-md border shadow-sm"
+               >
+                 {ENTRY_DATE_FREQUENCY_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+               </select>
+               <p className="mt-1 text-xs text-ink-muted">Snaps plan eligibility to the entry date coincident with or next following the waiting period.</p>
+             </div>
              <InputField label="New-hire enrollment delay after eligibility" {...inputProps('dcAutoEnrollWindowDays')} type="number" suffix="Days" helper="Hire-year enrollment branch: eligibility date + this delay. Continuing-employee branch: January 15. This timing also applies to voluntary enrollment when auto-enrollment is off." min={30} />
              <div className="sm:col-span-3">
                <label htmlFor="dcplan-enrollment-scope" className="block text-sm font-medium text-ink-muted">Enrollment Scope</label>

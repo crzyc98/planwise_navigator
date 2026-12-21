@@ -32,6 +32,7 @@
 
 {% set simulation_year = var('simulation_year', 2025) | int %}
 {% set expected_core_rate = var('employer_core_contribution_rate', 0.01) %}
+{% set core_minimum_hours = var('employer_core_contribution', {}).get('eligibility', {}).get('minimum_hours_annual', 1000) | int %}
 {% set rate_tolerance = 0.001 %}  -- 0.1% tolerance for rate validation
 
 WITH new_hire_employees AS (
@@ -120,13 +121,13 @@ employee_analysis AS (
         ecd.irs_401a17_limit,
         ecd.core_contribution_rate AS expected_core_rate,
 
-        -- Calculate expected core amount based on prorated compensation
+        -- Calculate expected core amount based on eligible prorated compensation
         CASE
             WHEN ecd.eligible_compensation IS NOT NULL
                  AND ecd.eligible_compensation > 0
-                 AND COALESCE(ws.annual_hours_worked, 0) >= 1000
+                 AND COALESCE(ws.annual_hours_worked, 0) >= {{ core_minimum_hours }}
             THEN ROUND(
-                LEAST(ws.prorated_annual_compensation, ecd.irs_401a17_limit)
+                LEAST(ecd.eligible_compensation, ecd.irs_401a17_limit)
                 * ecd.core_contribution_rate,
                 2
             )
@@ -137,7 +138,7 @@ employee_analysis AS (
         CASE
             WHEN ws.current_compensation IS NOT NULL
                  AND ws.current_compensation > 0
-                 AND COALESCE(ws.annual_hours_worked, 0) >= 1000
+                 AND COALESCE(ws.annual_hours_worked, 0) >= {{ core_minimum_hours }}
             THEN ROUND(ws.current_compensation * ecd.core_contribution_rate, 2)
             ELSE 0.00
         END AS incorrect_core_amount_annual
@@ -176,47 +177,47 @@ validation_results AS (
         CASE
             WHEN employee_category IN ('new_hire_active', 'new_hire_termination')
                  AND eligible_for_core = true
-                 AND COALESCE(annual_hours_worked, 0) >= 1000
-                 AND ABS(COALESCE(final_core_amount, 0) - expected_core_amount_prorated) <= {{ rate_tolerance }} * prorated_annual_compensation
+                 AND COALESCE(annual_hours_worked, 0) >= {{ core_minimum_hours }}
+                 AND ABS(COALESCE(final_core_amount, 0) - expected_core_amount_prorated) <= {{ rate_tolerance }} * GREATEST(eligible_compensation, prorated_annual_compensation)
             THEN 'PASS'
             WHEN employee_category IN ('new_hire_active', 'new_hire_termination')
                  AND eligible_for_core = true
-                 AND COALESCE(annual_hours_worked, 0) >= 1000
-                 AND ABS(COALESCE(final_core_amount, 0) - expected_core_amount_prorated) > {{ rate_tolerance }} * prorated_annual_compensation
+                 AND COALESCE(annual_hours_worked, 0) >= {{ core_minimum_hours }}
+                 AND ABS(COALESCE(final_core_amount, 0) - expected_core_amount_prorated) > {{ rate_tolerance }} * GREATEST(eligible_compensation, prorated_annual_compensation)
             THEN 'FAIL'
             WHEN employee_category IN ('new_hire_active', 'new_hire_termination')
-                 AND (eligible_for_core = false OR COALESCE(annual_hours_worked, 0) < 1000)
+                 AND (eligible_for_core = false OR COALESCE(annual_hours_worked, 0) < {{ core_minimum_hours }})
                  AND COALESCE(final_core_amount, 0) = 0
             THEN 'PASS'
             WHEN employee_category IN ('new_hire_active', 'new_hire_termination')
-                 AND (eligible_for_core = false OR COALESCE(annual_hours_worked, 0) < 1000)
+                 AND (eligible_for_core = false OR COALESCE(annual_hours_worked, 0) < {{ core_minimum_hours }})
                  AND COALESCE(final_core_amount, 0) > 0
             THEN 'FAIL'
             ELSE 'N/A'
         END AS new_hire_proration_validation,
 
-        -- Validation for <1000 hour employees receiving $0 core
+        -- Validation for below-minimum-hours employees receiving $0 core
         CASE
-            WHEN COALESCE(annual_hours_worked, 0) < 1000
+            WHEN COALESCE(annual_hours_worked, 0) < {{ core_minimum_hours }}
                  AND COALESCE(final_core_amount, 0) = 0
             THEN 'PASS'
-            WHEN COALESCE(annual_hours_worked, 0) < 1000
+            WHEN COALESCE(annual_hours_worked, 0) < {{ core_minimum_hours }}
                  AND COALESCE(final_core_amount, 0) > 0
             THEN 'FAIL'
             ELSE 'N/A'
         END AS low_hours_validation,
 
-        -- Rate consistency validation (for eligible employees with >1000 hours)
+        -- Rate consistency validation (for eligible employees meeting hours threshold)
         CASE
             WHEN eligible_for_core = true
-                 AND COALESCE(annual_hours_worked, 0) >= 1000
+                 AND COALESCE(annual_hours_worked, 0) >= {{ core_minimum_hours }}
                  AND eligible_compensation > 0
-                 AND ABS(((COALESCE(final_core_amount, 0) - COALESCE(disparity_core_amount, 0)) / LEAST(prorated_annual_compensation, irs_401a17_limit)) - expected_core_rate) <= {{ rate_tolerance }}
+                 AND ABS(((COALESCE(final_core_amount, 0) - COALESCE(disparity_core_amount, 0)) / LEAST(eligible_compensation, irs_401a17_limit)) - expected_core_rate) <= {{ rate_tolerance }}
             THEN 'PASS'
             WHEN eligible_for_core = true
-                 AND COALESCE(annual_hours_worked, 0) >= 1000
+                 AND COALESCE(annual_hours_worked, 0) >= {{ core_minimum_hours }}
                  AND eligible_compensation > 0
-                 AND ABS(((COALESCE(final_core_amount, 0) - COALESCE(disparity_core_amount, 0)) / LEAST(prorated_annual_compensation, irs_401a17_limit)) - expected_core_rate) > {{ rate_tolerance }}
+                 AND ABS(((COALESCE(final_core_amount, 0) - COALESCE(disparity_core_amount, 0)) / LEAST(eligible_compensation, irs_401a17_limit)) - expected_core_rate) > {{ rate_tolerance }}
             THEN 'FAIL'
             ELSE 'N/A'
         END AS rate_consistency_validation,
@@ -224,7 +225,7 @@ validation_results AS (
         -- Calculate actual rate for analysis
         CASE
             WHEN eligible_compensation > 0
-            THEN ROUND((COALESCE(final_core_amount, 0) - COALESCE(disparity_core_amount, 0)) / LEAST(prorated_annual_compensation, irs_401a17_limit), 4)
+            THEN ROUND((COALESCE(final_core_amount, 0) - COALESCE(disparity_core_amount, 0)) / LEAST(eligible_compensation, irs_401a17_limit), 4)
             ELSE 0
         END AS actual_core_rate,
 
@@ -232,12 +233,12 @@ validation_results AS (
         CASE
             WHEN employee_category IN ('new_hire_active', 'new_hire_termination')
                  AND eligible_for_core = true
-                 AND COALESCE(annual_hours_worked, 0) >= 1000
+                 AND COALESCE(annual_hours_worked, 0) >= {{ core_minimum_hours }}
                  AND ABS(COALESCE(final_core_amount, 0) - incorrect_core_amount_annual) < ABS(COALESCE(final_core_amount, 0) - expected_core_amount_prorated)
             THEN 'LIKELY_USING_ANNUAL_COMPENSATION'
             WHEN employee_category IN ('new_hire_active', 'new_hire_termination')
                  AND eligible_for_core = true
-                 AND COALESCE(annual_hours_worked, 0) >= 1000
+                 AND COALESCE(annual_hours_worked, 0) >= {{ core_minimum_hours }}
                  AND ABS(COALESCE(final_core_amount, 0) - expected_core_amount_prorated) < ABS(COALESCE(final_core_amount, 0) - incorrect_core_amount_annual)
             THEN 'CORRECTLY_USING_PRORATED_COMPENSATION'
             ELSE 'N/A'

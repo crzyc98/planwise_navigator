@@ -140,13 +140,13 @@ models:
               arguments:
                 values: ['active', 'terminated']
       - name: annual_hours_worked
-        description: Annual hours worked (2080 for active, 0 for terminated)
+        description: Annual hours worked (prorated by scheduled hours and employment days, up to 3120)
         data_tests:
           - not_null
           - dbt_utils.accepted_range:
               arguments:
                 min_value: 0
-                max_value: 3000
+                max_value: 3120
       - name: eligible_for_contributions
         description: Combined eligibility flag for employer contributions
         data_tests:
@@ -167,7 +167,7 @@ models:
           - not_null
           - accepted_values:
               arguments:
-                values: ['eligible', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy', 'backward_compatibility_simple_rule']
+                values: ['eligible', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'entry_hours_unmet', 'insufficient_age', 'before_entry_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy', 'backward_compatibility_simple_rule']
       - name: eligible_for_core
         description: Eligibility flag for employer core contributions
         data_tests:
@@ -180,7 +180,7 @@ models:
         data_tests:
           - accepted_values:
               arguments:
-                values: ['eligible', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy']
+                values: ['eligible', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'entry_hours_unmet', 'insufficient_age', 'before_entry_date', 'insufficient_hours', 'insufficient_tenure', 'inactive_eoy']
       - name: core_hired_on_or_after
         description: "Configured inclusive hire-date cutoff for employer core eligibility; NULL when unset (#1424)"
       - name: join_year_hours_credited
@@ -281,7 +281,7 @@ models:
           name: "e058_backward_compatibility_logic"
           arguments:
             expression: >
-              (match_apply_eligibility = false AND match_eligibility_reason IN ('backward_compatibility_simple_rule', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date')) OR
+              (match_apply_eligibility = false AND match_eligibility_reason IN ('backward_compatibility_simple_rule', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'entry_hours_unmet', 'insufficient_age', 'before_entry_date')) OR
               (match_apply_eligibility = true AND match_eligibility_reason != 'backward_compatibility_simple_rule')
           config:
             severity: error
@@ -642,7 +642,10 @@ models:
           arguments:
             expression: >
               (SELECT COUNT(*) FROM int_employee_match_calculations
-               WHERE match_status = 'no_deferrals' AND annual_deferrals > 0) = 0
+               WHERE match_status = 'no_deferrals'
+                 AND annual_deferrals > 0
+                 AND eligible_compensation > 0
+                 AND deferral_rate > 0) = 0
           config:
             severity: error
             error_if: ">= 1"

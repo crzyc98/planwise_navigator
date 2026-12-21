@@ -32,7 +32,7 @@ END
     AND NOT COALESCE({{ pe }}.ever_opted_out, false)
     AND NOT {{ aw }}.is_plan_ineligible_override
     AND {{ aw }}.is_plan_eligible
-    AND {{ is_eligible_for_auto_enrollment_scope(aw ~ '.employee_hire_date', aw ~ '.simulation_year', aw ~ '.auto_enrollment_scope') }})
+    AND {{ is_eligible_for_auto_enrollment_scope(aw ~ '.employee_hire_date', aw ~ '.simulation_year', aw ~ '.auto_enrollment_scope', aw ~ '.plan_eligibility_date') }})
 {% endmacro %}
 
 {% macro reenrollment_contributor_group(aw, rate) -%}

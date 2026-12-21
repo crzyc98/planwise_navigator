@@ -39,7 +39,8 @@ WITH donors AS (
     baseline.current_tenure,
     baseline.level_id,
     baseline.current_compensation AS compensation,
-    census.scheduled_hours_per_week
+    census.scheduled_hours_per_week,
+    census.scheduled_annual_hours
   FROM {{ ref('int_baseline_workforce') }} baseline
   LEFT JOIN {{ ref('stg_census_data') }} census
     ON baseline.employee_id = census.employee_id
@@ -52,7 +53,8 @@ WITH donors AS (
     current_tenure,
     level_id,
     employee_gross_compensation AS compensation,
-    scheduled_hours_per_week
+    scheduled_hours_per_week,
+    CAST(scheduled_hours_per_week AS DOUBLE) * 52.0 AS scheduled_annual_hours
   FROM {{ ref('int_active_employees_prev_year_snapshot') }}
   {% endif %}
 ),
@@ -163,6 +165,7 @@ SELECT
   1.0 AS event_probability,
   'hire' AS event_category,
   CAST(p.scheduled_hours_per_week AS DECIMAL(5,2)) AS scheduled_hours_per_week,
+  CAST(p.scheduled_annual_hours AS DOUBLE) AS scheduled_annual_hours,
   d.acquisition_id,
   -- #1253: whose pay and hours the member copies, and so whose hourly rate
   p.employee_id AS donor_employee_id

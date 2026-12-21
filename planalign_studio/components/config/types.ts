@@ -151,6 +151,22 @@ export type CoreIntegrationLevelMode =
   | 'percent_of_ss_wage_base'
   | 'fixed_dollar';
 
+export type EntryDateFrequency =
+  | 'immediate'
+  | 'monthly'
+  | 'quarterly'
+  | 'semi_annual'
+  | 'annual';
+
+export type EntryHoursPeriod = 'annual' | 'cumulative';
+
+export interface HoursDistributionRow {
+  annualHours: number;
+  weight: number;
+  payFactor: number;
+  label: string;
+}
+
 export interface FormData {
   // Data Sources
   censusDataPath: string;
@@ -191,6 +207,8 @@ export interface FormData {
   marketScenario: string;
   levelMarketAdjustments: LevelMarketAdjustmentRow[];
   partTimeNewHirePct: number;
+  newHireHoursDistribution: HoursDistributionRow[];
+  scaleNewHirePayByHours: boolean;
 
   // Turnover
   totalTerminationRate: number;
@@ -199,6 +217,7 @@ export interface FormData {
 
   // DC Plan - Basic
   dcEligibilityMonths: number;
+  dcEligibilityEntryDateFrequency: EntryDateFrequency;
   dcAutoEnroll: boolean;
   dcReenrollmentSweepEnabled: boolean;
   dcReenrollmentSweepIntervalYears: number;
@@ -282,6 +301,12 @@ export interface FormData {
 
   // DC Plan - Match Eligibility
   dcMatchMinTenureYears: number;
+  dcMatchWaitingPeriodMonths: number;
+  dcMatchMinimumAge: string;
+  dcMatchEntryHoursThreshold: number;
+  dcMatchEntryHoursPeriod: EntryHoursPeriod;
+  dcMatchEntryDateFrequency: EntryDateFrequency;
+  dcMatchProrateCompFromEntryDate: boolean;
   dcMatchRequireYearEndActive: boolean;
   dcMatchMinHoursAnnual: number;
   dcMatchAllowTerminatedNewHires: boolean;
@@ -307,6 +332,12 @@ export interface FormData {
   dcCoreIntegrationLevelValue: number | null;
   dcCoreIntegrationDisparityRate: number;
   dcCoreMinTenureYears: number;
+  dcCoreWaitingPeriodMonths: number;
+  dcCoreMinimumAge: string;
+  dcCoreEntryHoursThreshold: number;
+  dcCoreEntryHoursPeriod: EntryHoursPeriod;
+  dcCoreEntryDateFrequency: EntryDateFrequency;
+  dcCoreProrateCompFromEntryDate: boolean;
   dcCoreRequireYearEndActive: boolean;
   dcCoreMinHoursAnnual: number;
   dcCoreAllowTerminatedNewHires: boolean;

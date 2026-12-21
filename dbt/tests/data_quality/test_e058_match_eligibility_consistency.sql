@@ -33,8 +33,9 @@ WHERE NOT (
   (match_apply_eligibility = false AND match_eligibility_reason = 'backward_compatibility_simple_rule') OR
   -- In configured mode, 'eligible' means eligible_for_match=true
   (match_apply_eligibility = true AND match_eligibility_reason = 'eligible' AND eligible_for_match = true) OR
-  -- Design/run-wide exclusion (#1430) and hire-date exclusion (#1425) apply in both modes and always mean eligible_for_match=false
-  (match_eligibility_reason IN ('design_excluded', 'hired_before_cutoff', 'missing_hire_date') AND eligible_for_match = false) OR
+  -- Design/run-wide exclusion (#1430), hire-date exclusion (#1425), and entry-gate
+  -- exclusions apply in both modes and always mean eligible_for_match=false
+  (match_eligibility_reason IN ('design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'entry_hours_unmet', 'insufficient_age', 'before_entry_date') AND eligible_for_match = false) OR
   -- Other configured-mode exclusions mean eligible_for_match=false
   (match_apply_eligibility = true AND match_eligibility_reason IN ('insufficient_hours', 'insufficient_tenure', 'inactive_eoy') AND eligible_for_match = false)
 )

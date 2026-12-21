@@ -6,7 +6,7 @@ import { MAX_NEW_HIRE_SCALE } from './constants';
 import { CompensationInput } from './CompensationInput';
 import { useSuggestionPreview } from './useSuggestionPreview';
 import type { FormData } from './types';
-import { analyzeAgeDistribution, analyzeCompensation, analyzePartTimePct, CompensationAnalysis } from '../../services/api';
+import { analyzeAgeDistribution, analyzeCompensation, analyzeHoursDistribution, analyzePartTimePct, CompensationAnalysis } from '../../services/api';
 
 const marketMultipliers: Record<string, { label: string; adjustment: number; description: string }> = {
   conservative: { label: 'Conservative', adjustment: -5, description: 'Below market (cost savings focus)' },
@@ -21,12 +21,13 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
   const [compLookbackYears, setCompLookbackYears] = useState<number>(4);
   const [compScaleFactor, setCompScaleFactor] = useState<number>(1.5);
   const [compScaleLocal, setCompScaleLocal] = useState<string>('1.5');
+  const [hoursPayFactorMode, setHoursPayFactorMode] = useState<'empirical' | 'proportional'>('empirical');
   const preview = useSuggestionPreview<{
     update: Partial<FormData>; description: string; before: string; after: string;
     analysis?: CompensationAnalysis;
-  }>(JSON.stringify([formData, compLookbackYears, compScaleLocal, scenarioLoading]), JSON.stringify([activeWorkspace?.id, scenarioId]));
-  // The three census buttons share one preview; show it beside the button that requested it.
-  const [suggestionSource, setSuggestionSource] = useState<'age' | 'partTime' | 'comp' | null>(null);
+  }>(JSON.stringify([formData, compLookbackYears, compScaleLocal, hoursPayFactorMode, scenarioLoading]), JSON.stringify([activeWorkspace?.id, scenarioId]));
+  // The suggestion buttons share one preview; show it beside the button that requested it.
+  const [suggestionSource, setSuggestionSource] = useState<'age' | 'partTime' | 'hours' | 'comp' | null>(null);
   const suggest = (source: typeof suggestionSource, calculateValue: Parameters<typeof preview.calculate>[0]) => {
     setSuggestionSource(source);
     return preview.calculate(calculateValue);
@@ -72,6 +73,42 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
     };
   });
 
+  const handleMatchHoursDistribution = () => suggest('hours', async () => {
+    const result = await analyzeHoursDistribution(activeWorkspace.id, formData.censusDataPath);
+    if (!result.column_present || result.distribution.length === 0) {
+      throw new Error('Census file has no scheduled_hours_per_week or hours_worked column.');
+    }
+    const rows = result.distribution.map(band => ({
+      annualHours: band.annual_hours,
+      weight: band.weight,
+      payFactor: hoursPayFactorMode === 'empirical' ? band.empirical_pay_factor : band.proportional_pay_factor,
+      label: band.label,
+    }));
+    const summarize = (items: typeof rows) => items.length === 0
+      ? `Legacy part-time % (${formData.partTimeNewHirePct}%)`
+      : items.map(r => `${r.label}: ${(r.weight * 100).toFixed(1)}% (${Math.round(r.annualHours)} hrs, ${r.payFactor.toFixed(2)}× pay)`).join('; ');
+    return {
+      update: {
+        newHireHoursDistribution: rows,
+        scaleNewHirePayByHours: true,
+      },
+      description: `Hours distribution from ${result.hours_source} (${result.analyzed_count} of ${result.headcount} active employees with hours; ${result.part_time_count} under 1,000 hrs/yr). Pay scaling enabled (${hoursPayFactorMode}).`,
+      before: summarize(formData.newHireHoursDistribution),
+      after: summarize(rows),
+    };
+  });
+
+  const handleHoursRowChange = (index: number, field: 'annualHours' | 'weight' | 'payFactor', value: string) => {
+    const parsed = parseFloat(value);
+    const num = Number.isFinite(parsed) ? parsed : 0;
+    setFormData(prev => ({
+      ...prev,
+      newHireHoursDistribution: prev.newHireHoursDistribution.map((row, i) =>
+        i === index ? { ...row, [field]: field === 'weight' ? num / 100 : num } : row
+      ),
+    }));
+  };
+
   const handleMatchPartTime = () => suggest('partTime', async () => {
     const result = await analyzePartTimePct(activeWorkspace.id, formData.censusDataPath);
     if (!result.column_present) throw new Error('Census file has no scheduled hours column.');
@@ -84,8 +121,15 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
     };
   });
 
+  const useFteCompFitting =
+    formData.scaleNewHirePayByHours && formData.newHireHoursDistribution.length > 0;
+  const showDoubleDiscountWarning =
+    useFteCompFitting && formData.hirePayRatioPercent === null;
+
   const handleMatchCompensation = () => suggest('comp', async () => {
-    const result = await analyzeCompensation(activeWorkspace.id, formData.censusDataPath, compLookbackYears);
+    const result = useFteCompFitting
+      ? await analyzeCompensation(activeWorkspace.id, formData.censusDataPath, compLookbackYears, true)
+      : await analyzeCompensation(activeWorkspace.id, formData.censusDataPath, compLookbackYears);
     const levels = result.has_level_data
       ? result.levels?.map(row => ({ level: row.level, name: row.name, minComp: Math.round(row.min_compensation * compScaleFactor), maxComp: Math.round(row.max_compensation * compScaleFactor) }))
       : result.suggested_levels?.map(row => ({ level: row.level, name: row.name, minComp: Math.round(row.suggested_min * compScaleFactor), maxComp: Math.round(row.suggested_max * compScaleFactor) }));
@@ -249,6 +293,103 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
         </div>
 
         {!essentials && (<>
+        {/* New-Hire Hours Profile (empirical hours bands + pay scaling) */}
+        <div className="bg-surface-subtle p-6 rounded-lg border border-border mt-6 space-y-4">
+          <div className="flex flex-wrap gap-3 items-center justify-between">
+            <h3 className="text-sm font-semibold text-ink">New Hire Hours Profile</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Hours pay-factor source"
+                value={hoursPayFactorMode}
+                onChange={(e) => setHoursPayFactorMode(e.target.value as 'empirical' | 'proportional')}
+                className="text-xs border border-border-strong rounded-md px-2 py-1.5 bg-surface-raised text-ink"
+              >
+                <option value="empirical">Census pay ratio</option>
+                <option value="proportional">Proportional (hrs / 2,080)</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleMatchHoursDistribution}
+                disabled={matchPartTimeLoading || !formData.censusDataPath || formData.censusDataStatus !== 'loaded' || scenarioLoading}
+                className={`inline-flex items-center px-3 py-1.5 border rounded-md text-xs font-medium transition-colors ${(formData.censusDataPath && formData.censusDataStatus === 'loaded') ? 'bg-info-surface border-info-border text-info-ink hover:bg-info-surface' : 'bg-surface-subtle border-border text-ink-subtle cursor-not-allowed'}`}
+                title={formData.censusDataStatus !== 'loaded' ? 'Load a census file first' : 'Fit annual-hours bands and pay factors from census hours_worked or scheduled_hours_per_week'}
+              >
+                <Clock className="h-3 w-3 mr-1" /> Fit hours from census
+              </button>
+              {formData.newHireHoursDistribution.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFormData(prev => ({ ...prev, newHireHoursDistribution: [], scaleNewHirePayByHours: false }))}
+                  className="px-2.5 py-1.5 border border-border rounded-md text-xs text-ink-muted hover:text-ink"
+                >
+                  Clear profile
+                </button>
+              )}
+            </div>
+          </div>
+          <p className="text-xs text-ink-muted">
+            Assign simulated new hires across annual-hours bands (including under 500, 500–599, 600–749, and 750–999 hrs/yr) fitted from census <code>hours_worked</code> or <code>scheduled_hours_per_week</code>. When configured, this supersedes the legacy Part-Time New Hire % below.
+          </p>
+          {suggestionPanel('hours')}
+          {formData.newHireHoursDistribution.length > 0 && (
+            <>
+              <label htmlFor="scale-new-hire-pay-by-hours" className="flex items-center gap-2 text-sm text-ink">
+                <input
+                  id="scale-new-hire-pay-by-hours"
+                  type="checkbox"
+                  checked={formData.scaleNewHirePayByHours}
+                  onChange={(e) => setFormData(prev => ({ ...prev, scaleNewHirePayByHours: e.target.checked }))}
+                  className="h-4 w-4 text-brand-ink rounded"
+                />
+                Scale simulated new-hire compensation by each hours band&apos;s pay factor
+              </label>
+              {showDoubleDiscountWarning && (
+                <div role="note" className="p-3 rounded-md bg-warning-surface border border-warning-border text-xs text-warning-ink">
+                  <strong>Avoid double-discounting pay:</strong> Hours-based pay scaling multiplies each job level&apos;s compensation range by the band&apos;s pay factor. Ensure Job Level Compensation Ranges below reflect full-time (2,080 hr/yr) equivalents—re-click &ldquo;Suggest from census&rdquo; below to fit full-time employees only, or enable &ldquo;Use these ranges for existing staff too&rdquo; with a hire pay ratio.
+                </div>
+              )}
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-border">
+                  <thead className="bg-surface-subtle">
+                    <tr>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-ink-muted uppercase">Band</th>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-ink-muted uppercase">Annual Hours</th>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-ink-muted uppercase">Weight (%)</th>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-ink-muted uppercase">Pay Factor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-surface-raised divide-y divide-border">
+                    {formData.newHireHoursDistribution.map((row, idx) => (
+                      <tr key={`${row.label}-${idx}`}>
+                        <td className="px-3 py-2 text-sm text-ink">{row.label}</td>
+                        <td className="px-3 py-2">
+                          <NumericInput type="number" min="0" max="3120" step="10" value={row.annualHours} onChange={(e) => handleHoursRowChange(idx, 'annualHours', e.target.value)} className="w-24 border border-border-strong rounded-md p-1 text-sm text-right" />
+                        </td>
+                        <td className="px-3 py-2">
+                          <NumericInput type="number" min="0" max="100" step="0.1" value={Number((row.weight * 100).toFixed(2))} onChange={(e) => handleHoursRowChange(idx, 'weight', e.target.value)} className="w-20 border border-border-strong rounded-md p-1 text-sm text-right" />
+                        </td>
+                        <td className="px-3 py-2">
+                          <NumericInput type="number" min="0.01" max="2" step="0.01" value={row.payFactor} onChange={(e) => handleHoursRowChange(idx, 'payFactor', e.target.value)} disabled={!formData.scaleNewHirePayByHours} className="w-20 border border-border-strong rounded-md p-1 text-sm text-right disabled:opacity-50" />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-surface-subtle">
+                    <tr>
+                      <td className="px-3 py-2 text-sm font-semibold text-ink" colSpan={2}>Total Weight</td>
+                      <td className="px-3 py-2 text-sm font-semibold" colSpan={2}>
+                        <span className={Math.abs(formData.newHireHoursDistribution.reduce((s, r) => s + r.weight, 0) - 1) > 0.01 ? 'text-danger-ink' : 'text-success-ink'}>
+                          {(formData.newHireHoursDistribution.reduce((s, r) => s + r.weight, 0) * 100).toFixed(1)}%
+                        </span>
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+
         {/* 093: Part-Time New Hires Section */}
         <div className="bg-surface-subtle p-6 rounded-lg border border-border mt-6">
           <div className="flex flex-wrap gap-3 items-center justify-between mb-2">
@@ -364,6 +505,11 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
               <span className="text-info-ink ml-1">Select lookback period and click "Suggest from census" to derive ranges from recent hire data.</span>
             )}
           </p>
+          {showDoubleDiscountWarning && (
+            <div role="note" className="mb-4 p-2.5 rounded-md bg-warning-surface border border-warning-border text-xs text-warning-ink">
+              Hours-based new-hire pay scaling is active. Ranges below should represent full-time (2,080 hr/yr) pay; &ldquo;Suggest from census&rdquo; will filter to full-time employees (&ge; 1,750 hrs/yr) so part-time pay is not discounted twice.
+            </div>
+          )}
           <div className="mb-4">
             <label htmlFor="shared-pay-scale" className="flex items-center gap-2 text-sm text-ink">
               <input

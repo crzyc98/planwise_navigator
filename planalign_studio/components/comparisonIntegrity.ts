@@ -37,6 +37,8 @@ const SETTING_LABELS: Record<string, string> = {
   'workforce.total_termination_rate': 'Turnover',
   'workforce.new_hire_termination_rate': 'New-hire turnover',
   'workforce.part_time_new_hire_pct': 'Part-time share of new hires',
+  'workforce.new_hire_hours_distribution': 'New-hire hours distribution',
+  'workforce.scale_new_hire_pay_by_hours': 'Scale new-hire pay by hours',
   'workforce.acquisitions': 'Acquisitions',
   'compensation.target_compensation_growth_percent': 'Pay growth target',
   'compensation.merit_budget_percent': 'Merit budget',
@@ -51,6 +53,7 @@ const SETTING_LABELS: Record<string, string> = {
   'dc_plan.match_magnet_probability': 'Share who defer to the match maximum',
   // Studio's DC plan form, in the form's own words (#1236).
   'dc_plan.eligibility_months': 'Eligibility waiting period',
+  'dc_plan.eligibility_entry_date_frequency': 'Plan entry date',
   'dc_plan.auto_enroll': 'Automatic enrollment',
   'dc_plan.auto_enroll_scope': 'Enrollment scope',
   'dc_plan.auto_enroll_hire_date_cutoff': 'Auto-enrollment hire date cutoff',
@@ -86,6 +89,12 @@ const SETTING_LABELS: Record<string, string> = {
   'employer_core_contribution.eligibility.allow_terminated_new_hires': 'Core for new hires who leave',
   'employer_core_contribution.eligibility.allow_experienced_terminations': 'Core for other leavers',
   'employer_core_contribution.eligibility.hired_on_or_after': 'Core limited to hires on or after',
+  'employer_core_contribution.eligibility.waiting_period_months': 'Core initial waiting period (months)',
+  'employer_core_contribution.eligibility.minimum_age': 'Core minimum entry age',
+  'employer_core_contribution.eligibility.entry_hours_threshold': 'Core entry hours threshold',
+  'employer_core_contribution.eligibility.entry_hours_period': 'Core entry hours period',
+  'employer_core_contribution.eligibility.entry_date_frequency': 'Core entry date',
+  'employer_core_contribution.eligibility.prorate_comp_from_entry_date': 'Core prorate mid-year entry pay',
   'employer_core_contribution.integration.enabled': 'Social Security integration',
   'employer_core_contribution.integration.level_mode': 'Integration level',
   'employer_core_contribution.integration.level_value': 'Integration level amount',
@@ -93,6 +102,12 @@ const SETTING_LABELS: Record<string, string> = {
   // Engine sections.
   'employer_match.active_formula': 'Employer match formula',
   'employer_match.eligibility.hired_on_or_after': 'Match limited to hires on or after',
+  'employer_match.eligibility.waiting_period_months': 'Match initial waiting period (months)',
+  'employer_match.eligibility.minimum_age': 'Match minimum entry age',
+  'employer_match.eligibility.entry_hours_threshold': 'Match entry hours threshold',
+  'employer_match.eligibility.entry_hours_period': 'Match entry hours period',
+  'employer_match.eligibility.entry_date_frequency': 'Match entry date',
+  'employer_match.eligibility.prorate_comp_from_entry_date': 'Match prorate mid-year entry pay',
   'enrollment.auto_enrollment.enabled': 'Automatic enrollment',
   'plan_eligibility.minimum_age': 'Minimum eligibility age',
   'plan_eligibility.minimum_tenure_years': 'Eligibility service requirement',
@@ -141,6 +156,12 @@ const CORE_COPIES: ReadonlyArray<readonly [string, string, number?]> = [
   ['core_allow_terminated_new_hires', 'eligibility.allow_terminated_new_hires'],
   ['core_allow_experienced_terminations', 'eligibility.allow_experienced_terminations'],
   ['core_hired_on_or_after', 'eligibility.hired_on_or_after'],
+  ['core_waiting_period_months', 'eligibility.waiting_period_months'],
+  ['core_minimum_age', 'eligibility.minimum_age'],
+  ['core_entry_hours_threshold', 'eligibility.entry_hours_threshold'],
+  ['core_entry_hours_period', 'eligibility.entry_hours_period'],
+  ['core_entry_date_frequency', 'eligibility.entry_date_frequency'],
+  ['core_prorate_comp_from_entry_date', 'eligibility.prorate_comp_from_entry_date'],
   ['core_integration_enabled', 'integration.enabled'],
   ['core_integration_level_mode', 'integration.level_mode'],
   ['core_integration_level_value', 'integration.level_value'],
@@ -154,6 +175,12 @@ const CORE_COPIES: ReadonlyArray<readonly [string, string, number?]> = [
  */
 const MATCH_COPIES: ReadonlyArray<readonly [string, string, number?]> = [
   ['match_hired_on_or_after', 'eligibility.hired_on_or_after'],
+  ['match_waiting_period_months', 'eligibility.waiting_period_months'],
+  ['match_minimum_age', 'eligibility.minimum_age'],
+  ['match_entry_hours_threshold', 'eligibility.entry_hours_threshold'],
+  ['match_entry_hours_period', 'eligibility.entry_hours_period'],
+  ['match_entry_date_frequency', 'eligibility.entry_date_frequency'],
+  ['match_prorate_comp_from_entry_date', 'eligibility.prorate_comp_from_entry_date'],
 ];
 
 /**

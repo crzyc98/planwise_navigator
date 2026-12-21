@@ -116,11 +116,84 @@ employee_contributions AS (
         ec.plan_design_id,
         ec.simulation_year,
         ec.annual_contribution_amount AS annual_deferrals,
-        -- Feature 101: use the active-enrollment-window base so employer match follows
-        -- the windowed contribution for same-year enroll→opt-out employees
-        -- (equals prorated_annual_compensation for everyone else).
-        ec.total_contribution_base_compensation AS eligible_compensation,
-        ec.effective_annual_deferral_rate AS deferral_rate,
+        -- Feature 101 + mid-year match entry proration:
+        -- When match_entry_date applies mid-year (proration enabled), evaluate BOTH
+        -- eligible_compensation and deferral_rate over the exact post-match-entry
+        -- contribution window so pre-entry deferrals are excluded and mid-year
+        -- enrollment is never double-discounted:
+        --   1) Same-year enroll->opt-out: intersect [enroll_date, min(opt_out_date, emp_end)]
+        --      with [match_entry_date, emp_end]; 0 when opted out before match entry.
+        --   2) Standard contributors with match_entry_date > employment_start_date:
+        --      intersect workforce.comp_periods (post-entry earned pay) and ec.rate_periods
+        --      (post-entry time-weighted deferral rate) over [match_entry_date, emp_end].
+        --   3) Otherwise: unchanged full-window compensation and deferral rate.
+        CASE
+            WHEN COALESCE(elig.match_entry_proration_factor, 1.0) < 1.0
+             AND elig.match_entry_date IS NOT NULL
+             AND COALESCE(ec.is_same_year_enroll_optout, FALSE) THEN
+                CASE
+                    WHEN ec.enroll_date IS NULL
+                      OR LEAST(ec.opt_out_date, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))) < elig.match_entry_date
+                    THEN 0.0
+                    WHEN elig.match_entry_date > ec.enroll_date
+                    THEN ROUND(
+                        ec.total_contribution_base_compensation * GREATEST(0.0, LEAST(1.0,
+                            (DATEDIFF('day', elig.match_entry_date, LEAST(ec.opt_out_date, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31)))) + 1)::DOUBLE
+                            / NULLIF((DATEDIFF('day', ec.enroll_date, LEAST(ec.opt_out_date, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31)))) + 1)::DOUBLE, 0.0)
+                        )),
+                        2
+                    )
+                    ELSE ec.total_contribution_base_compensation
+                END
+            WHEN COALESCE(elig.match_entry_proration_factor, 1.0) < 1.0
+             AND elig.match_entry_date IS NOT NULL
+             AND elig.match_entry_date > COALESCE(ec.employment_start_date, MAKE_DATE({{ simulation_year }}, 1, 1)) THEN
+                CASE
+                    WHEN COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31)) < elig.match_entry_date
+                    THEN 0.0
+                    ELSE ec.total_contribution_base_compensation * GREATEST(0.0, LEAST(1.0,
+                        (DATEDIFF('day', elig.match_entry_date, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))) + 1)::DOUBLE
+                        / NULLIF((DATEDIFF('day', COALESCE(ec.employment_start_date, MAKE_DATE({{ simulation_year }}, 1, 1)), COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))) + 1)::DOUBLE, 0.0)
+                    ))
+                END
+            ELSE ec.total_contribution_base_compensation
+        END AS eligible_compensation,
+        CASE
+            WHEN COALESCE(elig.match_entry_proration_factor, 1.0) < 1.0
+             AND elig.match_entry_date IS NOT NULL
+             AND COALESCE(ec.is_same_year_enroll_optout, FALSE) THEN
+                CASE
+                    WHEN ec.enroll_date IS NULL
+                      OR LEAST(ec.opt_out_date, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))) < elig.match_entry_date
+                    THEN 0.0
+                    ELSE ec.effective_annual_deferral_rate
+                END
+            WHEN COALESCE(elig.match_entry_proration_factor, 1.0) < 1.0
+             AND elig.match_entry_date IS NOT NULL
+             AND elig.match_entry_date > COALESCE(ec.employment_start_date, MAKE_DATE({{ simulation_year }}, 1, 1)) THEN
+                CASE
+                    WHEN COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31)) < elig.match_entry_date
+                    THEN 0.0
+                    WHEN ec.rate_periods IS NOT NULL
+                    THEN COALESCE(
+                        LIST_SUM(
+                            LIST_TRANSFORM(
+                                ec.rate_periods,
+                                lambda rp: CASE
+                                    WHEN rp.e >= elig.match_entry_date
+                                     AND rp.s <= COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))
+                                    THEN rp.rate
+                                        * (DATEDIFF('day', GREATEST(rp.s, elig.match_entry_date), LEAST(rp.e, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31)))) + 1)
+                                    ELSE 0.0
+                                END
+                            )
+                        ) / NULLIF((DATEDIFF('day', elig.match_entry_date, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))) + 1)::DOUBLE, 0.0),
+                        0.0
+                    )
+                    ELSE ec.effective_annual_deferral_rate
+                END
+            ELSE ec.effective_annual_deferral_rate
+        END AS deferral_rate,
         ec.is_enrolled_flag AS is_enrolled,
         ec.first_contribution_date AS enrollment_date,
         ec.current_age AS age_as_of_december_31,
@@ -579,7 +652,9 @@ final_match AS (
           AS match_cap_applied,
         CASE
             WHEN NOT ec.is_eligible_for_match THEN 'ineligible'
-            WHEN ec.is_eligible_for_match AND am.annual_deferrals = 0 THEN 'no_deferrals'
+            WHEN ec.is_eligible_for_match
+             AND (am.annual_deferrals = 0 OR am.eligible_compensation <= 0 OR am.deferral_rate <= 0)
+            THEN 'no_deferrals'
             WHEN ec.is_eligible_for_match AND am.annual_deferrals > 0 THEN 'calculated'
             ELSE 'calculated'
         END AS match_status,

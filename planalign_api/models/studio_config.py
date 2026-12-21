@@ -9,7 +9,12 @@ from typing import Annotated, Any, Literal, get_args
 
 from planalign_orchestrator.config.plan_design import MatchTemplate, check_identifier
 from planalign_orchestrator.config.simulation import MinimumWageStep
-from planalign_orchestrator.config.workforce import parse_optional_iso_date
+from planalign_orchestrator.config.workforce import (
+    EntryDateFrequency,
+    EntryHoursPeriod,
+    NewHireHoursBand,
+    parse_optional_iso_date,
+)
 from planalign_orchestrator.config.participant_behavior import (
     AIPMode,
     BelowDefaultTier,
@@ -59,6 +64,8 @@ class StudioSimulationConfig(PartialConfig):
 class StudioWorkforceConfig(PartialConfig):
     total_termination_rate: float | None = None
     new_hire_termination_rate: float | None = None
+    new_hire_hours_distribution: list[NewHireHoursBand] | None = None
+    scale_new_hire_pay_by_hours: bool | None = None
 
 
 class StudioCompensationConfig(PartialConfig):
@@ -273,6 +280,19 @@ class StudioDCPlanConfig(PartialConfig):
             "Null or empty clears an inherited cutoff."
         ),
     )
+    eligibility_entry_date_frequency: EntryDateFrequency | None = None
+    core_waiting_period_months: int | None = Field(default=None, ge=0, le=120)
+    core_minimum_age: float | None = Field(default=None, ge=0.0, le=65.0)
+    core_entry_hours_threshold: int | None = Field(default=None, ge=0, le=3120)
+    core_entry_hours_period: EntryHoursPeriod | None = None
+    core_entry_date_frequency: EntryDateFrequency | None = None
+    core_prorate_comp_from_entry_date: bool | None = None
+    match_waiting_period_months: int | None = Field(default=None, ge=0, le=120)
+    match_minimum_age: float | None = Field(default=None, ge=0.0, le=65.0)
+    match_entry_hours_threshold: int | None = Field(default=None, ge=0, le=3120)
+    match_entry_hours_period: EntryHoursPeriod | None = None
+    match_entry_date_frequency: EntryDateFrequency | None = None
+    match_prorate_comp_from_entry_date: bool | None = None
 
     @field_validator("core_hired_on_or_after", mode="before")
     @classmethod

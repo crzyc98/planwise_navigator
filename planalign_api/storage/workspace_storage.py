@@ -48,9 +48,37 @@ _TEMPLATE_TO_FORMULA = {
     "qaca": "qaca_safe_harbor",
 }
 
-_HIRED_ON_OR_AFTER_KEYS: tuple[tuple[str, str], ...] = (
-    ("employer_core_contribution", "core_hired_on_or_after"),
-    ("employer_match", "match_hired_on_or_after"),
+_MIRRORED_ELIGIBILITY_KEYS: tuple[tuple[str, str, str], ...] = (
+    ("employer_core_contribution", "hired_on_or_after", "core_hired_on_or_after"),
+    ("employer_match", "hired_on_or_after", "match_hired_on_or_after"),
+    (
+        "employer_core_contribution",
+        "waiting_period_months",
+        "core_waiting_period_months",
+    ),
+    ("employer_match", "waiting_period_months", "match_waiting_period_months"),
+    ("employer_core_contribution", "minimum_age", "core_minimum_age"),
+    ("employer_match", "minimum_age", "match_minimum_age"),
+    (
+        "employer_core_contribution",
+        "entry_hours_threshold",
+        "core_entry_hours_threshold",
+    ),
+    ("employer_match", "entry_hours_threshold", "match_entry_hours_threshold"),
+    ("employer_core_contribution", "entry_hours_period", "core_entry_hours_period"),
+    ("employer_match", "entry_hours_period", "match_entry_hours_period"),
+    ("employer_core_contribution", "entry_date_frequency", "core_entry_date_frequency"),
+    ("employer_match", "entry_date_frequency", "match_entry_date_frequency"),
+    (
+        "employer_core_contribution",
+        "prorate_comp_from_entry_date",
+        "core_prorate_comp_from_entry_date",
+    ),
+    (
+        "employer_match",
+        "prorate_comp_from_entry_date",
+        "match_prorate_comp_from_entry_date",
+    ),
 )
 
 
@@ -1015,7 +1043,7 @@ class WorkspaceStorage:
         while leaving configs that do not use these keys untouched.
         """
         override_dc = overrides.get("dc_plan")
-        for section_key, dc_plan_key in _HIRED_ON_OR_AFTER_KEYS:
+        for section_key, elig_key, dc_plan_key in _MIRRORED_ELIGIBILITY_KEYS:
             if isinstance(override_dc, dict) and dc_plan_key in override_dc:
                 continue
             override_section = overrides.get(section_key)
@@ -1024,14 +1052,32 @@ class WorkspaceStorage:
                 if isinstance(override_section, dict)
                 else None
             )
-            if not (
-                isinstance(override_elig, dict) and "hired_on_or_after" in override_elig
-            ):
+            if not (isinstance(override_elig, dict) and elig_key in override_elig):
                 continue
             merged_dc = merged.get("dc_plan")
             if isinstance(merged_dc, dict) and dc_plan_key in merged_dc:
                 merged_dc = dict(merged_dc)
-                merged_dc[dc_plan_key] = override_elig["hired_on_or_after"]
+                merged_dc[dc_plan_key] = override_elig[elig_key]
+                merged["dc_plan"] = merged_dc
+        # Plan-level entry date: scenario eligibility.entry_date_frequency beats workspace dc_plan key.
+        override_plan_elig = overrides.get("eligibility")
+        if (
+            not (
+                isinstance(override_dc, dict)
+                and "eligibility_entry_date_frequency" in override_dc
+            )
+            and isinstance(override_plan_elig, dict)
+            and "entry_date_frequency" in override_plan_elig
+        ):
+            merged_dc = merged.get("dc_plan")
+            if (
+                isinstance(merged_dc, dict)
+                and "eligibility_entry_date_frequency" in merged_dc
+            ):
+                merged_dc = dict(merged_dc)
+                merged_dc["eligibility_entry_date_frequency"] = override_plan_elig[
+                    "entry_date_frequency"
+                ]
                 merged["dc_plan"] = merged_dc
 
     @staticmethod

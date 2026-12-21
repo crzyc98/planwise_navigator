@@ -15,13 +15,27 @@ export const ELIGIBILITY_DEFAULTS = {
     minimum_tenure_years: 0, minimum_hours_annual: 1000,
     require_active_at_year_end: true, allow_terminated_new_hires: false,
     allow_experienced_terminations: false,
+    waiting_period_months: 0, entry_hours_threshold: 0,
+    entry_hours_period: 'annual' as const, entry_date_frequency: 'immediate' as const,
+    prorate_comp_from_entry_date: true,
   },
   Core: {
     minimum_tenure_years: 1, minimum_hours_annual: 1000,
     require_active_at_year_end: true, allow_terminated_new_hires: false,
     allow_experienced_terminations: false,
+    waiting_period_months: 0, entry_hours_threshold: 0,
+    entry_hours_period: 'annual' as const, entry_date_frequency: 'immediate' as const,
+    prorate_comp_from_entry_date: true,
   },
 } as const;
+
+export const ENTRY_DATE_FREQUENCY_OPTIONS = [
+  { value: 'immediate', label: 'Immediate (no entry date snapping)' },
+  { value: 'monthly', label: 'Monthly (1st of month)' },
+  { value: 'quarterly', label: 'Quarterly (Jan 1, Apr 1, Jul 1, Oct 1)' },
+  { value: 'semi_annual', label: 'Semi-annual (Jan 1, Jul 1)' },
+  { value: 'annual', label: 'Annual (Jan 1 — calendar plan year)' },
+] as const;
 
 // Helper to calculate match cap from tiers: sum of (tier_width * match_rate)
 export const calculateMatchCap = (tiers: MatchTier[]): number => {
@@ -170,6 +184,8 @@ export const DEFAULT_FORM_DATA: FormData = {
   ],
 
   partTimeNewHirePct: 0.0,
+  newHireHoursDistribution: [],
+  scaleNewHirePayByHours: false,
 
   // Turnover
   totalTerminationRate: 12.0,
@@ -178,6 +194,7 @@ export const DEFAULT_FORM_DATA: FormData = {
 
   // DC Plan - Basic
   dcEligibilityMonths: 3,
+  dcEligibilityEntryDateFrequency: 'immediate',
   dcAutoEnroll: true,
   dcReenrollmentSweepEnabled: false,
   dcReenrollmentSweepIntervalYears: 3,
@@ -270,6 +287,12 @@ export const DEFAULT_FORM_DATA: FormData = {
 
   // DC Plan - Match Eligibility
   dcMatchMinTenureYears: 0,
+  dcMatchWaitingPeriodMonths: 0,
+  dcMatchMinimumAge: '',
+  dcMatchEntryHoursThreshold: 0,
+  dcMatchEntryHoursPeriod: 'annual',
+  dcMatchEntryDateFrequency: 'immediate',
+  dcMatchProrateCompFromEntryDate: true,
   dcMatchRequireYearEndActive: true,
   dcMatchMinHoursAnnual: 1000,
   dcMatchAllowTerminatedNewHires: false,
@@ -305,6 +328,12 @@ export const DEFAULT_FORM_DATA: FormData = {
   dcCoreIntegrationLevelValue: null,
   dcCoreIntegrationDisparityRate: 0,
   dcCoreMinTenureYears: 0,
+  dcCoreWaitingPeriodMonths: 0,
+  dcCoreMinimumAge: '',
+  dcCoreEntryHoursThreshold: 0,
+  dcCoreEntryHoursPeriod: 'annual',
+  dcCoreEntryDateFrequency: 'immediate',
+  dcCoreProrateCompFromEntryDate: true,
   dcCoreRequireYearEndActive: true,
   dcCoreMinHoursAnnual: 1000,
   dcCoreAllowTerminatedNewHires: false,

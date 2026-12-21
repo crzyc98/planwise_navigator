@@ -90,7 +90,9 @@ def test_workforce_earned_compensation(year: int) -> None:
         setup_workforce(conn, year)
         actual = dict(
             conn.execute(
-                "WITH " + ctes + " SELECT * FROM prorated_compensation"
+                "WITH "
+                + ctes
+                + " SELECT employee_id, prorated_annual_compensation FROM prorated_compensation"
             ).fetchall()
         )
     assert actual["full"] == actual["jan_hire"] == 100000
@@ -136,7 +138,9 @@ def test_earned_pay_keeps_both_promotion_and_raise(
         )
         actual = dict(
             conn.execute(
-                "WITH " + ctes + " SELECT * FROM prorated_compensation"
+                "WITH "
+                + ctes
+                + " SELECT employee_id, prorated_annual_compensation FROM prorated_compensation"
             ).fetchall()
         )
     first = date.fromisoformat(f"{year}-{min(promotion_date, raise_date)}")
@@ -176,7 +180,9 @@ def test_earned_pay_follows_a_minimum_wage_floor_and_later_raise() -> None:
         )
         actual = dict(
             conn.execute(
-                "WITH " + ctes + " SELECT * FROM prorated_compensation"
+                "WITH "
+                + ctes
+                + " SELECT employee_id, prorated_annual_compensation FROM prorated_compensation"
             ).fetchall()
         )
     periods = [

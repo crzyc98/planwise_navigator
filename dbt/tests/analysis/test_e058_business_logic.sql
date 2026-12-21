@@ -58,6 +58,8 @@ eligible_without_match AS (
         AND m.simulation_year = e.simulation_year
     WHERE e.eligible_for_match = TRUE
         AND m.annual_deferrals > 0
+        AND m.eligible_compensation > 0
+        AND m.deferral_rate > 0
         AND m.employer_match_amount = 0
         AND m.match_status != 'no_deferrals'
         AND m.simulation_year = {{ simulation_year }}
@@ -122,7 +124,7 @@ backward_compatibility_validation AS (
     WHERE simulation_year = {{ simulation_year }}
         AND match_apply_eligibility = FALSE
         AND (
-            match_eligibility_reason NOT IN ('backward_compatibility_simple_rule', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date') OR
+            match_eligibility_reason NOT IN ('backward_compatibility_simple_rule', 'design_excluded', 'hired_before_cutoff', 'missing_hire_date', 'entry_hours_unmet', 'insufficient_age', 'before_entry_date') OR
             -- The current implementation uses 'prorated_hours_with_tenure' as the method
             eligibility_method NOT IN ('backward_compatibility', 'prorated_hours_with_tenure')
         )

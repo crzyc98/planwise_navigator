@@ -108,7 +108,12 @@ export function sharedParameters(form: FormData): Json {
     },
     deferral_escalation: { increment: fraction(form.dcEscalationRate), cap: fraction(form.dcEscalationCap) },
     // The engine counts each modeled month as 30 days, as for dc_plan.eligibility_months.
-    eligibility: { waiting_period_days: Math.trunc(Number(form.dcEligibilityMonths)) * 30 },
+    eligibility: {
+      waiting_period_days: Math.trunc(Number(form.dcEligibilityMonths)) * 30,
+      ...(form.dcEligibilityEntryDateFrequency !== 'immediate'
+        ? { entry_date_frequency: form.dcEligibilityEntryDateFrequency }
+        : {}),
+    },
   };
 }
 

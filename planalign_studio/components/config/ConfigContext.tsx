@@ -121,6 +121,17 @@ function mapSimulationFields(cfg: any, prev: FormData): Partial<FormData> {
     partTimeNewHirePct: cfg.workforce?.part_time_new_hire_pct != null
       ? Number((cfg.workforce.part_time_new_hire_pct * 100).toFixed(10))
       : prev.partTimeNewHirePct,
+    newHireHoursDistribution: Array.isArray(cfg.workforce?.new_hire_hours_distribution)
+      ? cfg.workforce.new_hire_hours_distribution.map((row: any) => ({
+          annualHours: Number(row.annual_hours ?? 2080),
+          weight: Number(row.weight ?? 0),
+          payFactor: Number(row.pay_factor ?? Math.min(1, Number(row.annual_hours ?? 2080) / 2080)),
+          label: typeof row.label === 'string' ? row.label : `${Math.round(Number(row.annual_hours ?? 2080))} hrs/yr`,
+        }))
+      : cfg.workforce && 'new_hire_hours_distribution' in cfg.workforce && cfg.workforce.new_hire_hours_distribution === null
+        ? []
+        : prev.newHireHoursDistribution,
+    scaleNewHirePayByHours: cfg.workforce?.scale_new_hire_pay_by_hours ?? prev.scaleNewHirePayByHours,
     acquisitions: acquisitionsFromConfig(cfg.workforce?.acquisitions) ?? prev.acquisitions,
     // The simulation engine resolves census paths from setup.census_parquet_path.
     censusDataPath: extractCensusPath(cfg) || prev.censusDataPath,
@@ -248,6 +259,16 @@ function mapDCPlanMatchFields(cfg: any, prev: FormData): Partial<FormData> {
       : prev.dcTenureGradedBands,
     dcMatchEnabled: cfg.dc_plan?.match_enabled ?? prev.dcMatchEnabled,
     dcMatchMinTenureYears: cfg.dc_plan?.match_min_tenure_years ?? prev.dcMatchMinTenureYears,
+    dcMatchWaitingPeriodMonths: cfg.dc_plan?.match_waiting_period_months ?? cfg.employer_match?.eligibility?.waiting_period_months ?? prev.dcMatchWaitingPeriodMonths,
+    dcMatchMinimumAge: cfg.dc_plan && 'match_minimum_age' in cfg.dc_plan
+      ? (cfg.dc_plan.match_minimum_age == null ? '' : String(cfg.dc_plan.match_minimum_age))
+      : cfg.employer_match?.eligibility?.minimum_age != null
+        ? String(cfg.employer_match.eligibility.minimum_age)
+        : prev.dcMatchMinimumAge,
+    dcMatchEntryHoursThreshold: cfg.dc_plan?.match_entry_hours_threshold ?? cfg.employer_match?.eligibility?.entry_hours_threshold ?? prev.dcMatchEntryHoursThreshold,
+    dcMatchEntryHoursPeriod: cfg.dc_plan?.match_entry_hours_period ?? cfg.employer_match?.eligibility?.entry_hours_period ?? prev.dcMatchEntryHoursPeriod,
+    dcMatchEntryDateFrequency: cfg.dc_plan?.match_entry_date_frequency ?? cfg.employer_match?.eligibility?.entry_date_frequency ?? prev.dcMatchEntryDateFrequency,
+    dcMatchProrateCompFromEntryDate: cfg.dc_plan?.match_prorate_comp_from_entry_date ?? cfg.employer_match?.eligibility?.prorate_comp_from_entry_date ?? prev.dcMatchProrateCompFromEntryDate,
     dcMatchRequireYearEndActive: cfg.dc_plan?.match_require_year_end_active ?? prev.dcMatchRequireYearEndActive,
     dcMatchMinHoursAnnual: cfg.dc_plan?.match_min_hours_annual ?? prev.dcMatchMinHoursAnnual,
     dcMatchAllowTerminatedNewHires: cfg.dc_plan?.match_allow_terminated_new_hires ?? prev.dcMatchAllowTerminatedNewHires,
@@ -284,6 +305,7 @@ function mapVoluntaryDeferralBaseRates(cfg: any, prev: VoluntaryDeferralBaseRate
 function mapDCPlanEnrollmentFields(cfg: any, prev: FormData): Partial<FormData> {
   return {
     dcEligibilityMonths: cfg.dc_plan?.eligibility_months ?? prev.dcEligibilityMonths,
+    dcEligibilityEntryDateFrequency: cfg.dc_plan?.eligibility_entry_date_frequency ?? cfg.eligibility?.entry_date_frequency ?? prev.dcEligibilityEntryDateFrequency,
     dcAutoEnroll: cfg.dc_plan?.auto_enroll ?? prev.dcAutoEnroll,
     dcReenrollmentSweepEnabled: cfg.dc_plan?.reenrollment_sweep_enabled ?? prev.dcReenrollmentSweepEnabled,
     dcReenrollmentSweepMethod: cfg.dc_plan?.reenrollment_sweep_method ?? prev.dcReenrollmentSweepMethod,
@@ -388,6 +410,16 @@ function mapDCPlanCoreFields(cfg: any, prev: FormData): Partial<FormData> {
       prev.dcCoreIntegrationDisparityRate
     ),
     dcCoreMinTenureYears: cfg.dc_plan?.core_min_tenure_years ?? prev.dcCoreMinTenureYears,
+    dcCoreWaitingPeriodMonths: cfg.dc_plan?.core_waiting_period_months ?? cfg.employer_core_contribution?.eligibility?.waiting_period_months ?? prev.dcCoreWaitingPeriodMonths,
+    dcCoreMinimumAge: cfg.dc_plan && 'core_minimum_age' in cfg.dc_plan
+      ? (cfg.dc_plan.core_minimum_age == null ? '' : String(cfg.dc_plan.core_minimum_age))
+      : cfg.employer_core_contribution?.eligibility?.minimum_age != null
+        ? String(cfg.employer_core_contribution.eligibility.minimum_age)
+        : prev.dcCoreMinimumAge,
+    dcCoreEntryHoursThreshold: cfg.dc_plan?.core_entry_hours_threshold ?? cfg.employer_core_contribution?.eligibility?.entry_hours_threshold ?? prev.dcCoreEntryHoursThreshold,
+    dcCoreEntryHoursPeriod: cfg.dc_plan?.core_entry_hours_period ?? cfg.employer_core_contribution?.eligibility?.entry_hours_period ?? prev.dcCoreEntryHoursPeriod,
+    dcCoreEntryDateFrequency: cfg.dc_plan?.core_entry_date_frequency ?? cfg.employer_core_contribution?.eligibility?.entry_date_frequency ?? prev.dcCoreEntryDateFrequency,
+    dcCoreProrateCompFromEntryDate: cfg.dc_plan?.core_prorate_comp_from_entry_date ?? cfg.employer_core_contribution?.eligibility?.prorate_comp_from_entry_date ?? prev.dcCoreProrateCompFromEntryDate,
     dcCoreRequireYearEndActive: cfg.dc_plan?.core_require_year_end_active ?? prev.dcCoreRequireYearEndActive,
     dcCoreMinHoursAnnual: cfg.dc_plan?.core_min_hours_annual ?? prev.dcCoreMinHoursAnnual,
     dcCoreAllowTerminatedNewHires: cfg.dc_plan?.core_allow_terminated_new_hires ?? prev.dcCoreAllowTerminatedNewHires,
