@@ -116,7 +116,8 @@ eligibility_dates AS (
       AS DATE
     ) AS raw_service_date,
     CASE
-      WHEN {{ minimum_age }} > 0
+      WHEN employee.entry_date_frequency != 'immediate'
+       AND {{ minimum_age }} > 0
        AND employee.employee_birth_date IS NOT NULL
       THEN CAST(employee.employee_birth_date + INTERVAL ({{ minimum_age }} * 12) MONTH AS DATE)
       ELSE CAST(employee.employee_hire_date + INTERVAL (employee.waiting_period_days) DAY AS DATE)

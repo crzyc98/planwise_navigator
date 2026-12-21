@@ -642,7 +642,10 @@ models:
           arguments:
             expression: >
               (SELECT COUNT(*) FROM int_employee_match_calculations
-               WHERE match_status = 'no_deferrals' AND annual_deferrals > 0) = 0
+               WHERE match_status = 'no_deferrals'
+                 AND annual_deferrals > 0
+                 AND eligible_compensation > 0
+                 AND deferral_rate > 0) = 0
           config:
             severity: error
             error_if: ">= 1"

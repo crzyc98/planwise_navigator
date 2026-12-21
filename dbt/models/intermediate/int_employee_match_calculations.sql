@@ -151,13 +151,10 @@ employee_contributions AS (
                 CASE
                     WHEN COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31)) < elig.match_entry_date
                     THEN 0.0
-                    ELSE ROUND(
-                        ec.total_contribution_base_compensation * GREATEST(0.0, LEAST(1.0,
-                            (DATEDIFF('day', elig.match_entry_date, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))) + 1)::DOUBLE
-                            / NULLIF((DATEDIFF('day', COALESCE(ec.employment_start_date, MAKE_DATE({{ simulation_year }}, 1, 1)), COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))) + 1)::DOUBLE, 0.0)
-                        )),
-                        2
-                    )
+                    ELSE ec.total_contribution_base_compensation * GREATEST(0.0, LEAST(1.0,
+                        (DATEDIFF('day', elig.match_entry_date, COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))) + 1)::DOUBLE
+                        / NULLIF((DATEDIFF('day', COALESCE(ec.employment_start_date, MAKE_DATE({{ simulation_year }}, 1, 1)), COALESCE(ec.employment_end_date, MAKE_DATE({{ simulation_year }}, 12, 31))) + 1)::DOUBLE, 0.0)
+                    ))
                 END
             ELSE ec.total_contribution_base_compensation
         END AS eligible_compensation,

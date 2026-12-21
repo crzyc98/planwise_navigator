@@ -237,6 +237,11 @@ def attach_resolved_annual_hours(
         columns, CENSUS_HOURS_WORKED_COLUMNS, "hours worked column"
     )
     hire_col = _pick_column(columns, CENSUS_HIRE_DATE_COLUMNS, "hire date column")
+    comp_col = _pick_column(columns, CENSUS_COMPENSATION_COLUMNS, "compensation column")
+    term_col = _pick_column(
+        columns, CENSUS_TERMINATION_DATE_COLUMNS, "termination date column"
+    )
+    id_col = _pick_column(columns, _EMPLOYEE_ID_COLUMNS, "employee id column")
 
     conn.execute(f"ALTER TABLE census ADD COLUMN {column_name} DOUBLE")
     if not scheduled_col and not hours_worked_col:
@@ -251,6 +256,22 @@ def attach_resolved_annual_hours(
         else "NULL::DOUBLE"
     )
     hire_expr = f"TRY_CAST({hire_col} AS DATE)" if hire_col else "NULL::DATE"
+    comp_expr = f"TRY_CAST({comp_col} AS DOUBLE)" if comp_col else "NULL::DOUBLE"
+    term_expr = f"TRY_CAST({term_col} AS DATE)" if term_col else "NULL::DATE"
+    active_pred = (
+        active_filter_sql(list(columns))
+        if "active" in columns
+        else (
+            "LOWER(CAST(status AS VARCHAR)) = 'active'"
+            if "status" in columns
+            else "TRUE"
+        )
+    )
+    rn_expr = (
+        f"ROW_NUMBER() OVER (PARTITION BY {id_col} ORDER BY {hire_expr} DESC NULLS LAST, {comp_expr} DESC NULLS LAST)"
+        if id_col
+        else "1"
+    )
 
     conn.execute(f"""
         CREATE OR REPLACE TEMP TABLE _resolved_hours_map AS
@@ -259,7 +280,9 @@ def attach_resolved_annual_hours(
             rowid AS _rid,
             {sched_expr} AS sched_weekly,
             {worked_expr} AS worked_annual,
-            {hire_expr} AS hire_date
+            {hire_expr} AS hire_date,
+            (({active_pred}) AND ({term_expr}) IS NULL) AS is_active_unterminated,
+            {rn_expr} AS rn
           FROM census
         ),
         hire_years AS (
@@ -281,6 +304,7 @@ def attach_resolved_annual_hours(
         with_days AS (
           SELECT
             r.*,
+            (r.rn = 1 AND r.is_active_unterminated) AS is_starting_workforce,
             (r.hire_date IS NOT NULL AND YEAR(r.hire_date) = cy.yr) AS is_census_hire,
             DATE_DIFF('day', MAKE_DATE(cy.yr, 1, 1), MAKE_DATE(cy.yr + 1, 1, 1)) AS days_in_year,
             CASE
@@ -295,7 +319,8 @@ def attach_resolved_annual_hours(
           SELECT
             wd.*,
             CASE
-              WHEN wd.sched_weekly IS NULL
+              WHEN wd.is_starting_workforce
+               AND wd.sched_weekly IS NULL
                AND wd.worked_annual IS NOT NULL
                AND wd.worked_annual > 0
                AND wd.is_census_hire

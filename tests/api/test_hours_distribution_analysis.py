@@ -230,3 +230,46 @@ def test_analyze_compensation_full_time_only_avoids_part_time_discount(
         svc.analyze_compensation_by_level(
             ws_id, "data/census_small_ft.parquet", lookback_years=0, full_time_only=True
         )
+
+    # H9 edge case 3: Inactive employees must NOT contaminate the short-hire hours fallback median.
+    inactive_median_path = ws_dir / "census_inactive_median.parquet"
+    rows_inactive_median = (
+        [
+            (f"FT_{i}", "2020-01-01", None, True, 1, 60000.0 + i * 1000.0, 2080.0)
+            for i in range(10)
+        ]
+        # 1 active qualifying 2024 part-time hire (600 hrs/yr annualized) -> fallback median = 600 hrs
+        + [("PT_Q", "2024-07-01", None, True, 1, 15000.0, 300.0)]
+        # 4 active Dec 2024 short-service hires (<30 days) -> should inherit active median (600 hrs, PT), NOT FT!
+        + [(f"SHORT_{i}", "2024-12-20", None, True, 1, 1000.0, 40.0) for i in range(4)]
+        # 2 INACTIVE 2024 FT records that must NOT pull the qualifying fallback median up to 2080 hrs!
+        + [
+            ("INACT_1", "2024-06-01", "2024-10-01", False, 1, 60000.0, 1200.0),
+            ("INACT_2", "2024-06-01", "2024-10-01", False, 1, 60000.0, 1200.0),
+        ]
+    )
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("""
+            CREATE TABLE census (
+              employee_id VARCHAR,
+              employee_hire_date DATE,
+              employee_termination_date DATE,
+              active BOOLEAN,
+              job_level INTEGER,
+              employee_gross_compensation DOUBLE,
+              hours_worked DOUBLE
+            )
+        """)
+        conn.executemany(
+            "INSERT INTO census VALUES (?, ?, ?, ?, ?, ?, ?)", rows_inactive_median
+        )
+        conn.execute(f"COPY census TO '{inactive_median_path}' (FORMAT PARQUET)")
+
+    fte_inactive = svc.analyze_compensation_by_level(
+        ws_id,
+        "data/census_inactive_median.parquet",
+        lookback_years=0,
+        full_time_only=True,
+    )
+    assert fte_inactive["total_employees"] == 10
+    assert fte_inactive["levels"][0]["min_compensation"] >= 60000.0
