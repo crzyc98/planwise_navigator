@@ -4,6 +4,15 @@ import { applyResolvedFormData } from './resolvedFormData';
 import exportedFixture from './fixtures/resolvedEngineInputs.json';
 
 describe('resolved engine inputs in configuration controls', () => {
+  it('clears omitted opt-in hours settings between resolved scenarios', () => {
+    const enabled = applyResolvedFormData({
+      match_replacement_hours: true, scale_new_hire_pay_by_hours: true,
+    }, DEFAULT_FORM_DATA);
+    expect(enabled).toMatchObject({ matchReplacementHours: true, scaleNewHirePayByHours: true });
+    expect(applyResolvedFormData({}, enabled)).toMatchObject({
+      matchReplacementHours: false, scaleNewHirePayByHours: false,
+    });
+  });
   it('resolves participant behavior from engine defaults/overrides with percentage units and independent arrays', () => {
     const variables = {
       deferral_escalation_mode: 'participant_elected', deferral_escalation_participant_elected_signup_probability: 0.0125,

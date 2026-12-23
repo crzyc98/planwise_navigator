@@ -71,6 +71,18 @@ describe('Compensation suggestion preview', () => {
     vi.mocked(solveCompensationGrowth).mockResolvedValue(result);
   });
 
+  it('keeps pay scaling visible when switching away from replacement hours', () => {
+    context.formData.matchReplacementHours = true;
+    const scaling = () => byId(renderNewHires(), 'scale-new-hire-pay-by-hours')!;
+    scaling().props.onChange!({ target: { checked: true } });
+    context.formData.partTimeNewHirePct = 10;
+    expect(scaling().props.checked).toBe(true);
+    context.formData.matchReplacementHours = false;
+    context.formData.partTimeNewHirePct = 0;
+    scaling().props.onChange!({ target: { checked: false } });
+    expect(context.formData.scaleNewHirePayByHours).toBe(false);
+  });
+
   it('turns on the shared pay scale and suggests from all employees', () => {
     const toggle = byId(renderNewHires(), 'shared-pay-scale')!;
     expect(toggle.props.checked).toBe(false);

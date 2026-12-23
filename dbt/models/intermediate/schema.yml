@@ -1400,8 +1400,12 @@ models:
           Census column the hourly rate came from (hourly_rate, hours_worked,
           scheduled_hours_per_week), 'out_of_bounds' for a rejected rate, or NULL.
 
-    # int_termination_events and int_hiring_events are ephemeral models (E068A optimization)
-    # and cannot be tested directly. Data quality validation occurs at fct_yearly_events level.
+  - name: int_hiring_events
+    columns:
+      - name: employee_id
+        data_tests:
+          - unique
+          - not_null
 
   - name: int_effective_parameters
     description: >
