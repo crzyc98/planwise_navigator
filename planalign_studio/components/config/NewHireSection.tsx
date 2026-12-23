@@ -122,7 +122,7 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
   });
 
   const useFteCompFitting =
-    formData.scaleNewHirePayByHours && formData.newHireHoursDistribution.length > 0;
+    formData.scaleNewHirePayByHours && (formData.newHireHoursDistribution.length > 0 || formData.matchReplacementHours || formData.partTimeNewHirePct > 0);
   const showDoubleDiscountWarning =
     useFteCompFitting && formData.hirePayRatioPercent === null;
 
@@ -330,24 +330,38 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
           <p className="text-xs text-ink-muted">
             Assign simulated new hires across annual-hours bands (including under 500, 500–599, 600–749, and 750–999 hrs/yr) fitted from census <code>hours_worked</code> or <code>scheduled_hours_per_week</code>. When configured, this supersedes the legacy Part-Time New Hire % below.
           </p>
+          <label className="flex items-center gap-2 mt-3 text-sm">
+            <input
+              type="checkbox"
+              checked={formData.matchReplacementHours}
+              onChange={e => setFormData(prev => ({ ...prev, matchReplacementHours: e.target.checked }))}
+            />
+            Match departing employees’ weekly hours within each job level
+          </label>
+          <p className="text-xs text-ink-muted">
+            A fitted hours profile or a part-time percentage above zero overrides this option.
+            Extra hires sample schedules from their level, then the wider census. Missing or zero
+            replacement schedules and empty census pools default to 40 hours per week.
+          </p>
           {suggestionPanel('hours')}
-          {formData.newHireHoursDistribution.length > 0 && (
-            <>
-              <label htmlFor="scale-new-hire-pay-by-hours" className="flex items-center gap-2 text-sm text-ink">
-                <input
-                  id="scale-new-hire-pay-by-hours"
-                  type="checkbox"
-                  checked={formData.scaleNewHirePayByHours}
-                  onChange={(e) => setFormData(prev => ({ ...prev, scaleNewHirePayByHours: e.target.checked }))}
-                  className="h-4 w-4 text-brand-ink rounded"
-                />
-                Scale simulated new-hire compensation by each hours band&apos;s pay factor
-              </label>
+          <label htmlFor="scale-new-hire-pay-by-hours" className="flex items-center gap-2 text-sm text-ink">
+            <input
+              id="scale-new-hire-pay-by-hours"
+              type="checkbox"
+              checked={formData.scaleNewHirePayByHours}
+              onChange={(e) => setFormData(prev => ({ ...prev, scaleNewHirePayByHours: e.target.checked }))}
+              className="h-4 w-4 text-brand-ink rounded"
+            />
+            Scale simulated new-hire compensation by {formData.newHireHoursDistribution.length > 0
+              ? "each hours band’s pay factor" : "weekly hours (10% to 100% of full-time pay)"}
+          </label>
               {showDoubleDiscountWarning && (
                 <div role="note" className="p-3 rounded-md bg-warning-surface border border-warning-border text-xs text-warning-ink">
-                  <strong>Avoid double-discounting pay:</strong> Hours-based pay scaling multiplies each job level&apos;s compensation range by the band&apos;s pay factor. Ensure Job Level Compensation Ranges below reflect full-time (2,080 hr/yr) equivalents—re-click &ldquo;Suggest from census&rdquo; below to fit full-time employees only, or enable &ldquo;Use these ranges for existing staff too&rdquo; with a hire pay ratio.
+                  <strong>Avoid double-discounting pay:</strong> Hours-based pay scaling multiplies each job level&apos;s compensation range by the applicable pay factor. Ensure Job Level Compensation Ranges below reflect full-time (2,080 hr/yr) equivalents—re-click &ldquo;Suggest from census&rdquo; below to fit full-time employees only, or enable &ldquo;Use these ranges for existing staff too&rdquo; with a hire pay ratio.
                 </div>
               )}
+          {formData.newHireHoursDistribution.length > 0 && (
+            <>
               <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-border">
                   <thead className="bg-surface-subtle">

@@ -342,6 +342,7 @@ vars:
   # Partial-hour new-hire distribution and plan entry date defaults
   new_hire_hours_distribution: null
   scale_new_hire_pay_by_hours: false
+  match_replacement_hours: false
   plan_eligibility_entry_date_frequency: "immediate"
 
   # Data quality thresholds

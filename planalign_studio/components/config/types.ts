@@ -209,6 +209,7 @@ export interface FormData {
   partTimeNewHirePct: number;
   newHireHoursDistribution: HoursDistributionRow[];
   scaleNewHirePayByHours: boolean;
+  matchReplacementHours: boolean;
 
   // Turnover
   totalTerminationRate: number;

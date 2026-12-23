@@ -97,6 +97,7 @@ BOOLEAN_VARS = frozenset(
         "core_require_active_eoy",
         "shared_pay_scale",
         "new_hire_eligibility_match_census",
+        "match_replacement_hours",
         "scale_new_hire_pay_by_hours",
         "enforce_contracts",
         # Added per model run by the parallel execution engine.

@@ -56,6 +56,7 @@ export function buildConfigPayload(
           }))
         : null,
       scale_new_hire_pay_by_hours: Boolean(formData.scaleNewHirePayByHours),
+      match_replacement_hours: Boolean(formData.matchReplacementHours),
       // Saves only apply what changed, so an untouched empty list is never written.
       acquisitions: acquisitionsPayload(formData.acquisitions),
     },

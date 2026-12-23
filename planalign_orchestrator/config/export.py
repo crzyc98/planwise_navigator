@@ -301,6 +301,8 @@ def _export_simulation_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
                 }
                 for band in hours_dist
             ]
+        if getattr(cfg.workforce, "match_replacement_hours", False):
+            dbt_vars["match_replacement_hours"] = True
         if getattr(cfg.workforce, "scale_new_hire_pay_by_hours", False):
             dbt_vars["scale_new_hire_pay_by_hours"] = True
         # Omitted when empty so configs without acquisitions keep their fingerprint.

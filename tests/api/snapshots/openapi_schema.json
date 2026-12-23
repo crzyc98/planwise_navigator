@@ -20037,6 +20037,17 @@
       "StudioWorkforceConfig": {
         "additionalProperties": true,
         "properties": {
+          "match_replacement_hours": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Replacement Hours"
+          },
           "new_hire_hours_distribution": {
             "anyOf": [
               {

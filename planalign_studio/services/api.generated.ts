@@ -11790,6 +11790,8 @@ export interface components {
         };
         /** StudioWorkforceConfig */
         StudioWorkforceConfig: {
+            /** Match Replacement Hours */
+            match_replacement_hours?: boolean | null;
             /** New Hire Hours Distribution */
             new_hire_hours_distribution?: components["schemas"]["NewHireHoursBand"][] | null;
             /** New Hire Termination Rate */
