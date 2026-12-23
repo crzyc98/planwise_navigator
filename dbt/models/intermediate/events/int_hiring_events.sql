@@ -141,6 +141,8 @@ hours_distribution_normalized AS (
 
 {% set match_hours = var('match_replacement_hours', false) and not hours_dist_var and not var('part_time_new_hire_pct', 0) %}
 {% if match_hours %}
+-- Preserve the actual modeled schedule for a replacement, including imputed hours.
+-- Exclude imputed medians from growth sampling so they do not skew the census mix.
 departures AS (
   SELECT
     t.level_id,

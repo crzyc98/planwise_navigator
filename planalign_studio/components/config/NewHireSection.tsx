@@ -352,8 +352,13 @@ export function NewHireSection({ variant = 'full' }: { variant?: 'full' | 'essen
               onChange={(e) => setFormData(prev => ({ ...prev, scaleNewHirePayByHours: e.target.checked }))}
               className="h-4 w-4 text-brand-ink rounded"
             />
-            Scale simulated new-hire compensation by {formData.newHireHoursDistribution.length > 0
-              ? "each hours band’s pay factor" : "weekly hours (10% to 100% of full-time pay)"}
+            {formData.newHireHoursDistribution.length > 0
+              ? "Scale new-hire pay by each hours band’s pay factor"
+              : formData.partTimeNewHirePct > 0
+                ? "Pay 20-hour hires 50% of full-time pay"
+                : formData.matchReplacementHours
+                  ? "Scale new-hire pay by weekly hours (10% to 100% of full-time pay)"
+                  : "Use full-time equivalent census pay for hire pay ratios (all hires are full-time)"}
           </label>
               {showDoubleDiscountWarning && (
                 <div role="note" className="p-3 rounded-md bg-warning-surface border border-warning-border text-xs text-warning-ink">
