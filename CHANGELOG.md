@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-23
+
 ### Added
 
 - Studio can now match replacement hires to departing employees’ weekly hours within each job level and sample growth hires from census schedules (#1456).
