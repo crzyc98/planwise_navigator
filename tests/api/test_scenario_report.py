@@ -11,6 +11,7 @@ import pytest
 from planalign_api import config as api_config
 from planalign_api.models.scenario import Scenario, ScenarioCreate
 from planalign_api.models.workspace import WorkspaceCreate
+from planalign_api.services import report_service
 from planalign_api.services.analytics_service import AnalyticsService
 from planalign_api.services.report_render import (
     lead_lines,
@@ -24,6 +25,7 @@ from planalign_api.services.report_service import (
     ReportRequestError,
     build_scenario_report,
 )
+from planalign_api.services.vesting_evidence import VestingEvidenceError
 from planalign_api.storage.workspace_storage import WorkspaceStorage
 
 pytestmark = [pytest.mark.fast]
@@ -1201,3 +1203,59 @@ def test_effective_year_needs_the_anchors_result(env):
     )
     assert response.status_code == 400
     assert "the anchor, Re-enroll All. Not run yet." in response.json()["detail"]
+
+
+def test_effective_year_works_when_the_anchor_has_nobody_in_the_cohort(env):
+    """The anchor ran; it just hired no one, which Cost Comparison accepts."""
+    with duckdb.connect(str(_db_path(env, env.richer))) as conn:
+        conn.execute(
+            "UPDATE fct_workforce_snapshot SET employee_hire_date = "
+            "DATE '2026-02-01' WHERE employee_id = 'e2' AND simulation_year = 2026"
+        )
+    report = _build_with(env, cohort="new_hires", effective_year=2026)
+
+    assert not report.anchor.available
+    assert report.view_basis.effective_year == 2026
+    assert [y.year for y in report.scenarios[1].years] == [2026]
+
+
+def _change_richer_population(env, years: str) -> None:
+    with duckdb.connect(str(_db_path(env, env.richer))) as conn:
+        conn.execute(
+            "DELETE FROM fct_workforce_snapshot WHERE employee_id = 'e2' "
+            f"AND simulation_year IN ({years})"
+        )
+
+
+def test_blank_grandfathered_years_are_explained(env):
+    _change_richer_population(env, "2026")
+    report = _build_with(env, grandfather_existing=True)
+
+    assert [y.employer_cost is None for y in report.scenarios[1].years] == [False, True]
+    (warning,) = [
+        w for w in report.warnings if w.code == "grandfather_years_unavailable"
+    ]
+    assert "no grandfathered cost for 2026" in warning.message
+    assert "population differs" in warning.message
+
+
+def test_no_usable_grandfathered_year_fails_the_report(env):
+    _change_richer_population(env, "2025, 2026")
+    response = _get_report(env, grandfather_existing="true")
+
+    assert response.status_code == 400
+    assert "has no grandfathered costs" in response.json()["detail"]
+    assert "population differs" in response.json()["detail"]
+
+
+def test_unusable_contribution_history_leaves_net_blank_with_a_warning(
+    env, monkeypatch
+):
+    def fail(*args, **kwargs):
+        raise VestingEvidenceError("Contribution history is incomplete.")
+
+    monkeypatch.setattr(report_service, "read_forfeiture_offsets", fail)
+    report = _build_with(env, cost_view="net")
+
+    assert all(s.total_net_employer_cost is None for s in report.scenarios)
+    assert [w.code for w in report.warnings].count("forfeitures_unavailable") == 2

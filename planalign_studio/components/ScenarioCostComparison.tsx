@@ -665,7 +665,7 @@ export default function ScenarioCostComparison() {
     reportSubtitle,
     reportIncludeAppendix,
   ]);
-  const reportNote = reportBasisNote(reportView);
+  const reportNote = reportBasisNote(reportView, selectedScenarioIds.length);
 
   const policyReducesCost = POLICY_REDUCES_EMPLOYER_COST[forfeiturePolicy];
 

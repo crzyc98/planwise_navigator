@@ -102,16 +102,20 @@ export function reportRequest(
   return { scenarioId, options };
 }
 
-/** Concise note showing which non-default Cost Comparison filters the report includes. */
-export function reportBasisNote(view: ReportViewBasis): string | null {
+/**
+ * Concise note showing which non-default Cost Comparison filters the report includes.
+ * A single-scenario report has no other design to grandfather from or switch to.
+ */
+export function reportBasisNote(view: ReportViewBasis, scenarioCount: number): string | null {
   const parts: string[] = [];
   if (!view.grandfatherExisting) {
     if (view.cohort === 'baseline') parts.push('existing employees');
     else if (view.cohort === 'new_hires') parts.push('new hires');
   }
   if (view.costView === 'net') parts.push('net of forfeitures in PowerPoint; PDF is gross');
-  if (view.grandfatherExisting) parts.push('grandfathered existing employees');
-  const effectiveYear = reportEffectiveYear(view);
+  const compares = scenarioCount > 1;
+  if (view.grandfatherExisting && compares) parts.push('grandfathered existing employees');
+  const effectiveYear = compares ? reportEffectiveYear(view) : null;
   if (effectiveYear !== null) parts.push(`effective ${effectiveYear}`);
   return parts.length > 0 ? `Report reflects current view (${parts.join(', ')}).` : null;
 }

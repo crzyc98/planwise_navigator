@@ -92,7 +92,7 @@ describe('reportRequest', () => {
       for (const format of ['pdf', 'pptx'] as const) {
         expect(reportRequest(ids, 'a', format, view)?.options.effectiveYear).toBe(sent);
       }
-      expect(reportBasisNote(view)?.includes('effective 2027')).toBe(sent !== undefined);
+      expect(reportBasisNote(view, 2)?.includes('effective 2027')).toBe(sent !== undefined);
     },
   );
 
@@ -220,11 +220,11 @@ describe('reportBasisNote', () => {
   const base = { cohort: 'all', costView: 'gross', grandfatherExisting: false } as const;
 
   it('says nothing for the default gross all-employees view', () => {
-    expect(reportBasisNote(base)).toBeNull();
+    expect(reportBasisNote(base, 2)).toBeNull();
   });
 
   it('summarizes active Cost Comparison view filters reflected in the report', () => {
-    expect(reportBasisNote({ ...base, cohort: 'new_hires', costView: 'net' })).toBe(
+    expect(reportBasisNote({ ...base, cohort: 'new_hires', costView: 'net' }, 2)).toBe(
       'Report reflects current view (new hires, net of forfeitures in PowerPoint; PDF is gross).',
     );
     expect(
@@ -232,7 +232,12 @@ describe('reportBasisNote', () => {
         ...base,
         cohort: 'baseline',
         grandfatherExisting: true,
-      }),
+      }, 2),
     ).toBe('Report reflects current view (grandfathered existing employees).');
+  });
+
+  it('claims no grandfathering or effective year for a single scenario', () => {
+    expect(reportBasisNote({ ...base, grandfatherExisting: true }, 1)).toBeNull();
+    expect(reportBasisNote({ ...base, effectiveYear: 2027 }, 1)).toBeNull();
   });
 });

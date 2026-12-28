@@ -556,6 +556,7 @@ def _apply_grandfathering(
         if series is None:
             logger.error("No grandfathered series for %s", scenario.scenario_id)
             raise ReportRequestError(_grandfather_failure(opts, scenario.name))
+        _explain_blank_years(report, scenario, series)
         _splice_grandfathered_costs(scenario, series)
         if opts.cost_view == "net":
             # Years without an offset row stay blank, never ungrandfathered.
@@ -611,6 +612,28 @@ def _grandfather_failure(opts: ReportOptions, name: str | None = None) -> str:
             "years; if they differ, use gross cost."
         )
     return message
+
+
+def _explain_blank_years(
+    report: ScenarioReport, scenario: ReportScenario, series: GrandfatheredCostSeries
+) -> None:
+    """Say why years are blank; a scenario with no usable year fails the report."""
+    blank = [row for row in series.years if not row.available]
+    if not blank:
+        return
+    reason = blank[0].unavailable_reason or "They could not be calculated."
+    if len(blank) == len(series.years):
+        raise ReportRequestError(
+            f"{scenario.name} has no grandfathered costs, so no report was created. "
+            f"{reason} Leave it out or turn off grandfathering."
+        )
+    years = ", ".join(str(row.year) for row in blank)
+    report.warnings.append(
+        ReportWarning(
+            code="grandfather_years_unavailable",
+            message=f"{scenario.name}: no grandfathered cost for {years}. {reason}",
+        )
+    )
 
 
 def _splice_grandfathered_costs(
@@ -669,11 +692,18 @@ def _store_scenario_forfeitures(
 
 
 def _simulated_years(database_path: Path) -> set[int]:
-    """Every year a run simulated, whatever cohort the report shows."""
-    with open_result_database(str(database_path)) as conn:
-        rows = conn.execute(
-            f"SELECT DISTINCT simulation_year FROM {TABLE_FCT_WORKFORCE_SNAPSHOT}"
-        ).fetchall()
+    """Every year a run simulated, whatever cohort the report shows.
+
+    Empty when the result can't be read, like the figures it goes with.
+    """
+    try:
+        with open_result_database(str(database_path)) as conn:
+            rows = conn.execute(
+                f"SELECT DISTINCT simulation_year FROM {TABLE_FCT_WORKFORCE_SNAPSHOT}"
+            ).fetchall()
+    except duckdb.Error as exc:
+        logger.warning("Simulated years unreadable in %s: %s", database_path, exc)
+        return set()
     return {int(year) for (year,) in rows}
 
 
@@ -686,18 +716,20 @@ def _effective_year_changes_report(
     scenario, which has no other design to take effect later.
     """
     anchor = report.anchor
-    if not anchor.available:
+    simulated = {
+        scenario_id: years
+        for scenario_id, path in resolved_paths.items()
+        if (years := _simulated_years(path))
+    }
+    # Not ``anchor.available``: a run with nobody in the cohort still has a result.
+    anchor_years = simulated.get(anchor.scenario_id)
+    if not anchor_years:
         raise ReportRequestError(
             f"A later effective year needs a result for the anchor, {anchor.name}. "
-            f"{anchor.missing_reason} Run it, choose another anchor, or remove the "
-            "effective year."
+            f"{anchor.missing_reason or _UNREADABLE} Run it, choose another anchor, "
+            "or remove the effective year."
         )
-    simulated = {
-        s.scenario_id: _simulated_years(resolved_paths[s.scenario_id])
-        for s in report.scenarios
-        if s.available
-    }
-    if not effective_year_applies(min(simulated[anchor.scenario_id]), effective_year):
+    if not effective_year_applies(min(anchor_years), effective_year):
         return False
     last = max(max(years) for years in simulated.values())
     if effective_year > last:
@@ -748,9 +780,18 @@ def _apply_forfeitures(
         if not scenario.available or db_path is None:
             continue
         gross_map = {yr.year: yr.employer_cost for yr in scenario.years}
-        offsets = read_forfeiture_offsets(
-            db_path, gross_map, schedule, policy, cohort=opts.cohort
-        )
+        try:
+            offsets = read_forfeiture_offsets(
+                db_path, gross_map, schedule, policy, cohort=opts.cohort
+            )
+        except VestingEvidenceError as exc:
+            report.warnings.append(
+                ReportWarning(
+                    code="forfeitures_unavailable",
+                    message=f"{scenario.name}: net cost is not shown. {exc}",
+                )
+            )
+            continue
         if not offsets:
             continue
         _store_scenario_forfeitures(scenario, offsets)
