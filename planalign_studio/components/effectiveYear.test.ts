@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { DCPlanAnalytics } from '../services/api';
+import { ApiError, type DCPlanAnalytics } from '../services/api';
 import { buildCostSummary, costMatrixTSV, cumulativeCostRows, type CostSummaryInputs } from './costSummary';
 import {
   UNAVAILABLE_YEAR_NOTE,
   effectiveYearBlockedReason,
   effectiveYearOptions,
+  effectiveYearRejected,
   restoreEffectiveYear,
   unavailableYears,
 } from './effectiveYear';
@@ -54,6 +55,14 @@ function inputs(scenarios: DCPlanAnalytics[], split = false): CostSummaryInputs 
 }
 
 describe('effective year rules', () => {
+  it('falls back to the first year only when the API rejects a requested year', () => {
+    const rejected = new ApiError(400, 'Bad Request');
+    expect(effectiveYearRejected(2099, rejected)).toBe(true);
+    expect(effectiveYearRejected(null, rejected)).toBe(false);
+    expect(effectiveYearRejected(2027, new ApiError(500, 'Server Error'))).toBe(false);
+    expect(effectiveYearRejected(2027, new Error('offline'))).toBe(false);
+  });
+
   it('offers every year from the first simulation year to the last', () => {
     expect(effectiveYearOptions(2025, [2025, 2026, 2027])).toEqual([2025, 2026, 2027]);
     expect(effectiveYearOptions(undefined, [2025])).toEqual([]);
