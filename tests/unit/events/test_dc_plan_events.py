@@ -575,11 +575,11 @@ class TestDiscriminatedUnionIntegration:
         assert reconstructed_event.payload.amount == Decimal("1250.500000")
 
 
-class TestPerformance:
-    """Performance tests for DC plan events"""
+class TestBulkEvents:
+    """DC plan events created in bulk"""
 
     def test_create_many_dc_plan_events(self):
-        """Every contribution event in a large batch is created"""
+        """Every contribution event in a large batch gets its own ID"""
         events = []
         for i in range(1000):
             event = DCPlanEventFactory.create_contribution_event(
