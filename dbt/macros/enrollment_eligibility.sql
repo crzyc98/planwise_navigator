@@ -21,9 +21,12 @@
   Hire-date cutoff applies in every simulated year, for both scopes.
   new_hires_only additionally requires, after the first simulated year, that the
   employee was hired, or first became plan eligible, in the simulated year.
+  Pass eligibility_effective_date for the latter: its year always agrees with
+  is_plan_eligible. plan_eligibility_date can fall in an earlier year, because it
+  ignores the minimum age with immediate entry and uses the birth date otherwise.
   Always TRUE or FALSE (never NULL) for missing dates: callers negate the result.
 #}
-{% macro is_eligible_for_auto_enrollment_scope(hire_date_column, simulation_year_value, scope_expression, plan_eligibility_date_column=none) %}
+{% macro is_eligible_for_auto_enrollment_scope(hire_date_column, simulation_year_value, scope_expression, first_eligible_date_column=none) %}
   {% set cutoff = get_hire_date_cutoff() %}
   {% set start_year = var('start_year', 2025) | int %}
 
@@ -34,8 +37,8 @@
       AND (
         {{ simulation_year_value }} = {{ start_year }}
         OR EXTRACT(YEAR FROM {{ hire_date_column }}) = {{ simulation_year_value }}
-        {% if plan_eligibility_date_column is not none %}
-        OR COALESCE(EXTRACT(YEAR FROM {{ plan_eligibility_date_column }}) = {{ simulation_year_value }}, FALSE)
+        {% if first_eligible_date_column is not none %}
+        OR COALESCE(EXTRACT(YEAR FROM {{ first_eligible_date_column }}) = {{ simulation_year_value }}, FALSE)
         {% endif %}
       )
     WHEN {{ scope_expression }} = 'all_eligible_employees' THEN
@@ -45,7 +48,7 @@
   END
 {% endmacro %}
 
-{% macro get_eligibility_reason(hire_date_column, simulation_year_value, employment_status_column, already_enrolled_flag, scope_expression=none, plan_eligibility_date_column=none) %}
+{% macro get_eligibility_reason(hire_date_column, simulation_year_value, employment_status_column, already_enrolled_flag, scope_expression=none, first_eligible_date_column=none) %}
   CASE
     WHEN {{ employment_status_column }} != 'active' THEN 'not_active'
     WHEN COALESCE({{ already_enrolled_flag }}, false) = true THEN 'already_enrolled'
@@ -53,7 +56,7 @@
       {% if scope_expression is none %}
       {{ is_eligible_for_auto_enrollment(hire_date_column, simulation_year_value) }}
       {% else %}
-      {{ is_eligible_for_auto_enrollment_scope(hire_date_column, simulation_year_value, scope_expression, plan_eligibility_date_column) }}
+      {{ is_eligible_for_auto_enrollment_scope(hire_date_column, simulation_year_value, scope_expression, first_eligible_date_column) }}
       {% endif %}
     ) THEN 'outside_scope'
     ELSE 'eligible'

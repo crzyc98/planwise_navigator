@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Auto-enrollment with scope New Hires Only now reaches employees hired below the plan's minimum age, in the year the simulation first counts them as eligible (#1464). Before, someone who joined at 20 a plan with a minimum age of 21 (the default) and immediate entry was never auto-enrolled. **Saved New Hires Only scenarios can show higher participation and match cost when rerun** if anyone hired on or after the cutoff reaches the minimum age after the first simulated year. This includes census employees and acquired members, and census employees in plans with monthly, quarterly, semi-annual or annual entry whose simulated age reaches the minimum a year or more after their birth date does. Scenarios where nobody is below the minimum age in the simulation, or with scope All Eligible Employees, are unchanged.
 - Cost Comparison and its reports no longer show employer cost on the wrong basis (#1462):
   - Net of forfeitures for New hires or Existing now subtracts only that group's forfeitures. Before, the page subtracted the whole plan's, so net cost was too low. The PowerPoint already used the right group, but it no longer raises a net cost below $0 to $0, so it matches the page.
   - A report requested with grandfathering now fails with a message if those costs can't be calculated. Before, it could show ungrandfathered costs labeled "Grandfathered".

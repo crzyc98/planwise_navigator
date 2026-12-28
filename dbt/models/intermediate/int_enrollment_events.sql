@@ -151,7 +151,7 @@ auto_enrollment_eligible_population AS (
     aw.employment_status,
     pe.was_enrolled_previously,
     -- Explicit eligibility with clear semantics using macro
-    {{ get_eligibility_reason('aw.employee_hire_date', 'aw.simulation_year', 'aw.employment_status', 'pe.was_enrolled_previously', 'aw.auto_enrollment_scope', 'aw.plan_eligibility_date') }} as eligibility_reason,
+    {{ get_eligibility_reason('aw.employee_hire_date', 'aw.simulation_year', 'aw.employment_status', 'pe.was_enrolled_previously', 'aw.auto_enrollment_scope', 'aw.eligibility_effective_date') }} as eligibility_reason,
     -- Simplified eligibility flag
     ({{ is_ordinary_auto_enrollment_candidate('aw', 'pe') }}
       OR {{ is_reenrollment_sweep_candidate('aw', 'pe') }}) as is_auto_enrollment_eligible
@@ -198,7 +198,7 @@ eligible_for_enrollment AS (
       WHEN {{ is_reenrollment_sweep_candidate('aw', 'pe') }} THEN true
       WHEN aw.auto_enrollment_scope = 'all_eligible_employees' THEN true
       WHEN aw.auto_enrollment_scope = 'new_hires_only'
-           AND ({{ is_eligible_for_auto_enrollment_scope('aw.employee_hire_date', 'aw.simulation_year', 'aw.auto_enrollment_scope', 'aw.plan_eligibility_date') }})
+           AND ({{ is_eligible_for_auto_enrollment_scope('aw.employee_hire_date', 'aw.simulation_year', 'aw.auto_enrollment_scope', 'aw.eligibility_effective_date') }})
         THEN true
       ELSE false
     END AS is_auto_enrollment_row,
