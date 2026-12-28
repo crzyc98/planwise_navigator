@@ -597,12 +597,14 @@ class ScenarioBatchRunner:
             if result.get("status") == "completed"
         )
 
+        success_rate = len(successful) / len(results) if results else 0
+
         summary = {
             "batch_timestamp": self.batch_timestamp,
             "total_scenarios": len(results),
             "successful_scenarios": len(successful),
             "failed_scenarios": len(failed),
-            "success_rate": len(successful) / len(results) if results else 0,
+            "success_rate": success_rate,
             "total_execution_time_seconds": total_time,
             "scenarios": {"successful": successful, "failed": failed},
             "detailed_results": results,
@@ -620,7 +622,7 @@ class ScenarioBatchRunner:
             "   Summary saved: %s",
             len(successful),
             len(failed),
-            summary["success_rate"] * 100,
+            success_rate * 100,
             total_time,
             summary_path,
         )
