@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Auto-enrollment with scope New Hires Only now reaches employees hired below the plan's minimum age, in the year the simulation first counts them as eligible (#1464). Before, someone who joined at 20 a plan with a minimum age of 21 (the default) and immediate entry was never auto-enrolled. **Saved New Hires Only scenarios can show higher participation and match cost when rerun** if anyone hired on or after the cutoff reaches the minimum age after the first simulated year. This includes census employees and acquired members, and census employees in plans with monthly, quarterly, semi-annual or annual entry whose simulated age reaches the minimum a year or more after their birth date does. Scenarios where nobody is below the minimum age in the simulation, or with scope All Eligible Employees, are unchanged.
+
 ## [4.1.0] - 2026-12-28
 
 ### Added

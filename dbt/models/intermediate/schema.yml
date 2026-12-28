@@ -1909,9 +1909,19 @@ models:
         data_tests:
           - not_null
       - name: plan_eligibility_date
-        description: Date when employee becomes eligible for plan participation
+        description: >
+          Plan entry date from the waiting period and entry-date frequency. With
+          immediate entry it does not include the minimum age.
         data_tests:
           - not_null
+      - name: eligibility_effective_date
+        description: >
+          Date the employee first meets every eligibility rule, including the
+          minimum age. NULL until eligible. Its year is the first eligible year.
+        data_tests:
+          - not_null:
+              config:
+                where: "is_plan_eligible"
       - name: eligibility_status
         description: Current eligibility status
         data_tests:

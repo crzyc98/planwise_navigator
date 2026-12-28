@@ -41,5 +41,5 @@ WHERE ee.event_category = 'auto_enrollment'
   AND ee.scenario_id = '{{ var("scenario_id", "default") }}'
   AND ee.simulation_year = {{ var('simulation_year') }}
   AND parameters.auto_enrollment_scope = 'new_hires_only'
-  AND NOT {{ is_eligible_for_auto_enrollment_scope('hires.employee_hire_date', 'ee.simulation_year', 'parameters.auto_enrollment_scope', 'elig.plan_eligibility_date') }}
+  AND NOT {{ is_eligible_for_auto_enrollment_scope('hires.employee_hire_date', 'ee.simulation_year', 'parameters.auto_enrollment_scope', 'elig.eligibility_effective_date') }}
   AND NOT {{ is_reenrollment_sweep_year('ee.simulation_year', 'parameters.reenrollment_sweep_enabled', 'parameters.reenrollment_sweep_interval_years', 'parameters.reenrollment_sweep_first_year') }}

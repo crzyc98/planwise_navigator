@@ -139,10 +139,11 @@ def test_candidates(scope: str, enabled: bool, year: int, include_zero: bool) ->
             ?::INTEGER AS simulation_year, 'active' AS employment_status,
             ?::VARCHAR AS auto_enrollment_scope, TRUE AS is_plan_eligible,
             FALSE AS is_plan_ineligible_override, DATE '2021-02-01' AS plan_eligibility_date,
+            DATE '2021-02-01' AS eligibility_effective_date,
             45 AS auto_enrollment_window_days,
             ?::BOOLEAN AS reenrollment_sweep_enabled, 2 AS reenrollment_sweep_interval_years,
             2027 AS reenrollment_sweep_first_year, TRUE AS reenrollment_sweep_include_non_contributors
-          FROM (VALUES ('optout'), ('zero'), ('never'), ('contributor'), ('ineligible'), ('cutoff'), ('inactive'), ('late')) t(employee_id)""",
+          FROM (VALUES ('optout'), ('zero'), ('never'), ('contributor'), ('ineligible'), ('cutoff'), ('inactive'), ('late'), ('aged_in')) t(employee_id)""",
             [year, scope, enabled],
         )
         conn.execute(
@@ -155,7 +156,9 @@ def test_candidates(scope: str, enabled: bool, year: int, include_zero: bool) ->
           UPDATE active_workforce SET is_plan_eligible = FALSE WHERE employee_id = 'ineligible';
           UPDATE active_workforce SET employee_hire_date = DATE '2019-01-01' WHERE employee_id = 'cutoff';
           UPDATE active_workforce SET employment_status = 'terminated' WHERE employee_id = 'inactive';
-          UPDATE active_workforce SET is_plan_eligible = FALSE, plan_eligibility_date = DATE '2035-01-01' WHERE employee_id = 'late';"""
+          UPDATE active_workforce SET is_plan_eligible = FALSE, plan_eligibility_date = DATE '2035-01-01' WHERE employee_id = 'late';
+          -- #1464: reaches the minimum age this year, long after the plan entry date
+          UPDATE active_workforce SET eligibility_effective_date = MAKE_DATE(simulation_year, 1, 1) WHERE employee_id = 'aged_in';"""
         )
         conn.execute(
             "UPDATE active_workforce SET reenrollment_sweep_include_non_contributors = ?",
@@ -164,9 +167,13 @@ def test_candidates(scope: str, enabled: bool, year: int, include_zero: bool) ->
         ids = {row[0] for row in conn.execute(candidate_sql(year)).fetchall()}
         sweep_year = enabled and include_zero and year in (2027, 2029)
         expected = (
-            {"optout", "zero", "never", "cutoff"}
+            {"optout", "zero", "never", "cutoff", "aged_in"}
             if sweep_year
-            else ({"never"} if scope == "all_eligible_employees" else set())
+            else (
+                {"never", "aged_in"}
+                if scope == "all_eligible_employees"
+                else {"aged_in"}
+            )
         )
         assert ids == expected
         # The periodic sweep itself is inactive between sweep years, even when
@@ -177,7 +184,7 @@ def test_candidates(scope: str, enabled: bool, year: int, include_zero: bool) ->
             )
         ).fetchall()
         assert {row[0] for row in sweep_ids} == (
-            {"optout", "zero", "never", "cutoff"} if sweep_year else set()
+            {"optout", "zero", "never", "cutoff", "aged_in"} if sweep_year else set()
         )
 
 
@@ -290,6 +297,7 @@ def test_sweep_election_and_repeat_optout_survive_final_deduplication(
           2027 AS simulation_year, 'active' AS employment_status,
           'new_hires_only' AS auto_enrollment_scope, TRUE AS is_plan_eligible,
           FALSE AS is_plan_ineligible_override, DATE '2021-02-01' AS plan_eligibility_date,
+            DATE '2021-02-01' AS eligibility_effective_date,
           TRUE AS reenrollment_sweep_enabled, 2 AS reenrollment_sweep_interval_years,
           2027 AS reenrollment_sweep_first_year, TRUE AS reenrollment_sweep_include_non_contributors, 40 AS current_age, 6 AS current_tenure,
           75000 AS current_compensation, 1 AS level_id, '35-44' AS age_band,
@@ -490,7 +498,8 @@ def sweep_candidate_inputs(
       DATE '2025-12-27' AS employee_hire_date, 2026 AS simulation_year,
       'active' AS employment_status, 'all_eligible_employees' AS auto_enrollment_scope,
       TRUE AS is_plan_eligible, FALSE AS is_plan_ineligible_override,
-      DATE '2025-12-27' AS plan_eligibility_date, 45 AS auto_enrollment_window_days,
+      DATE '2025-12-27' AS plan_eligibility_date,
+      DATE '2025-12-27' AS eligibility_effective_date, 45 AS auto_enrollment_window_days,
       TRUE AS reenrollment_sweep_enabled, 1 AS reenrollment_sweep_interval_years,
       NULL::INTEGER AS reenrollment_sweep_first_year, TRUE AS reenrollment_sweep_include_non_contributors;
       CREATE TABLE stg_prior_enrollment_state AS SELECT employee_id,
