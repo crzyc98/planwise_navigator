@@ -27326,6 +27326,23 @@
               "default": "offset_employer_contributions",
               "description": "What the plan does with forfeited money. Determines whether the returned employer cost offsets reduce sponsor outlay at all."
             }
+          },
+          {
+            "description": "Whose terminations to project: all employees, employees hired during the simulation, or the starting census.",
+            "in": "query",
+            "name": "cohort",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "Whose terminations to project: all employees, employees hired during the simulation, or the starting census.",
+              "enum": [
+                "all",
+                "new_hires",
+                "baseline"
+              ],
+              "title": "Cohort",
+              "type": "string"
+            }
           }
         ],
         "responses": {

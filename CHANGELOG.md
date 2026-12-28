@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Studio's Calibration page now lists recent calibration runs, reconnects to a running calibration after a reload, and lets you reopen a finished one and apply it without running it again (#1450). Each run shows whether it was applied and whether the settings or census changed since.
 
+### Fixed
+
+- Cost Comparison and its reports no longer show employer cost on the wrong basis (#1462):
+  - Net of forfeitures for New hires or Existing now subtracts only that group's forfeitures. Before, the page subtracted the whole plan's, so net cost was too low. The PowerPoint already used the right group, but it no longer raises a net cost below $0 to $0, so it matches the page.
+  - A report requested with grandfathering now fails with a message if those costs can't be calculated. Before, it could show ungrandfathered costs labeled "Grandfathered".
+  - Export buttons wait until the page finishes updating, so an export always uses the effective year and other settings shown.
+  - The report API returns a 400 for an effective year after the last simulated year. A report no longer mentions an effective year that changes nothing.
+  - Reports with a later effective year now use the same years as the page and carry its warning that the figures are an approximation. Reports also say when net or grandfathered costs could not be calculated, instead of leaving them blank without a reason.
+
 ## [4.1.0] - 2026-12-28
 
 ### Added
