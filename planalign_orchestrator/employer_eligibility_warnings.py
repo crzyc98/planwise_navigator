@@ -1,9 +1,10 @@
-"""Run warnings for employer core and match hire-date eligibility (#1424, #1425).
+"""Run warnings for core, match and auto-enrollment hire-date cutoffs (#1424, #1425, #1459).
 
 Surfaces advisory warnings when ``employer_core_contribution.eligibility.hired_on_or_after``
 or ``employer_match.eligibility.hired_on_or_after`` is configured after the last
 simulated year, or when active census employees lack a hire date and therefore
-fail closed under the cutoff. Messages report counts and configured dates only,
+fail closed under the cutoff. The auto-enrollment cutoff gets the same
+after-horizon warning. Messages report counts and configured dates only,
 never employee identifiers or row contents (PII).
 """
 
@@ -11,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date
-from typing import Literal, Optional
+from typing import Any, Literal, Mapping, Optional
 
 import duckdb
 
@@ -41,6 +42,25 @@ def _emit_warning(
         logger.warning("Employer eligibility warning: %s", check)
 
 
+def _warn_cutoff_after_horizon(
+    cutoff: Optional[str],
+    end_year: int,
+    *,
+    title: str,
+    effect: str,
+    check: str,
+    sink: Optional[WarningSink],
+) -> Optional[str]:
+    if cutoff is None or date.fromisoformat(cutoff) <= date(end_year, 12, 31):
+        return None
+    message = (
+        f"{title} hire-date cutoff ({cutoff}) is after the last "
+        f"simulated year ({end_year}); {effect}"
+    )
+    _emit_warning(message, check=check, sink=sink)
+    return message
+
+
 def warn_hire_date_cutoff_after_horizon(
     hired_on_or_after: Optional[str],
     end_year: int,
@@ -49,22 +69,42 @@ def warn_hire_date_cutoff_after_horizon(
     sink: Optional[WarningSink] = None,
 ) -> Optional[str]:
     """Warn when a core or match hire-date cutoff falls after the final simulated year."""
-    if hired_on_or_after is None:
-        return None
-    if date.fromisoformat(hired_on_or_after) <= date(end_year, 12, 31):
-        return None
     title, benefit = _BENEFIT_LABELS[kind]
-    message = (
-        f"{title} hire-date cutoff ({hired_on_or_after}) is after the last "
-        f"simulated year ({end_year}); no employees will receive {benefit} "
-        "in this run."
-    )
-    _emit_warning(
-        message,
+    return _warn_cutoff_after_horizon(
+        hired_on_or_after,
+        end_year,
+        title=title,
+        effect=f"no employees will receive {benefit} in this run.",
         check=f"{kind}_hired_on_or_after_beyond_horizon",
         sink=sink,
     )
-    return message
+
+
+def warn_auto_enrollment_cutoff_after_horizon(
+    dbt_vars: Mapping[str, Any],
+    end_year: int,
+    *,
+    sink: Optional[WarningSink] = None,
+) -> Optional[str]:
+    """Warn when auto-enrollment is on but its cutoff excludes every employee.
+
+    Reads the exported dbt vars, where Studio's ``dc_plan`` already overrides
+    YAML. Plan designs can set their own scope, but both scopes apply this one
+    run-wide cutoff, so the scope does not matter here.
+    """
+    if not dbt_vars.get("auto_enrollment_enabled", True):
+        return None
+    return _warn_cutoff_after_horizon(
+        dbt_vars.get("auto_enrollment_hire_date_cutoff"),
+        end_year,
+        title="Auto-enrollment",
+        effect=(
+            "no employees will be auto-enrolled in this run, except by a "
+            "periodic re-enrollment sweep."
+        ),
+        check="auto_enrollment_hire_date_cutoff_beyond_horizon",
+        sink=sink,
+    )
 
 
 def _active_missing_hire_date_count(conn: duckdb.DuckDBPyConnection) -> int:

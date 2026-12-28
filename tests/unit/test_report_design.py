@@ -67,7 +67,7 @@ def test_blank_cutoff_states_the_engine_default(blank):
     assert "hired on or after 2020-01-01 (the engine default)" in text
 
 
-def test_new_hires_only_cutoff_applies_to_the_first_year_only():
+def test_new_hires_only_cutoff_applies_in_every_year():
     text = _design(
         {
             **ON,
@@ -77,8 +77,9 @@ def test_new_hires_only_cutoff_applies_to_the_first_year_only():
     ).auto_enrollment
     assert text == (
         "In the first plan year, eligible employees hired on or after 2025-01-01 "
-        "who are not yet enrolled are auto-enrolled at 6% of pay; after that, only "
-        "each year's new hires are. Employees may opt out."
+        "who are not yet enrolled are auto-enrolled at 6% of pay; after that, the "
+        "same hire date applies, but only to employees hired or first eligible "
+        "that year. Employees may opt out."
     )
 
 
@@ -457,7 +458,8 @@ def test_single_design_report_output_is_byte_identical_pinned():
         "auto_enrollment": (
             "In the first plan year, eligible employees hired on or after 2020-01-01 "
             "who are not yet enrolled are auto-enrolled at 3% of pay; after that, "
-            "only each year's new hires are. Employees may opt out."
+            "the same hire date applies, but only to employees hired or first "
+            "eligible that year. Employees may opt out."
         ),
         "escalation": "Deferrals rise 1% a year, up to 10% of pay.",
         "match": (

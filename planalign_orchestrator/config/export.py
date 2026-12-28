@@ -357,8 +357,9 @@ def _export_auto_enrollment_fields(auto: Any, dbt_vars: Dict[str, Any]) -> None:
         dbt_vars[f"reenrollment_sweep_{field}"] = value
     _set_if_not_none(dbt_vars, "auto_enrollment_enabled", auto.enabled, bool)
     _set_if_not_none(dbt_vars, "auto_enrollment_scope", auto.scope, str)
-    if auto.hire_date_cutoff:
-        dbt_vars["auto_enrollment_hire_date_cutoff"] = str(auto.hire_date_cutoff)
+    cutoff = str(auto.hire_date_cutoff or "").strip()
+    if cutoff:
+        dbt_vars["auto_enrollment_hire_date_cutoff"] = cutoff
     _set_if_not_none(dbt_vars, "auto_enrollment_window_days", auto.window_days, int)
     _set_if_not_none(
         dbt_vars,
@@ -585,7 +586,7 @@ def _apply_hire_date_cutoff(
         return
     cutoff_value = dc_plan_dict[src_key]
     if cutoff_value and str(cutoff_value).strip():
-        dbt_vars[tgt_key] = str(cutoff_value)
+        dbt_vars[tgt_key] = str(cutoff_value).strip()
     else:
         dbt_vars[tgt_key] = _REMOVE_KEY
 
@@ -834,8 +835,9 @@ def _export_legacy_vars(cfg: "SimulationConfig") -> Dict[str, Any]:
         ("effective_day", "deferral_escalation_effective_mmdd"),
         ("hire_date_cutoff", "deferral_escalation_hire_date_cutoff"),
     ):
-        if legacy.get(source):
-            dbt_vars[target] = legacy[source]
+        text = str(legacy.get(source) or "").strip()
+        if text:
+            dbt_vars[target] = text
 
     # Staging/setup parameters
     setup = getattr(cfg, "setup", None)

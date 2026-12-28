@@ -13,6 +13,7 @@ from planalign_api.services.comparison_integrity import config_group
 from planalign_orchestrator.config import load_simulation_config, to_dbt_vars
 from planalign_orchestrator.config.dbt_var_validation import validate_dbt_vars
 from planalign_orchestrator.config.loader import SimulationConfig
+from tests.helpers.dbt_jinja import require_optional_iso_date
 
 pytestmark = pytest.mark.fast
 
@@ -294,7 +295,11 @@ def test_deferred_hire_auto_enrollment_scope_both_filters_match() -> None:
     sql = (
         Environment()
         .from_string(tpl)
-        .render(var=lambda _k, d=None: d, **{"return": lambda x: x})
+        .render(
+            var=lambda _k, d=None: d,
+            require_optional_iso_date=require_optional_iso_date,
+            **{"return": lambda x: x},
+        )
     )
     with duckdb.connect(":memory:") as conn:
         row = conn.execute(sql).fetchone()

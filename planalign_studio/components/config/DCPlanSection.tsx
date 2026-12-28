@@ -182,9 +182,9 @@ export function DCPlanSection() {
          {optOutFields}
       </DCPlanPanel>
 
-      <DCPlanPanel id="dcplan-shared-enrollment-settings" title="Shared enrollment rules" summary="Eligibility, timing, scope, and voluntary enrollment remain active when automatic enrollment is off.">
+      <DCPlanPanel id="dcplan-shared-enrollment-settings" title="Shared enrollment rules" summary="Eligibility, timing, and voluntary enrollment remain active when automatic enrollment is off.">
              <div className="sm:col-span-6">
-               <p className="mt-1 text-sm text-ink-muted">These rules also apply to voluntary enrollment. Turning automatic enrollment off does not turn them off.</p>
+               <p className="mt-1 text-sm text-ink-muted">Eligibility and timing also apply to voluntary enrollment. Turning automatic enrollment off does not turn them off.</p>
                <p className="mt-3 text-xs font-medium text-ink-muted">Plan rules</p>
              </div>
              <InputField label="Eligibility waiting period" {...inputProps('dcEligibilityMonths')} type="number" suffix="Months" helper={`Applies to plan eligibility for voluntary and automatic enrollment. ${waitingPeriodHelper}`} />
@@ -214,7 +214,7 @@ export function DCPlanSection() {
                  <option value="new_hires_only">New Hires Only</option>
                  <option value="all_eligible">All Eligible Employees</option>
                </select>
-               <p className="mt-1 text-xs text-ink-muted">Scope gates the modeled enrollment branch, including voluntary enrollment when auto-enrollment is off. Already enrolled employees are excluded.</p>
+               <p className="mt-1 text-xs text-ink-muted">Scope and hire cutoff limit automatic enrollment, including the extra early voluntary decision before its deadline. Employees outside them still get the ordinary voluntary decision. Already enrolled employees are excluded.</p>
              </div>
              <div className="sm:col-span-3">
                <label htmlFor="dcplan-enroll-hire-cutoff" className="block text-sm font-medium text-ink-muted">Hire Date Cutoff</label>
@@ -231,7 +231,7 @@ export function DCPlanSection() {
              <div className="sm:col-span-6 rounded-lg border border-border bg-surface-subtle p-3 text-xs text-ink-muted">
                <p><strong>First year ({formData.startYear}):</strong> Plan-eligible employees hired on or after {hireCutoffLabel(formData.dcAutoEnrollHireDateCutoff)}.</p>
                <p className="mt-1"><strong>Later years:</strong> {formData.dcAutoEnrollScope === 'new_hires_only'
-                 ? 'Only current-year hires who meet plan eligibility; the hire cutoff is not reapplied.'
+                 ? `Only employees hired on or after ${hireCutoffLabel(formData.dcAutoEnrollHireDateCutoff)} who are hired, or first become plan eligible, that year; the cutoff still applies.`
                  : `All plan-eligible employees hired on or after ${hireCutoffLabel(formData.dcAutoEnrollHireDateCutoff)}; the cutoff still applies.`}</p>
                {!formData.dcAutoEnroll && <p className="mt-1">Auto-enrollment is off. Default deferral and opt-out settings are inactive; draft values are retained for re-enabling. Voluntary enrollment and plan eligibility remain available.</p>}
              </div>
@@ -640,7 +640,7 @@ export function DCPlanSection() {
       </div>
       <section aria-labelledby="dcplan-provisions" className="space-y-4">
         <h3 id="dcplan-provisions" className="font-bold text-ink">Plan provisions</h3>
-        <DCPlanPanel id="dcplan-eligibility-panel" title="Eligibility and enrollment" summary={`Shared waiting period: ${formData.dcEligibilityMonths} modeled months (${waitingPeriodDays} days); automatic enrollment ${formData.dcAutoEnroll ? 'on' : 'off'}; ${formData.dcAutoEnrollScope === 'new_hires_only' ? 'first year uses hire cutoff, later years use current-year hires' : 'all eligible employees, subject to hire cutoff every year'}; hire cutoff ${formData.dcAutoEnrollHireDateCutoff || 'inherited'}; shared hire-year delay ${formData.dcAutoEnrollWindowDays} days. New-hire voluntary enrollment: ${rateSource(voluntaryMode, formData.dcVoluntaryEnrollmentRate)}; ${formData.dcAutoEnroll ? `new-hire opt-out: ${rateSource(optOutMode, formData.dcNewHireOptOutRate)}; continuing opt-out target ${formData.dcOptOutRateTarget}%` : 'opt-out assumptions inactive'}.`}>{renderEligibilityFields()}</DCPlanPanel>
+        <DCPlanPanel id="dcplan-eligibility-panel" title="Eligibility and enrollment" summary={`Shared waiting period: ${formData.dcEligibilityMonths} modeled months (${waitingPeriodDays} days); automatic enrollment ${formData.dcAutoEnroll ? 'on' : 'off'}; ${formData.dcAutoEnrollScope === 'new_hires_only' ? 'new hires only, subject to hire cutoff every year' : 'all eligible employees, subject to hire cutoff every year'}; hire cutoff ${formData.dcAutoEnrollHireDateCutoff || 'inherited'}; shared hire-year delay ${formData.dcAutoEnrollWindowDays} days. New-hire voluntary enrollment: ${rateSource(voluntaryMode, formData.dcVoluntaryEnrollmentRate)}; ${formData.dcAutoEnroll ? `new-hire opt-out: ${rateSource(optOutMode, formData.dcNewHireOptOutRate)}; continuing opt-out target ${formData.dcOptOutRateTarget}%` : 'opt-out assumptions inactive'}.`}>{renderEligibilityFields()}</DCPlanPanel>
         <DCPlanPanel id="dcplan-match-panel" title="Employer match" summary={matchSummary(formData, displayConfig)} enabled={formData.dcMatchEnabled} control={matchControl}>{matchFields}</DCPlanPanel>
         <DCPlanPanel id="dcplan-core-panel" title="Employer core contribution" summary={coreSummary(formData, displayConfig)} enabled={formData.dcCoreEnabled} control={coreControl}>{coreFields}</DCPlanPanel>
         <DCPlanPanel id="dcplan-escalation-panel" title="Automatic contribution increases" enabled={formData.dcAutoEscalation} control={escalationControl} summary={formData.dcAutoEscalation ? `${formData.dcEscalationMode === 'participant_elected' ? 'Participant-elected (employees sign up)' : 'Automatic (everyone unless they opt out)'}; ${formData.dcEscalationRate} percentage points annually up to ${formData.dcEscalationCap}% on ${formData.dcEscalationEffectiveDay}; delay ${formData.dcEscalationDelayYears} enrollment years; hire cutoff ${formData.dcEscalationHireDateCutoff || 'none configured'}.` : 'Automatic contribution increases off; saved settings retained.'}>{escalationFields}</DCPlanPanel>
