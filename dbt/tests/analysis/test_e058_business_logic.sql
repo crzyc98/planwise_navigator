@@ -206,8 +206,7 @@ multi_year_transition_validation AS (
             -- Leaving during the year is a valid way to lose eligibility,
             -- unless the plan keeps terminated employees eligible
             AND (e1.employment_status = 'active'
-                 OR (e1.match_allow_terminated_new_hires
-                     AND e1.match_allow_experienced_terminations))
+                 OR e1.match_allow_experienced_terminations)
     ) transitions
     WHERE
         -- Employees who gain tenure should not lose eligibility (unless other factors)
