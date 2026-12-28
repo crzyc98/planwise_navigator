@@ -116,12 +116,14 @@ function sum(values: number[]): number {
 /**
  * Years with no one left in the cohort that still have a measured offset, from
  * the previous year's leavers (#1462). They cost $0. The server names the empty
- * years because a missing cost row can also mean the cost is unknown.
+ * years because a missing cost row can also mean the cost is unknown. A cohort
+ * with no one in any year has nothing to show, as in the report.
  */
 export function emptyCohortYears(
   series: Pick<ScenarioForfeitureSeries, 'employer_cost_offsets' | 'empty_cohort_years'>,
 ): Set<number> {
   const empty = new Set(series.empty_cohort_years);
+  if (series.employer_cost_offsets.every(row => empty.has(row.simulation_year))) return new Set();
   return new Set(series.employer_cost_offsets
     .filter(row => row.basis_available && empty.has(row.simulation_year))
     .map(row => row.simulation_year));
@@ -233,7 +235,9 @@ function costTotal(years: SummaryYear[], grandfather: GrandfatherInput | null): 
   return totals;
 }
 
-function setNetTotals(totals: SummaryFigures, years: SummaryYear[], net: NetInput): void {
+function setNetTotals(
+  totals: SummaryFigures, years: SummaryYear[], net: NetInput, hasProjection: boolean,
+): void {
   const measurable = years.filter(year => year.forfeiture_offset !== null);
   const none = 'No year has a measurable forfeiture basis.';
   const offset = measurable.length ? sum(measurable.map(year => year.forfeiture_offset ?? 0)) : null;
@@ -241,6 +245,11 @@ function setNetTotals(totals: SummaryFigures, years: SummaryYear[], net: NetInpu
   if (!net.policyReducesCost) {
     set(totals, 'reallocated_to_participants', measurable.length
       ? sum(measurable.map(year => year.reallocated_to_participants ?? 0)) : null, none);
+  }
+  if (!hasProjection) {
+    // Gross is not a net figure to compare with the anchor's.
+    set(totals, 'net_employer_cost', null, 'No forfeiture projection for this scenario.');
+    return;
   }
   // Years without a measurable offset contribute gross unchanged.
   const gross = totals.employer_cost;
@@ -261,7 +270,10 @@ function scenarioTotals(
     set(totals, 'employer_match', component('total_employer_match'), UNAVAILABLE_YEAR_NOTE);
     set(totals, 'employer_core', component('total_employer_core'), UNAVAILABLE_YEAR_NOTE);
   }
-  if (inputs.net) setNetTotals(totals, years, inputs.net);
+  if (inputs.net) {
+    const hasProjection = (inputs.net.offsets.get(analytics.scenario_id)?.size ?? 0) > 0;
+    setNetTotals(totals, years, inputs.net, hasProjection);
+  }
   return totals;
 }
 

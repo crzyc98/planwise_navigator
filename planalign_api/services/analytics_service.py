@@ -576,8 +576,7 @@ class AnalyticsService:
                     combined_forfeitures = []
                     warnings.append(
                         f"{scenario_name} covers different years from the baseline, "
-                        "so its forfeitures can't be combined and its net cost is "
-                        "not shown."
+                        "so its cost net of forfeitures is not available."
                     )
                 year_rows: List[GrandfatheredCostYear] = []
                 for year in years:

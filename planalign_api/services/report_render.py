@@ -266,6 +266,8 @@ def _summary_table(
         label = scenario_label(report, scenario)
         if differ:
             label += f" ({_scenario_period(scenario)})"
+        elif len(finals) > 1:
+            label += f" (rates for {final.year})"
         row = [label, _money(scenario.total_employer_cost)]
         if report.is_comparison:
             row += _summary_difference(scenario)

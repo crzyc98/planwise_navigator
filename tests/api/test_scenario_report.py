@@ -1394,6 +1394,21 @@ def test_net_cohort_keeps_the_offset_of_a_year_with_no_one_left(env):
     assert "Participation (2026)" in summary.header
 
 
+def test_summary_names_the_rate_year_when_one_cohort_empties_first(env):
+    _empty_new_hire_cohort_in_2027(env)
+    with duckdb.connect(str(_db_path(env, env.baseline))) as conn:
+        conn.execute("INSERT INTO config_irs_limits VALUES (2027, 370000)")
+        _add_2027(conn, "e1")
+    report = _build_with(env, cost_view="net", cohort="new_hires")
+
+    summary = next(t for t in report_tables(report) if t.key == "summary")
+    assert "Participation (final year)" in summary.header
+    assert [row[0] for row in summary.rows] == [
+        "Baseline (anchor) (rates for 2027)",
+        "Richer Match (rates for 2026)",
+    ]
+
+
 def test_a_year_with_an_unknown_cost_is_not_shown_as_free(env):
     """2027 has new hires but no IRS limit, so its cost is missing, not $0."""
     _empty_new_hire_cohort_in_2027(env)
