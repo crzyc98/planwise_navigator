@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, downloadScenarioReport, scenarioReportUrl } from '../services/api';
-import { reportBasisNote, reportRequest } from './reportExport';
+import {
+  EXPORT_NEEDS_CUTOFF,
+  EXPORT_WAITING,
+  exportEffectiveYear,
+  exportHoldReason,
+  reportBasisNote,
+  summaryHasViewCosts,
+  reportRequest,
+} from './reportExport';
 
 const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
 
@@ -85,7 +93,7 @@ describe('reportRequest', () => {
       for (const format of ['pdf', 'pptx'] as const) {
         expect(reportRequest(ids, 'a', format, view)?.options.effectiveYear).toBe(sent);
       }
-      expect(reportBasisNote(view)?.includes('effective 2027')).toBe(sent !== undefined);
+      expect(reportBasisNote(view, 2)?.includes('effective 2027')).toBe(sent !== undefined);
     },
   );
 
@@ -96,6 +104,46 @@ describe('reportRequest', () => {
 
   it('returns null with nothing selected', () => {
     expect(reportRequest([], 'a', 'pdf')).toBeNull();
+  });
+});
+
+describe('exportHoldReason', () => {
+  const idle = { data: null, loading: false };
+  const loaded = { data: {}, loading: false };
+  const pending = { data: null, loading: true };
+  const loads = { comparison: loaded, forfeitures: idle, grandfather: idle };
+  const view = { grandfatherExisting: false, grandfatherCutoffYear: null };
+
+  it('allows exports once everything the view shows has loaded', () => {
+    expect(exportHoldReason(loads, view)).toBeNull();
+    expect(exportHoldReason({ ...loads, forfeitures: loaded }, view)).toBeNull();
+  });
+
+  it.each(['comparison', 'forfeitures', 'grandfather'] as const)('waits while %s is loading', name => {
+    expect(exportHoldReason({ ...loads, [name]: pending }, view)).toBe(EXPORT_WAITING);
+  });
+
+  it('does not hold exports after a failed load', () => {
+    const failed = { comparison: idle, forfeitures: idle, grandfather: idle };
+    expect(exportHoldReason(failed, view)).toBeNull();
+    expect(exportHoldReason(failed, { ...view, grandfatherExisting: true })).toBeNull();
+  });
+
+  it('asks for the hire year when a grandfathered view has none', () => {
+    expect(exportHoldReason(loads, { ...view, grandfatherExisting: true })).toBe(EXPORT_NEEDS_CUTOFF);
+  });
+});
+
+describe('exportEffectiveYear', () => {
+  it('uses the year applied to the figures on the page', () => {
+    expect(exportEffectiveYear(2027, { effective_year: 2027 })).toBe(2027);
+    // On or before the first simulated year the API applies nothing.
+    expect(exportEffectiveYear(2025, { effective_year: null })).toBeNull();
+  });
+
+  it('uses the selected year when the page has no figures', () => {
+    expect(exportEffectiveYear(2027, null)).toBe(2027);
+    expect(exportEffectiveYear(null, null)).toBeNull();
   });
 });
 
@@ -173,11 +221,11 @@ describe('reportBasisNote', () => {
   const base = { cohort: 'all', costView: 'gross', grandfatherExisting: false } as const;
 
   it('says nothing for the default gross all-employees view', () => {
-    expect(reportBasisNote(base)).toBeNull();
+    expect(reportBasisNote(base, 2)).toBeNull();
   });
 
   it('summarizes active Cost Comparison view filters reflected in the report', () => {
-    expect(reportBasisNote({ ...base, cohort: 'new_hires', costView: 'net' })).toBe(
+    expect(reportBasisNote({ ...base, cohort: 'new_hires', costView: 'net' }, 2)).toBe(
       'Report reflects current view (new hires, net of forfeitures in PowerPoint; PDF is gross).',
     );
     expect(
@@ -185,7 +233,24 @@ describe('reportBasisNote', () => {
         ...base,
         cohort: 'baseline',
         grandfatherExisting: true,
-      }),
+      }, 2),
     ).toBe('Report reflects current view (grandfathered existing employees).');
+  });
+
+  it('claims no grandfathering or effective year for a single scenario', () => {
+    expect(reportBasisNote({ ...base, grandfatherExisting: true }, 1)).toBeNull();
+    expect(reportBasisNote({ ...base, effectiveYear: 2027 }, 1)).toBeNull();
+  });
+});
+
+describe('summaryHasViewCosts', () => {
+  it('blocks the workbook when the selected net or grandfathered costs failed to load', () => {
+    expect(summaryHasViewCosts(true, false, false, false)).toBe(false);
+    expect(summaryHasViewCosts(false, false, true, false)).toBe(false);
+  });
+
+  it('allows it for gross costs and for loaded net or grandfathered costs', () => {
+    expect(summaryHasViewCosts(false, false, false, false)).toBe(true);
+    expect(summaryHasViewCosts(true, true, true, true)).toBe(true);
   });
 });

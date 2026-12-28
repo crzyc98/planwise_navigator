@@ -146,6 +146,39 @@ def test_single_scenario_is_allowed(env):
     assert len(response.json()["scenarios"]) == 1
 
 
+@pytest.mark.parametrize(
+    ("cohort", "forfeited"),
+    [(None, 200.0), ("all", 200.0), ("baseline", 200.0), ("new_hires", 0.0)],
+)
+def test_cohort_limits_the_forfeitures(env, cohort, forfeited):
+    """The one termination was hired in 2022, before the first simulated year."""
+    client, workspace, scenarios = env
+    params = {"scenarios": scenarios[0].id, "schedule_type": "graded_5_year"}
+    if cohort:
+        params["cohort"] = cohort
+
+    response = client.get(ENDPOINT.format(workspace_id=workspace.id), params=params)
+
+    assert response.status_code == 200
+    series = response.json()["scenarios"][0]
+    assert series["total_forfeited"] == forfeited
+    # A cohort with no terminations still reports every simulated year.
+    assert [row["simulation_year"] for row in series["years"]] == [2025, 2026]
+
+
+def test_unknown_cohort_is_rejected(env):
+    client, workspace, scenarios = env
+    response = client.get(
+        ENDPOINT.format(workspace_id=workspace.id),
+        params={
+            "scenarios": scenarios[0].id,
+            "schedule_type": "graded_5_year",
+            "cohort": "existing",
+        },
+    )
+    assert response.status_code == 422
+
+
 def test_hours_credit_parameters_are_accepted(env):
     client, workspace, scenarios = env
 

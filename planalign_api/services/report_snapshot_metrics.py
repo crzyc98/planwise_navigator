@@ -28,6 +28,7 @@ from planalign_api.models.report import (
     ReportModelingInputs,
 )
 from planalign_api.models.vesting import VestingScheduleConfig, VestingScheduleType
+from planalign_api.services.cohort import cohort_predicate
 from planalign_api.services.duckdb_access import open_result_database
 from planalign_api.services.employer_cost_service import build_employer_cost_offsets
 from planalign_api.services.vesting_service import (
@@ -68,12 +69,8 @@ class ForfeitureYearOffset:
 
 
 def _cohort_sql(cohort: ReportCohort, first_year: int | None) -> str:
-    """Match ``AnalyticsService._cohort_predicate`` exactly (NULL hire dates excluded)."""
-    if cohort == "all" or first_year is None:
-        return ""
-    if cohort == "new_hires":
-        return f"employee_hire_date >= DATE '{int(first_year)}-01-01'"
-    return f"employee_hire_date < DATE '{int(first_year)}-01-01'"
+    """The shared cohort filter; an empty snapshot has no first year and no filter."""
+    return "" if first_year is None else cohort_predicate(cohort, first_year)
 
 
 def _where_clause(*predicates: str) -> str:
@@ -434,7 +431,8 @@ def apply_offset_rows(
             net_dec = Decimal(str(gross)) - (
                 item.offset_amount if reduces else Decimal("0")
             )
-            net_amt = float(max(Decimal("0"), net_dec))
+            # Not floored at $0: the page, workbook and CLI show the same figure.
+            net_amt = float(net_dec)
         result[item.simulation_year] = ForfeitureYearOffset(
             year=item.simulation_year,
             forfeiture_offset=offset_amt,

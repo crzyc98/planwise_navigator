@@ -6,7 +6,7 @@
  * the runs (so the exports match the page); this module holds the page rules.
  * `null` means the first simulation year: the page is exactly as it was.
  */
-import type { DCPlanAnalytics } from '../services/api';
+import { ApiError, type DCPlanAnalytics } from '../services/api';
 
 export const GRANDFATHER_BLOCKED =
   "Grandfathering can't be combined with a later effective year yet. Set the effective year back to the first year to use it.";
@@ -38,6 +38,11 @@ export function effectiveYearOptions(firstYear: number | undefined, years: numbe
 /** A stored year, or null (the first year) for anything else. */
 export function restoreEffectiveYear(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) ? value : null;
+}
+
+/** The API can't use the requested year for these runs, so the page falls back to the first. */
+export function effectiveYearRejected(requested: number | null, error: unknown): boolean {
+  return requested !== null && error instanceof ApiError && error.status === 400;
 }
 
 /** Years a combined series can't show because the supplying run has no result. */

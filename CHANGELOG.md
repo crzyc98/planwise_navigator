@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Auto-enrollment with scope New Hires Only now reaches employees hired below the plan's minimum age, in the year the simulation first counts them as eligible (#1464). Before, someone who joined at 20 a plan with a minimum age of 21 (the default) and immediate entry was never auto-enrolled. **Saved New Hires Only scenarios can show higher participation and match cost when rerun** if anyone hired on or after the cutoff reaches the minimum age after the first simulated year. This includes census employees and acquired members, and census employees in plans with monthly, quarterly, semi-annual or annual entry whose simulated age reaches the minimum a year or more after their birth date does. Scenarios where nobody is below the minimum age in the simulation, or with scope All Eligible Employees, are unchanged.
+- Cost Comparison and its reports no longer show employer cost on the wrong basis (#1462):
+  - Net of forfeitures for New hires or Existing now subtracts only that group's forfeitures. Before, the page subtracted the whole plan's, so net cost was too low. The PowerPoint already used the right group, but it no longer raises a net cost below $0 to $0, so it matches the page.
+  - A report requested with grandfathering now fails with a message if those costs can't be calculated. Before, it could show ungrandfathered costs labeled "Grandfathered".
+  - Export buttons wait until the page finishes updating, so an export always uses the effective year and other settings shown.
+  - The report API returns a 400 for an effective year after the last simulated year. A report no longer mentions an effective year that changes nothing.
+  - Reports with a later effective year now use the same years as the page and carry its warning that the figures are an approximation. Reports also say when net or grandfathered costs could not be calculated, instead of leaving them blank without a reason.
+- A plan design with a tenure-graded match band that has no tiers now fails when the config loads, with a message naming the band (for example "0-2 years") (#1440). Before, the run started and then stopped partway once a match-eligible employee fell in that range. **Saved configs with such a band now fail at load**, even if nobody falls in the range or the design uses another match family; add a tier to the band, or remove the band if the design does not use it.
 
 ## [4.1.0] - 2026-12-28
 
