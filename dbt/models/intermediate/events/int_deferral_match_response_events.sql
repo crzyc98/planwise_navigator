@@ -19,7 +19,8 @@
 
 {# Match configuration #}
 {% set employer_match_status = var('employer_match_status', 'deferral_based') %}
-{% set match_run_disabled = employer_match_status == 'none' %}
+{# No match is paid for the run, so there is no match rate to respond to (#1430, #1432). #}
+{% set match_run_disabled = employer_match_status == 'none' or not var('employer_match_enabled', true) %}
 {# Pre-computed match-maximizing rate from Python export (avoids Jinja scoping issues).
    Feature 102: reads the always-on `employer_match_max_deferral_rate` ceiling directly
    (the former `deferral_match_response_match_max_rate` alias was a redundant copy of it). #}
@@ -215,6 +216,8 @@ eligible_employees AS (
         {# Points = FLOOR(age) + FLOOR(tenure). Points tiers key on min_points, so use
            the points-aware macro (get_tiered_match_max_deferral expects min_years). #}
         ({{ get_points_based_max_deferral('FLOOR(w.current_age) + FLOOR(w.current_tenure)', points_match_tiers, 0.06) }})::DECIMAL(5,4) AS match_max_rate,
+        {% elif employer_match_status == 'tenure_graded' %}
+        ({{ tenure_graded_match_ceiling('FLOOR(w.current_tenure)', var('tenure_graded_bands', [])) }})::DECIMAL(5,4) AS match_max_rate,
         {% else %}
         0.06::DECIMAL(5,4) AS match_max_rate,
         {% endif %}
@@ -325,6 +328,8 @@ downward_response_candidates AS (
         END AS raw_new_rate
     FROM eligible_employees e
     WHERE e.current_deferral_rate > e.match_max_rate
+      -- 0 means no match band covers the employee: nothing to respond to (#1432)
+      AND e.match_max_rate > 0
       AND e.hash_value_down < {{ downward_participation }}
 ),
 

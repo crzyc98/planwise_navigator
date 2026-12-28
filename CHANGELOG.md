@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Employees are now drawn toward the match cap that applies to them (#1432). **Three kinds of saved scenarios can show different deferral rates and match cost when rerun**: with several plan designs, voluntary enrollees in a design whose match stops below the run-wide match were drawn to the run-wide cap, and now go to their own design's cap; with a single tenure-graded match (including older tenure-based configs), match-response events aimed at 6%, and now aim at the cap of the employee's tenure band; and with the match switched off by `match_enabled: false`, employees were still drawn toward a match that is not paid, and no longer are. Other runs are unchanged.
+- The reason recorded for match eligibility now always agrees with the eligibility flag (#1432). Before, with contract checks off, an employee with no hire date could be not eligible with the reason `eligible`. The consistency checks also no longer reject terminated employees excluded while `require_active_at_year_end` is false.
+
 ## [4.1.0] - 2026-12-28
 
 ### Added

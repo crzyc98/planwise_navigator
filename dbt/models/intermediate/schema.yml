@@ -308,7 +308,8 @@ models:
           name: "e058_active_eoy_requirement_consistency"
           arguments:
             expression: >
-              (match_eligibility_reason = 'inactive_eoy' AND match_requires_active_eoy = true AND employment_status != 'active') OR
+              (match_eligibility_reason = 'inactive_eoy' AND employment_status != 'active' AND
+               (match_requires_active_eoy OR NOT match_allow_terminated_new_hires OR NOT match_allow_experienced_terminations)) OR
               (match_eligibility_reason != 'inactive_eoy')
           config:
             severity: error

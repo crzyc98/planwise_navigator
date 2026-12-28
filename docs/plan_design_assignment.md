@@ -117,15 +117,17 @@ default to `0.0` (and core integration is off for that design).
   `design_excluded` in `core_eligibility_reason` / `match_eligibility_reason`,
   and `$0` contribution — never as eligible at 0%.
 - **No match means no match magnet or match response:** employees in a
-  `match.family: none` design (or under a run-wide `match_status: none`) have a
-  voluntary match-magnet ceiling of `0` (magnet inactive in both directions) and
-  generate no `deferral_match_response` events (neither upward nor downward).
+  `match.family: none` design (or in any run with a run-wide
+  `match_status: none` or `dc_plan.match_enabled: false`) have a voluntary
+  match-magnet ceiling of `0` (magnet inactive in both directions) and generate
+  no `deferral_match_response` events (neither upward nor downward).
   They keep deferring and keep any employer core contribution they qualify for.
-- **The older off switches are unchanged.** `dc_plan.core_enabled: false`,
+- **Each design has its own match ceiling:** the match magnet and match response
+  target the top of the match tiers in the employee's own design (for a banded
+  match, in the employee's band), even when the run-wide match goes higher.
+- **The older off switches keep the eligibility flags.** `dc_plan.core_enabled: false`,
   `employer_core_contribution.enabled: false` and `dc_plan.match_enabled: false`
-  still pay nothing to every design, but behave as they always have: the
-  eligibility flags and reasons are not changed, and with the match switched
-  off this way the match magnet and match-response events still run.
+  pay nothing to every design without changing the eligibility flags and reasons.
 
 Employee-level `fct_yearly_events` and `fct_workforce_snapshot` facts expose the
 assigned design ID. Review contributions and participation by this ID when
@@ -195,7 +197,9 @@ employer_match:
      earlier than `hired_on_or_after`)
   4. Annual eligibility rules (`backward_compatibility_simple_rule` when
      `employer_match.apply_eligibility` is `false`, or `insufficient_hours`,
-     `insufficient_tenure`, `inactive_eoy`, and finally `eligible`).
+     `insufficient_tenure`, `inactive_eoy`, and finally `eligible`). An employee
+     with no hire date who is not eligible and fits none of these is recorded as
+     `missing_hire_date`, even without a cutoff.
 - **Edge cases and warnings:** a census with missing hire dates stops at staging
   by default. With `setup.enforce_contracts: false`, a missing hire date fails
   closed (`eligible_for_core = FALSE` / `eligible_for_match = FALSE`, reason
