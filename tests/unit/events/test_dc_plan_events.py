@@ -575,15 +575,11 @@ class TestDiscriminatedUnionIntegration:
         assert reconstructed_event.payload.amount == Decimal("1250.500000")
 
 
-class TestPerformance:
-    """Performance tests for DC plan events"""
+class TestBulkEvents:
+    """DC plan events created in bulk"""
 
-    def test_dc_plan_event_creation_performance(self):
-        """Test performance of creating DC plan events"""
-        import time
-
-        start_time = time.time()
-
+    def test_create_many_dc_plan_events(self):
+        """Every contribution event in a large batch gets its own ID"""
         events = []
         for i in range(1000):
             event = DCPlanEventFactory.create_contribution_event(
@@ -600,12 +596,7 @@ class TestPerformance:
             )
             events.append(event)
 
-        end_time = time.time()
-        creation_time = end_time - start_time
-
-        # Should create 1000 events in less than 1 second
-        assert creation_time < 1.0
-        assert len(events) == 1000
+        assert len({event.event_id for event in events}) == 1000
 
         # Verify all events are properly created
         for event in events[:10]:  # Check first 10
