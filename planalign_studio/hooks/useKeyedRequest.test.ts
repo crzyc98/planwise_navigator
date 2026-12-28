@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { markStale, requestKey, requestState, startRequest, type Settled } from './useKeyedRequest';
+import { markStale, settledFor, requestKey, requestState, startRequest, type Settled } from './useKeyedRequest';
 
 type Params = { year: number };
 
@@ -102,5 +102,14 @@ describe('requestState', () => {
   it('is idle without parameters', () => {
     expect(requestState(requestKey(null), settled))
       .toEqual({ data: null, latest: null, loading: false, error: null });
+  });
+});
+
+describe('settledFor', () => {
+  it('forgets the last response once nothing is selected', () => {
+    const settled = { key: 'a', data: 1, error: null };
+    expect(settledFor('b', settled)).toBe(settled);
+    expect(settledFor(null, settled)).toBeNull();
+    expect(requestState('b', settledFor(null, settled)).latest).toBeNull();
   });
 });

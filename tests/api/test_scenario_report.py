@@ -1313,3 +1313,16 @@ def test_unreadable_forfeitures_are_reported(env, monkeypatch):
     report = _build_with(env, cost_view="net")
 
     assert [w.code for w in report.warnings].count("forfeitures_unavailable") == 2
+
+
+def test_scenario_with_an_empty_cohort_shows_the_anchors_early_years(env):
+    _hire_in_first_year(env, env.baseline, "2025, 2026")
+    anchor_only = _build_with(env, cohort="new_hires")
+    assert not anchor_only.scenarios[1].available
+
+    report = _build_with(env, cohort="new_hires", effective_year=2026)
+    scenario = report.scenarios[1]
+    assert scenario.available
+    assert [y.year for y in scenario.years] == [2025]
+    assert scenario.total_employer_cost == report.anchor.years[0].employer_cost
+    assert scenario.scenario_id in {p.scenario_id for p in report.provenance}

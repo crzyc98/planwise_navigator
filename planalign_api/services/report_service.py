@@ -378,6 +378,8 @@ def _scenario_section(
     if summary is None or not summary.contribution_by_year:
         empty_cohort = summary is not None and cohort != "all"
         section.missing_reason = _EMPTY_COHORT if empty_cohort else _UNREADABLE
+        if empty_cohort:
+            _append_provenance(report, workspace_id, scenario, resolved, current_config)
         return section
     headcount_comp = (
         read_year_headcount_comp(resolved.path, cohort=cohort)
@@ -781,9 +783,13 @@ def _apply_effective_year(
         return False
     anchor = report.anchor
     for scenario in report.scenarios:
-        if scenario.is_anchor or not scenario.available:
+        empty_cohort = scenario.missing_reason == _EMPTY_COHORT
+        if scenario.is_anchor or not (scenario.available or empty_cohort):
             continue
         scenario.years = _combined_years(anchor, scenario, effective_year, simulated)
+        if scenario.years:
+            # The anchor's early years give an empty cohort figures to show.
+            scenario.missing_reason = None
         _recompute_scenario_totals(scenario)
     return True
 

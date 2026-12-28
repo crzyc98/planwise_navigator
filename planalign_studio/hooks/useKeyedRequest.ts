@@ -41,6 +41,11 @@ export function markStale<T>(settled: Settled<T> | null): Settled<T> | null {
   return settled && { ...settled, key: '' };
 }
 
+/** With no parameters there is nothing to show, now or as `latest` later. */
+export function settledFor<T>(key: string | null, settled: Settled<T> | null): Settled<T> | null {
+  return key === null ? null : settled;
+}
+
 /**
  * Sends the request described by `key` and returns a function that drops it.
  * A dropped request reports nothing, so a slow response can't replace a newer one.
@@ -80,6 +85,7 @@ export function useKeyedRequest<P, T>(
   const key = requestKey(params, attempt);
 
   useEffect(() => {
+    setSettled(previous => settledFor(key, previous));
     if (key === null || paused) return;
     const drop = startRequest(key, fetcher, setSettled, recover);
     return () => {
