@@ -2,6 +2,9 @@
 
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -71,7 +74,8 @@ def test_full_run_needs_no_diff(
 def test_workflow_gate_observes_every_job() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     jobs = workflow["jobs"]
-    assert set(jobs["ci-gate"]["needs"]) == set(jobs) - {"ci-gate", "main-alert"}
+    after_gate = {"ci-gate", "main-alert", "main-recovered"}
+    assert set(jobs["ci-gate"]["needs"]) == set(jobs) - after_gate
     assert jobs["ci-gate"]["if"] == "always()"
     for name in policy.SIMULATION_JOBS:
         assert jobs[name]["if"] == "needs.ci-scope.outputs.simulation == 'true'"
@@ -115,6 +119,85 @@ def test_a_failed_run_on_main_opens_an_issue() -> None:
     assert "github.ref == 'refs/heads/main'" in alert["if"]
     assert "needs.ci-gate.result == 'failure'" in alert["if"]
     assert alert["permissions"] == {"issues": "write"}
+
+
+def test_a_passing_run_on_main_closes_the_issue() -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    alert = workflow["jobs"]["main-alert"]
+    recovered = workflow["jobs"]["main-recovered"]
+    assert recovered["needs"] == ["ci-gate"]
+    assert recovered["if"] == alert["if"].replace("'failure'", "'success'")
+    assert recovered["permissions"] == {"issues": "write"}
+    # GitHub cancels a queued job in a shared group, which would lose a failure.
+    assert "concurrency" not in alert and "concurrency" not in recovered
+    assert 'gh issue reopen "$open"' in alert["steps"][0]["run"]
+
+
+GH_STUB = """#!/bin/bash
+echo "$1 $2 $3" >> "$STUB/calls"
+while [ $# -gt 1 ]; do
+  [ "$1" = --jq ] && jq -r "$2" "$STUB/$kind.json"
+  [ "$1" = issue ] && kind=$2
+  shift
+done
+[ "$kind" = close ] && [ -f "$STUB/after_close.json" ] && cp "$STUB/after_close.json" "$STUB/view.json"
+exit 0
+"""
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq")
+@pytest.mark.parametrize(
+    "title, run_id, late_failure, changes",
+    [
+        ("CI failed on main", 300, None, ["issue close 7"]),
+        # A rerun keeps its ID.
+        ("CI failed on main", 200, None, ["issue close 7"]),
+        # Run 200 failed after this one started.
+        ("CI failed on main", 150, None, []),
+        # Run 400 logs its failure just before the close.
+        ("CI failed on main", 300, 400, ["issue close 7", "issue reopen 7"]),
+        ("Something else", 300, None, []),
+    ],
+)
+def test_only_a_run_newer_than_every_failure_closes_the_issue(
+    tmp_path: Path,
+    title: str,
+    run_id: int,
+    late_failure: int | None,
+    changes: list[str],
+) -> None:
+    def comment(login: str, body: str) -> dict:
+        return {"author": {"login": login}, "body": body}
+
+    url = "https://github.com/o/r/actions/runs"
+    issue = {
+        "body": f"CI failed on main: {url}/100",
+        "comments": [
+            comment("github-actions", f"Failed again: {url}/200"),
+            comment("someone", f"Failed again: {url}/999"),
+            comment("github-actions", f"CI passed on main: {url}/998"),
+        ],
+    }
+    (tmp_path / "list.json").write_text(json.dumps([{"number": 7, "title": title}]))
+    (tmp_path / "view.json").write_text(json.dumps(issue))
+    if late_failure:
+        issue["comments"].append(
+            comment("github-actions", f"Failed again: {url}/{late_failure}")
+        )
+        (tmp_path / "after_close.json").write_text(json.dumps(issue))
+    (tmp_path / "gh").write_text(GH_STUB)
+    (tmp_path / "gh").chmod(0o755)
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    script = workflow["jobs"]["main-recovered"]["steps"][0]["run"]
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "STUB": str(tmp_path),
+        "RUN_URL": f"{url}/{run_id}",
+        "GITHUB_RUN_ID": str(run_id),
+    }
+    subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert [call for call in calls if call.split()[1] in {"close", "reopen"}] == changes
 
 
 def test_pr_review_waits_for_subagents_and_must_post() -> None:
