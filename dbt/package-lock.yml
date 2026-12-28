@@ -1,12 +1,11 @@
 packages:
-  - package: dbt-labs/dbt_utils
+  - name: dbt_utils
+    package: dbt-labs/dbt_utils
     version: 1.1.1
-  - package: calogica/dbt_expectations
-    version: 0.10.1
-  - package: EqualExperts/dbt_unit_testing
+  - name: dbt_unit_testing
+    package: EqualExperts/dbt_unit_testing
     version: 0.4.0
-  - package: dbt-labs/audit_helper
+  - name: audit_helper
+    package: dbt-labs/audit_helper
     version: 0.9.0
-  - package: calogica/dbt_date
-    version: 0.10.1
-sha1_hash: 53735fec3dc328aad5c662799c1ec095b111e45d
+sha1_hash: cba6621581551e923b1736f87180028ac9ff9581
