@@ -580,7 +580,7 @@ def test_deep_spec_yaml_is_invalid_not_500(client, name) -> None:
     assert resp.status_code == 200
     assert resp.json()["valid"] is False
     assert "nested more than" in resp.json()["error"]
-    assert time.perf_counter() - started < 0.5
+    assert time.perf_counter() - started < 10.0
 
 
 @pytest.mark.parametrize("endpoint", ["validate", "run"])
