@@ -139,6 +139,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calibration/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Calibration Runs
+         * @description List a workspace's retained calibration runs, newest first.
+         */
+        get: operations["list_calibration_runs_api_calibration_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/calibration/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -4214,6 +4234,8 @@ export interface components {
         CalibrationApplyRequest: {
             best_params: components["schemas"]["CalibrationParameterSet"];
             context: components["schemas"]["CalibrationContext-Input"];
+            /** Run Id */
+            run_id?: string | null;
             /** Target Comp Growth Pct */
             target_comp_growth_pct: number;
         };
@@ -4283,6 +4305,8 @@ export interface components {
          * @description Status/result record for a background calibration job.
          */
         CalibrationJob: {
+            /** Applied At */
+            applied_at: string | null;
             /** Completed At */
             completed_at: string | null;
             context: components["schemas"]["CalibrationContext-Output"] | null;
@@ -4305,6 +4329,7 @@ export interface components {
             results: components["schemas"]["PerYearCompensationResult"][] | null;
             /** Run Id */
             run_id: string;
+            settings: components["schemas"]["AutoCalibrationSettings"] | null;
             /**
              * Status
              * @enum {string}
@@ -4374,6 +4399,48 @@ export interface components {
              * @description Target workspace whose base or scenario config (census, termination rates) is calibrated so the calibrated levers transfer to a full simulation of it.
              */
             workspace_id: string;
+        };
+        /**
+         * CalibrationRunSummary
+         * @description One row of the recent-runs list, without per-year results or iterations.
+         */
+        CalibrationRunSummary: {
+            /** Applied At */
+            applied_at: string | null;
+            /** Completed At */
+            completed_at: string | null;
+            context: components["schemas"]["CalibrationContext-Output"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "run" | "optimize";
+            /** Matches Current */
+            matches_current: boolean | null;
+            /** Max Abs Error Pct */
+            max_abs_error_pct: number | null;
+            /** Outcome Status */
+            outcome_status: ("converged" | "best_achievable" | "not_converged" | "infeasible") | null;
+            /** Run Id */
+            run_id: string;
+            /** Search Mode */
+            search_mode: ("levers" | "new_hire_scale" | "horizon") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "completed" | "failed" | "cancelled";
+            /** Target Comp Growth */
+            target_comp_growth: number | null;
+            /** Target Workforce Growth */
+            target_workforce_growth: number | null;
         };
         /**
          * CalibrationStartResponse
@@ -13103,6 +13170,44 @@ export interface operations {
             /** @description Validation Error */
             422: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_calibration_runs_api_calibration_runs_get: {
+        parameters: {
+            query: {
+                workspace_id: string;
+                scenario_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "X-PlanAlign-Active-Run-Id"?: string;
+                    "X-PlanAlign-Result-Run-Id"?: string;
+                    "X-PlanAlign-Run-Warning"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrationRunSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    "X-PlanAlign-Active-Run-Id"?: string;
+                    "X-PlanAlign-Result-Run-Id"?: string;
+                    "X-PlanAlign-Run-Warning"?: string;
                     [name: string]: unknown;
                 };
                 content: {

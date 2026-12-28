@@ -2657,6 +2657,17 @@
           "context": {
             "$ref": "#/components/schemas/CalibrationContext-Input"
           },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
           "target_comp_growth_pct": {
             "maximum": 100.0,
             "minimum": -100.0,
@@ -2839,6 +2850,18 @@
       "CalibrationJob": {
         "description": "Status/result record for a background calibration job.",
         "properties": {
+          "applied_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
           "completed_at": {
             "anyOf": [
               {
@@ -2924,6 +2947,16 @@
             "title": "Run Id",
             "type": "string"
           },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutoCalibrationSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "enum": [
               "queued",
@@ -2945,6 +2978,8 @@
           "results",
           "outcome",
           "context",
+          "settings",
+          "applied_at",
           "error",
           "error_status"
         ],
@@ -3170,6 +3205,179 @@
           "workspace_id"
         ],
         "title": "CalibrationRunRequest",
+        "type": "object"
+      },
+      "CalibrationRunSummary": {
+        "description": "One row of the recent-runs list, without per-year results or iterations.",
+        "properties": {
+          "applied_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalibrationContext-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "kind": {
+            "enum": [
+              "run",
+              "optimize"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "matches_current": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matches Current"
+          },
+          "max_abs_error_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Abs Error Pct"
+          },
+          "outcome_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "converged",
+                  "best_achievable",
+                  "not_converged",
+                  "infeasible"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Status"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "search_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "levers",
+                  "new_hire_scale",
+                  "horizon"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Mode"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_comp_growth": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Comp Growth"
+          },
+          "target_workforce_growth": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Workforce Growth"
+          }
+        },
+        "required": [
+          "run_id",
+          "kind",
+          "status",
+          "created_at",
+          "completed_at",
+          "context",
+          "search_mode",
+          "target_workforce_growth",
+          "target_comp_growth",
+          "outcome_status",
+          "max_abs_error_pct",
+          "error",
+          "applied_at",
+          "matches_current"
+        ],
+        "title": "CalibrationRunSummary",
         "type": "object"
       },
       "CalibrationStartResponse": {
@@ -22672,6 +22880,103 @@
           }
         },
         "summary": "Run Calibration",
+        "tags": [
+          "Calibration"
+        ]
+      }
+    },
+    "/api/calibration/runs": {
+      "get": {
+        "description": "List a workspace's retained calibration runs, newest first.",
+        "operationId": "list_calibration_runs_api_calibration_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scenario_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scenario Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CalibrationRunSummary"
+                  },
+                  "title": "Response List Calibration Runs Api Calibration Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PlanAlign-Active-Run-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-PlanAlign-Result-Run-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-PlanAlign-Run-Warning": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error",
+            "headers": {
+              "X-PlanAlign-Active-Run-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-PlanAlign-Result-Run-Id": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-PlanAlign-Run-Warning": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List Calibration Runs",
         "tags": [
           "Calibration"
         ]

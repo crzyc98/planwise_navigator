@@ -2273,12 +2273,32 @@ export type CalibrationStartResponse = Schemas['CalibrationStartResponse'];
 /** Background calibration job record (issue #380). */
 export type CalibrationJob = Schemas['CalibrationJob'];
 
-export async function getCalibrationRun(runId: string): Promise<CalibrationJob> {
+/** One row of the recent-calibrations list, without per-year results. */
+export type CalibrationRunSummary = Schemas['CalibrationRunSummary'];
+
+const calibrationReadSignal = (signal?: AbortSignal): AbortSignal =>
+  AbortSignal.any([AbortSignal.timeout(30000), ...(signal ? [signal] : [])]);
+
+export async function getCalibrationRun(runId: string, signal?: AbortSignal): Promise<CalibrationJob> {
   const response = await fetchWithAuth(`${API_BASE}/api/calibration/runs/${encodeURIComponent(runId)}`, {
     cache: 'no-store',
-    signal: AbortSignal.timeout(30000),
+    signal: calibrationReadSignal(signal),
   });
   return handleResponse<CalibrationJob>(response);
+}
+
+/** Calibrations the server still keeps for a scenario, newest first (issue #1450). */
+export async function listCalibrationRuns(
+  workspaceId: string,
+  scenarioId: string,
+  signal?: AbortSignal,
+): Promise<CalibrationRunSummary[]> {
+  const query = new URLSearchParams({ workspace_id: workspaceId, scenario_id: scenarioId });
+  const response = await fetchWithAuth(`${API_BASE}/api/calibration/runs?${query}`, {
+    cache: 'no-store',
+    signal: calibrationReadSignal(signal),
+  });
+  return handleResponse<CalibrationRunSummary[]>(response);
 }
 
 export async function cancelCalibrationRun(runId: string): Promise<CalibrationJob> {
@@ -2306,15 +2326,35 @@ export class CalibrationCancelled extends ApiError {
   }
 }
 
-/** Poll a calibration job until it reaches a terminal state. */
-async function awaitCalibrationJob(runId: string): Promise<CalibrationJob> {
+/** Wait for the next poll; rejects at once if the caller stops waiting. */
+function nextCalibrationPoll(signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, CALIBRATION_POLL_MS);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+}
+
+/**
+ * Poll a calibration job until it reaches a terminal state. Aborting stops the
+ * polling and rejects with the abort reason; the server keeps running the job.
+ */
+async function awaitCalibrationJob(runId: string, signal?: AbortSignal): Promise<CalibrationJob> {
   let failures = 0;
   for (;;) {
+    signal?.throwIfAborted();
     let job: CalibrationJob;
     try {
-      job = await getCalibrationRun(runId);
+      job = await getCalibrationRun(runId, signal);
       failures = 0;
     } catch (error) {
+      signal?.throwIfAborted();
       const retryable = !(error instanceof ApiError)
         || error.status >= 500 || error.status === 429;
       if (!retryable) {
@@ -2327,9 +2367,10 @@ async function awaitCalibrationJob(runId: string): Promise<CalibrationJob> {
       if (++failures >= 5) {
         throw new CalibrationStatusUnavailable(runId, error);
       }
-      await new Promise(resolve => setTimeout(resolve, CALIBRATION_POLL_MS));
+      await nextCalibrationPoll(signal);
       continue;
     }
+    signal?.throwIfAborted();
     if (job.status === 'completed') return job;
     if (job.status === 'cancelled') throw new CalibrationCancelled();
     if (job.status === 'failed') {
@@ -2339,7 +2380,7 @@ async function awaitCalibrationJob(runId: string): Promise<CalibrationJob> {
         job.error ?? undefined
       );
     }
-    await new Promise((resolve) => setTimeout(resolve, CALIBRATION_POLL_MS));
+    await nextCalibrationPoll(signal);
   }
 }
 
@@ -2365,11 +2406,13 @@ export async function runCalibration(
  * Auto-calibrate: search until every annual YoY avg-comp result is within the
  * requested tolerance (workforce growth is set directly — it is deterministic).
  * Runs several fast comp-only builds (a few minutes); enqueued as a
- * background job and polled to completion (issue #380).
+ * background job and polled to completion (issue #380). `signal` never aborts
+ * the POST, which may already have started a job; it only stops the polling.
  */
 export async function optimizeCalibration(
   request: AutoCalibrationRequest,
-  onStarted?: (runId: string) => void
+  onStarted?: (runId: string) => void,
+  signal?: AbortSignal
 ): Promise<AutoCalibrationResponse> {
   const response = await fetchWithAuth(`${API_BASE}/api/calibration/optimize`, {
     method: 'POST',
@@ -2377,13 +2420,17 @@ export async function optimizeCalibration(
     body: JSON.stringify(request),
   });
   const started = await handleResponse<CalibrationStartResponse>(response);
+  signal?.throwIfAborted();
   onStarted?.(started.run_id);
-  return retrieveCalibrationResult(started.run_id);
+  return retrieveCalibrationResult(started.run_id, signal);
 }
 
 /** Retrieve an existing optimization without submitting another simulation. */
-export async function retrieveCalibrationResult(runId: string): Promise<AutoCalibrationResponse> {
-  const job = await awaitCalibrationJob(runId);
+export async function retrieveCalibrationResult(
+  runId: string,
+  signal?: AbortSignal
+): Promise<AutoCalibrationResponse> {
+  const job = await awaitCalibrationJob(runId, signal);
   if (!job.outcome) {
     throw new ApiError(500, 'Calibration failed', 'Job completed without an outcome');
   }
@@ -2401,6 +2448,7 @@ export type CalibrationApplyResult = Schemas['CalibrationApplyResult'];
 export async function applyCalibrationCandidate(
   context: CalibrationContext,
   outcome: AutoCalibrationOutcome,
+  runId: string,
 ): Promise<CalibrationApplyResult> {
   const response = await fetchWithAuth(`${API_BASE}/api/calibration/apply`, {
     method: 'POST',
@@ -2409,6 +2457,7 @@ export async function applyCalibrationCandidate(
       context,
       best_params: outcome.best_params,
       target_comp_growth_pct: outcome.target_comp_growth_pct,
+      run_id: runId,
     }),
   });
   return handleResponse<CalibrationApplyResult>(response);
