@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-28
+
 ### Added
 
 - Studio's Calibration page now lists recent calibration runs, reconnects to a running calibration after a reload, and lets you reopen a finished one and apply it without running it again (#1450). Each run shows whether it was applied and whether the settings or census changed since.
