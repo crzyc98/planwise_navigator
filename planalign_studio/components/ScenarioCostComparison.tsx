@@ -66,7 +66,7 @@ import {
   comparisonRequest, fetchComparison, fetchForfeitures, fetchGrandfatheredCost,
   forfeitureRequest, grandfatherRequest, type ComparisonRequest, type CostSelections,
 } from './costRequests';
-import { exportEffectiveYear, exportHoldReason, reportBasisNote, reportRequest } from './reportExport';
+import { exportEffectiveYear, exportHoldReason, reportBasisNote, reportRequest, summaryHasViewCosts } from './reportExport';
 import { CompensationMatrixTable, CostMatrixTable } from './CostSummaryTables';
 import {
   listScenarios,
@@ -987,7 +987,8 @@ export default function ScenarioCostComparison() {
   }, [activeWorkspace?.id, selectedScenarioIds, anchorScenarioId, reportView, exportHold]);
 
   /** The workbook carries exactly the figures on screen, so wait for them to load. */
-  const summaryReady = exportHold === null && costSummary.length > 0;
+  const summaryReady = exportHold === null && costSummary.length > 0
+    && summaryHasViewCosts(costView === 'net', netActive, grandfatherExisting, grandfatherData !== null);
 
   const handleSummaryExport = useCallback(async () => {
     if (!activeWorkspace?.id || !summaryReady) return;

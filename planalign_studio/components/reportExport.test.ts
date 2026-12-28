@@ -7,6 +7,7 @@ import {
   exportEffectiveYear,
   exportHoldReason,
   reportBasisNote,
+  summaryHasViewCosts,
   reportRequest,
 } from './reportExport';
 
@@ -239,5 +240,17 @@ describe('reportBasisNote', () => {
   it('claims no grandfathering or effective year for a single scenario', () => {
     expect(reportBasisNote({ ...base, grandfatherExisting: true }, 1)).toBeNull();
     expect(reportBasisNote({ ...base, effectiveYear: 2027 }, 1)).toBeNull();
+  });
+});
+
+describe('summaryHasViewCosts', () => {
+  it('blocks the workbook when the selected net or grandfathered costs failed to load', () => {
+    expect(summaryHasViewCosts(true, false, false, false)).toBe(false);
+    expect(summaryHasViewCosts(false, false, true, false)).toBe(false);
+  });
+
+  it('allows it for gross costs and for loaded net or grandfathered costs', () => {
+    expect(summaryHasViewCosts(false, false, false, false)).toBe(true);
+    expect(summaryHasViewCosts(true, true, true, true)).toBe(true);
   });
 });

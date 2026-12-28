@@ -50,7 +50,10 @@ from planalign_api.services.database_path_resolver import (
     is_selected_result,
 )
 from planalign_api.services.duckdb_access import open_result_database
-from planalign_api.services.effective_year import effective_year_applies
+from planalign_api.services.effective_year import (
+    effective_year_applies,
+    history_warnings,
+)
 from planalign_api.services.report_design import (
     describe_plan_design,
     describe_plan_design_summary,
@@ -126,6 +129,7 @@ _MISSING_REASONS = {
     "completed": "Its result database is missing.",
 }
 _UNREADABLE = "Its results could not be read."
+_EMPTY_COHORT = "It has no employees in this group."
 _TRUST_MESSAGES = {
     "mixed_generation": "the result mixes configuration or seed generations.",
     "current_config_mismatch": "the current configuration differs from the one this result ran with.",
@@ -372,7 +376,8 @@ def _scenario_section(
         artifacts.effective_configs[scenario.id] = effective_cfg
     summary = _read_figures(storage, workspace_id, scenario, resolved, cohort)
     if summary is None or not summary.contribution_by_year:
-        section.missing_reason = _UNREADABLE
+        empty_cohort = summary is not None and cohort != "all"
+        section.missing_reason = _EMPTY_COHORT if empty_cohort else _UNREADABLE
         return section
     headcount_comp = (
         read_year_headcount_comp(resolved.path, cohort=cohort)
@@ -521,7 +526,29 @@ def _apply_view_transforms(
     elif opts.cost_view == "net":
         _apply_forfeitures(report, resolved_paths, opts)
     if opts.effective_year is not None:
-        _apply_effective_year(report, resolved_paths, opts.effective_year)
+        if _apply_effective_year(report, resolved_paths, opts.effective_year):
+            _add_history_warnings(report, storage, workspace_id, opts.effective_year)
+
+
+def _add_history_warnings(
+    report: ScenarioReport,
+    storage: WorkspaceStorage,
+    workspace_id: str,
+    effective_year: int,
+) -> None:
+    """The page's note that combined figures can be an approximation."""
+    names = {s.scenario_id: s.name for s in report.scenarios if s.available}
+    names[report.anchor.scenario_id] = report.anchor.name
+    for message in history_warnings(
+        create_api_database_path_resolver(storage),
+        workspace_id,
+        report.anchor.scenario_id,
+        names,
+        effective_year,
+    ):
+        report.warnings.append(
+            ReportWarning(code="effective_year_history", message=message)
+        )
 
 
 def _apply_grandfathering(
@@ -707,12 +734,13 @@ def _simulated_years(database_path: Path) -> set[int]:
     return {int(year) for (year,) in rows}
 
 
-def _effective_year_changes_report(
+def _years_to_combine(
     report: ScenarioReport, resolved_paths: dict[str, Path], effective_year: int
-) -> bool:
-    """Same limits as the Cost Comparison page and its workforce export.
+) -> dict[str, set[int]] | None:
+    """Each run's simulated years, or None when the effective year changes nothing.
 
-    False on or before the anchor's first simulated year, and for a single
+    Same limits as the Cost Comparison page and its workforce export. Nothing
+    changes on or before the anchor's first simulated year, nor for a single
     scenario, which has no other design to take effect later.
     """
     anchor = report.anchor
@@ -730,41 +758,62 @@ def _effective_year_changes_report(
             "or remove the effective year."
         )
     if not effective_year_applies(min(anchor_years), effective_year):
-        return False
+        return None
     last = max(max(years) for years in simulated.values())
     if effective_year > last:
         raise ReportRequestError(
             f"Effective year {effective_year} is after the last simulated year ({last})"
         )
-    return report.is_comparison
+    return simulated if report.is_comparison else None
 
 
 def _apply_effective_year(
     report: ScenarioReport, resolved_paths: dict[str, Path], effective_year: int
-) -> None:
-    """Show the anchor's figures for other scenarios before ``effective_year``."""
-    if not _effective_year_changes_report(report, resolved_paths, effective_year):
+) -> bool:
+    """Show the anchor's figures for other scenarios before ``effective_year``.
+
+    Returns False when that changes nothing, so the report doesn't mention it.
+    """
+    simulated = _years_to_combine(report, resolved_paths, effective_year)
+    if simulated is None:
         if report.view_basis is not None:
             report.view_basis.effective_year = None
-        return
+        return False
     anchor = report.anchor
-    anchor_by_year = {yr.year: yr for yr in anchor.years}
     for scenario in report.scenarios:
         if scenario.is_anchor or not scenario.available:
             continue
-        replaced: list[ReportYear] = []
-        for yr in scenario.years:
-            if yr.year < effective_year:
-                src = anchor_by_year.get(yr.year)
-                replaced.append(
-                    src.model_copy(deep=True)
-                    if src is not None
-                    else ReportYear(year=yr.year)
-                )
-            else:
-                replaced.append(yr)
-        scenario.years = replaced
+        scenario.years = _combined_years(anchor, scenario, effective_year, simulated)
         _recompute_scenario_totals(scenario)
+    return True
+
+
+def _combined_years(
+    anchor: ReportScenario,
+    scenario: ReportScenario,
+    effective_year: int,
+    simulated: dict[str, set[int]],
+) -> list[ReportYear]:
+    """The page's rule (``combine_contribution_years``) for report rows.
+
+    A year its run did not simulate is blank. A simulated year with nobody in
+    the cohort has no row, so it doesn't blank the total.
+    """
+    rows = {
+        source.scenario_id: {yr.year: yr for yr in source.years}
+        for source in (anchor, scenario)
+    }
+    combined: list[ReportYear] = []
+    for year in sorted(
+        simulated[anchor.scenario_id] | simulated.get(scenario.scenario_id, set())
+    ):
+        source_id = (anchor if year < effective_year else scenario).scenario_id
+        row = rows[source_id].get(year)
+        if row is not None:
+            combined.append(row.model_copy(deep=True))
+        elif year not in simulated.get(source_id, set()):
+            combined.append(ReportYear(year=year))
+    return combined
 
 
 def _apply_forfeitures(
@@ -793,6 +842,13 @@ def _apply_forfeitures(
             )
             continue
         if not offsets:
+            report.warnings.append(
+                ReportWarning(
+                    code="forfeitures_unavailable",
+                    message=f"{scenario.name}: net cost is not shown. Its "
+                    "forfeitures could not be read.",
+                )
+            )
             continue
         _store_scenario_forfeitures(scenario, offsets)
 
@@ -846,8 +902,8 @@ def _apply_anchor_differences(report: ScenarioReport) -> None:
         report.warnings.append(
             ReportWarning(
                 code="anchor_unavailable",
-                message=f"{anchor.name} has no result, so differences from it "
-                "cannot be shown.",
+                message=f"Differences from {anchor.name} cannot be shown. "
+                f"{anchor.missing_reason}",
                 severity="error",
             )
         )

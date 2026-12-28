@@ -41,6 +41,16 @@ export function exportHoldReason(
 }
 
 /**
+ * The summary workbook is built from the page's figures, so a failed net or
+ * grandfathered load blocks it instead of exporting plain gross costs.
+ */
+export function summaryHasViewCosts(
+  netSelected: boolean, netLoaded: boolean, grandfatherSelected: boolean, grandfatherLoaded: boolean,
+): boolean {
+  return (!netSelected || netLoaded) && (!grandfatherSelected || grandfatherLoaded);
+}
+
+/**
  * The effective year every export uses: the one the API applied to the figures
  * on the page (null when it changes nothing), or the selected one without them.
  */

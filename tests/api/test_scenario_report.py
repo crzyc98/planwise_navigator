@@ -1259,3 +1259,57 @@ def test_unusable_contribution_history_leaves_net_blank_with_a_warning(
 
     assert all(s.total_net_employer_cost is None for s in report.scenarios)
     assert [w.code for w in report.warnings].count("forfeitures_unavailable") == 2
+
+
+def _hire_in_first_year(env, scenario, years: str) -> None:
+    """Make e1 a new hire, with rows in ``years`` only."""
+    with duckdb.connect(str(_db_path(env, scenario))) as conn:
+        conn.execute(
+            "UPDATE fct_workforce_snapshot SET employee_hire_date = "
+            "DATE '2025-02-01' WHERE employee_id = 'e1'"
+        )
+        conn.execute(
+            "DELETE FROM fct_workforce_snapshot WHERE employee_id = 'e1' "
+            f"AND simulation_year NOT IN ({years})"
+        )
+
+
+def test_an_empty_anchor_year_does_not_blank_the_total(env):
+    _hire_in_first_year(env, env.richer, "2025, 2026")
+    scenario = _build_with(env, cohort="new_hires", effective_year=2026).scenarios[1]
+
+    assert [y.year for y in scenario.years] == [2026]
+    assert scenario.total_employer_cost == scenario.years[0].employer_cost
+
+
+def test_anchor_years_the_scenario_has_no_row_for_are_included(env):
+    _hire_in_first_year(env, env.baseline, "2025, 2026")
+    _hire_in_first_year(env, env.richer, "2026")
+    report = _build_with(env, cohort="new_hires", effective_year=2026)
+
+    scenario = report.scenarios[1]
+    assert [y.year for y in scenario.years] == [2025, 2026]
+    assert scenario.years[0].employer_cost == report.anchor.years[0].employer_cost
+
+
+def test_empty_anchor_cohort_is_not_called_unreadable(env):
+    _hire_in_first_year(env, env.richer, "2025, 2026")
+    report = _build_with(env, cohort="new_hires")
+
+    assert report.anchor.missing_reason == "It has no employees in this group."
+    assert "no employees in this group" in " ".join(w.message for w in report.warnings)
+
+
+def test_effective_year_report_carries_the_page_history_warning(env):
+    def codes(**options):
+        return [w.code for w in _build_with(env, **options).warnings]
+
+    assert "effective_year_history" in codes(effective_year=2026)
+    assert "effective_year_history" not in codes(effective_year=2025)
+
+
+def test_unreadable_forfeitures_are_reported(env, monkeypatch):
+    monkeypatch.setattr(report_service, "read_forfeiture_offsets", lambda *a, **k: {})
+    report = _build_with(env, cost_view="net")
+
+    assert [w.code for w in report.warnings].count("forfeitures_unavailable") == 2
