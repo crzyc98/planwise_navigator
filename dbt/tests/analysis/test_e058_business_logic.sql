@@ -204,9 +204,11 @@ multi_year_transition_validation AS (
             AND e1.match_apply_eligibility = TRUE
             AND e2.match_apply_eligibility = TRUE
             -- Leaving during the year is a valid way to lose eligibility,
-            -- unless the plan keeps terminated employees eligible
+            -- unless the plan keeps terminated employees eligible and they met the
+            -- hours rule (hours are prorated to the termination date)
             AND (e1.employment_status = 'active'
-                 OR e1.match_allow_experienced_terminations)
+                 OR (e1.match_allow_experienced_terminations
+                     AND e1.match_eligibility_reason != 'insufficient_hours'))
     ) transitions
     WHERE
         -- Employees who gain tenure should not lose eligibility (unless other factors)
