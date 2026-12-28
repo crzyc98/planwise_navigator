@@ -34,6 +34,11 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
+from planalign_core.process_security import (
+    remove_denied_env_vars,
+    restrict_file_permissions,
+)
+
 logger = logging.getLogger(__name__)
 
 # Measured single-run peak RSS for a 5-year production-path run, from the #455
@@ -237,6 +242,9 @@ def _worker_loop(
     spawns, and ignores SIGINT so that a terminal Ctrl+C does not race the
     parent's orchestrated shutdown.
     """
+    # Scenario workers and the dbt they start never need the API's credentials.
+    remove_denied_env_vars()
+    restrict_file_permissions()
     if hasattr(os, "setsid"):
         try:
             os.setsid()

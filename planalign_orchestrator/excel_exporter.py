@@ -19,6 +19,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -37,6 +38,7 @@ from planalign_core.constants import (
     TABLE_FCT_YEARLY_EVENTS,
 )
 from planalign_core.duckdb_access import ConfigValue, open_result_database
+from planalign_core.process_security import scrub_child_env
 from planalign_core.spreadsheet_safety import neutralize_formula
 from .utils import DatabaseConnectionManager
 
@@ -836,6 +838,7 @@ class ExcelExporter:
                 text=True,
                 encoding="utf-8",
                 check=True,
+                env=scrub_child_env(os.environ),
             )
             metadata["git_sha"] = result.stdout.strip()
         except Exception:
@@ -849,6 +852,7 @@ class ExcelExporter:
                 text=True,
                 encoding="utf-8",
                 check=True,
+                env=scrub_child_env(os.environ),
             )
             metadata["git_branch"] = result.stdout.strip()
         except Exception:
@@ -862,6 +866,7 @@ class ExcelExporter:
                 text=True,
                 encoding="utf-8",
                 check=True,
+                env=scrub_child_env(os.environ),
             )
             metadata["git_clean"] = len(result.stdout.strip()) == 0
         except Exception:
