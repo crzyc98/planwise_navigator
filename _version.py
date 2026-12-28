@@ -14,7 +14,7 @@ See CHANGELOG.md for detailed version history.
 
 from __future__ import annotations
 
-__version__ = "4.1.0"
+__version__ = "4.2.0"
 _major, _minor, _patch = (int(x) for x in __version__.split("."))
 __version_info__: tuple[int, int, int] = (_major, _minor, _patch)
 
