@@ -128,7 +128,9 @@ def test_a_passing_run_on_main_closes_the_issue() -> None:
     assert recovered["needs"] == ["ci-gate"]
     assert recovered["if"] == alert["if"].replace("'failure'", "'success'")
     assert recovered["permissions"] == {"issues": "write"}
-    assert recovered["concurrency"] == alert["concurrency"]
+    # GitHub cancels a queued job in a shared group, which would lose a failure.
+    assert "concurrency" not in alert and "concurrency" not in recovered
+    assert 'gh issue reopen "$open"' in alert["steps"][0]["run"]
 
 
 GH_STUB = """#!/bin/bash
@@ -138,22 +140,31 @@ while [ $# -gt 1 ]; do
   [ "$1" = issue ] && kind=$2
   shift
 done
+[ "$kind" = close ] && [ -f "$STUB/after_close.json" ] && cp "$STUB/after_close.json" "$STUB/view.json"
 exit 0
 """
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq")
 @pytest.mark.parametrize(
-    "title, run_id, closes",
+    "title, run_id, late_failure, changes",
     [
-        ("CI failed on main", 300, True),
-        ("CI failed on main", 200, True),  # a rerun keeps its ID
-        ("CI failed on main", 150, False),  # run 200 failed after it started
-        ("Something else", 300, False),
+        ("CI failed on main", 300, None, ["issue close 7"]),
+        # A rerun keeps its ID.
+        ("CI failed on main", 200, None, ["issue close 7"]),
+        # Run 200 failed after this one started.
+        ("CI failed on main", 150, None, []),
+        # Run 400 logs its failure just before the close.
+        ("CI failed on main", 300, 400, ["issue close 7", "issue reopen 7"]),
+        ("Something else", 300, None, []),
     ],
 )
 def test_only_a_run_newer_than_every_failure_closes_the_issue(
-    tmp_path: Path, title: str, run_id: int, closes: bool
+    tmp_path: Path,
+    title: str,
+    run_id: int,
+    late_failure: int | None,
+    changes: list[str],
 ) -> None:
     def comment(login: str, body: str) -> dict:
         return {"author": {"login": login}, "body": body}
@@ -169,6 +180,11 @@ def test_only_a_run_newer_than_every_failure_closes_the_issue(
     }
     (tmp_path / "list.json").write_text(json.dumps([{"number": 7, "title": title}]))
     (tmp_path / "view.json").write_text(json.dumps(issue))
+    if late_failure:
+        issue["comments"].append(
+            comment("github-actions", f"Failed again: {url}/{late_failure}")
+        )
+        (tmp_path / "after_close.json").write_text(json.dumps(issue))
     (tmp_path / "gh").write_text(GH_STUB)
     (tmp_path / "gh").chmod(0o755)
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
@@ -181,7 +197,7 @@ def test_only_a_run_newer_than_every_failure_closes_the_issue(
     }
     subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
     calls = (tmp_path / "calls").read_text().splitlines()
-    assert ("issue close 7" in calls) is closes
+    assert [call for call in calls if call.split()[1] in {"close", "reopen"}] == changes
 
 
 def test_pr_review_waits_for_subagents_and_must_post() -> None:

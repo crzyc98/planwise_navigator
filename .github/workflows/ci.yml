@@ -592,10 +592,6 @@ jobs:
       always() && needs.ci-gate.result == 'failure' &&
       (github.event_name == 'schedule' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    # One at a time, so a pass can't close the issue as a failure is logged.
-    concurrency:
-      group: main-ci-issue
-      cancel-in-progress: false
     permissions:
       issues: write
     steps:
@@ -614,6 +610,8 @@ jobs:
             gh issue create --title "$title" --body "CI failed on main: $RUN_URL"
           else
             gh issue comment "$open" --body "Failed again: $RUN_URL"
+            # A pass may have closed it meanwhile. Does nothing if still open.
+            gh issue reopen "$open"
           fi
 
   main-recovered:
@@ -624,10 +622,6 @@ jobs:
       always() && needs.ci-gate.result == 'success' &&
       (github.event_name == 'schedule' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    # One at a time, so a pass can't close the issue as a failure is logged.
-    concurrency:
-      group: main-ci-issue
-      cancel-in-progress: false
     permissions:
       issues: write
     steps:
@@ -645,10 +639,18 @@ jobs:
           # Runs can finish out of order. Run IDs only grow, and a rerun keeps
           # its ID, so an older pass must not close a newer failure. Only this
           # workflow's own comments count; people link other runs.
-          newest=$(gh issue view "$open" --json body,comments \
-            --jq '[.body, (.comments[] | select(.author.login == "github-actions") | .body | select(startswith("Failed again: "))) | scan("/actions/runs/([0-9]+)") | .[0] | tonumber] | max // 0')
+          newest_failure() {
+            gh issue view "$open" --json body,comments \
+              --jq '[.body, (.comments[] | select(.author.login == "github-actions") | .body | select(startswith("Failed again: "))) | scan("/actions/runs/([0-9]+)") | .[0] | tonumber] | max // 0'
+          }
+          newest=$(newest_failure)
           if [ "$newest" -gt "$GITHUB_RUN_ID" ]; then
             echo "Run $newest failed after this one started; leaving #$open open."
             exit 0
           fi
           gh issue close "$open" --reason completed --comment "CI passed on main: $RUN_URL"
+          # Check again: a newer failure may have been logged before the close.
+          newest=$(newest_failure)
+          if [ "$newest" -gt "$GITHUB_RUN_ID" ]; then
+            gh issue reopen "$open"
+          fi
