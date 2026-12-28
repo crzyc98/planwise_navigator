@@ -49,7 +49,11 @@ from planalign_api.services.report_design import (
     describe_plan_design,
     describe_plan_design_summary,
 )
-from planalign_api.services.report_render import ReportTemplateError, render_report
+from planalign_api.services.report_render import (
+    ReportFormatError,
+    ReportTemplateError,
+    render_report,
+)
 from planalign_api.services.report_snapshot_metrics import (
     ForfeitureYearOffset,
     apply_offset_rows,
@@ -65,6 +69,7 @@ from planalign_core.process_security import scrub_child_env
 
 __all__ = [
     "ReportAnchorError",
+    "ReportFormatError",
     "ReportNotFoundError",
     "ReportOptions",
     "ReportRequestError",
@@ -200,6 +205,20 @@ def _validate_options(opts: ReportOptions) -> None:
     if opts.effective_year is not None and opts.cost_view == "net":
         raise ReportRequestError(
             "A later effective year cannot be combined with net of forfeitures."
+        )
+    if opts.grandfather_existing and opts.cohort != "all":
+        raise ReportRequestError(
+            "Grandfathering cannot be combined with a cohort filter; use cohort=all."
+        )
+    if opts.grandfather_cutoff_year is not None and not opts.grandfather_existing:
+        raise ReportRequestError(
+            "grandfather_cutoff_year requires grandfather_existing=true."
+        )
+    if opts.cost_view == "gross" and (
+        opts.vesting_schedule is not None or opts.forfeiture_policy is not None
+    ):
+        raise ReportRequestError(
+            "vesting_schedule and forfeiture_policy require cost_view=net."
         )
     if opts.cost_view == "net":
         try:
