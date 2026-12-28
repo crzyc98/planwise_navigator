@@ -558,6 +558,10 @@ SELECT
         {% if not match_allow_experienced_terminations %}
         WHEN NOT is_new_hire_this_year AND COALESCE(has_experienced_termination, FALSE) THEN 'inactive_eoy'
         {% endif %}
+        -- A NULL hire date (contracts off) makes the tests above NULL; keep the
+        -- reason in step with eligible_for_match, defined earlier in this SELECT.
+        WHEN NOT eligible_for_match AND employee_hire_date IS NULL THEN 'missing_hire_date'
+        WHEN NOT eligible_for_match THEN 'inactive_eoy'
         ELSE 'eligible'
     END AS match_eligibility_reason,
 

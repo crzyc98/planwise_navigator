@@ -104,9 +104,13 @@ eligibility_reason_accuracy AS (
             (match_eligibility_reason = 'insufficient_tenure' AND current_tenure >= match_tenure_requirement) OR
             -- Insufficient hours reason should match actual hours vs requirement
             (match_eligibility_reason = 'insufficient_hours' AND annual_hours_worked >= match_hours_requirement) OR
-            -- Inactive EOY reason should match employment status when required
+            -- Inactive EOY reason needs a terminated employee and a rule that excludes
+            -- terminations: the year-end requirement or a disallowed termination type
             (match_eligibility_reason = 'inactive_eoy' AND
-             (match_requires_active_eoy = FALSE OR employment_status = 'active'))
+             (employment_status = 'active'
+              OR (NOT match_requires_active_eoy
+                  AND match_allow_terminated_new_hires
+                  AND match_allow_experienced_terminations)))
         )
 ),
 
@@ -199,6 +203,12 @@ multi_year_transition_validation AS (
             AND e2.employee_id IS NOT NULL
             AND e1.match_apply_eligibility = TRUE
             AND e2.match_apply_eligibility = TRUE
+            -- Leaving during the year is a valid way to lose eligibility,
+            -- unless the plan keeps terminated employees eligible and they met the
+            -- hours rule (hours are prorated to the termination date)
+            AND (e1.employment_status = 'active'
+                 OR (e1.match_allow_experienced_terminations
+                     AND e1.match_eligibility_reason != 'insufficient_hours'))
     ) transitions
     WHERE
         -- Employees who gain tenure should not lose eligibility (unless other factors)

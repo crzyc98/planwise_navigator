@@ -14,13 +14,14 @@
     points_based       -> per-employee CASE over points_match_tiers
     tenure_based        -> per-employee CASE over tenure_match_tiers (max_deferral_pct)
     tenure_graded      -> per-employee CASE: max(employee_max) within the band
-    disabled / unknown -> 0 (magnet inactive)
+    none / unknown, or employer_match_enabled: false -> 0 (magnet inactive)
 
   Arguments:
     - status: employer_match_status value (string literal)
     - years_of_service_col: SQL expr for integer years of service
     - points_col: SQL expr for points (FLOOR(age) + FLOOR(tenure))
-    - deferral_scalar: numeric literal ceiling for deferral_based mode
+    - deferral_scalar: numeric literal ceiling for deferral_based mode; with
+      plan_design_parameters, used only for a design that has no tiers
     - plan_design_id_col: optional SQL expr for employee plan_design_id
     - hire_date_col: optional SQL expr for employee hire date; when
       employer_match.eligibility.hired_on_or_after is set, employees hired
@@ -31,7 +32,7 @@
 #}
 
 {% macro resolve_match_magnet_ceiling(status, years_of_service_col, points_col, deferral_scalar, plan_design_id_col=none, hire_date_col=none) %}
-{%- if status == 'none' -%}
+{%- if status == 'none' or not var('employer_match_enabled', true) -%}
 CAST(0 AS DECIMAL(5,4))
 {%- else -%}
 {%- set employer_match_config = var('employer_match', {}) or {} -%}
@@ -79,24 +80,7 @@ END
 CAST(0.06 AS DECIMAL(5,4))
   {%- endif -%}
 {%- elif status == 'tenure_graded' -%}
-  {%- if tenure_graded_bands | length > 0 -%}
-CASE
-  {%- for band in tenure_graded_bands -%}
-  {%- set bns = namespace(bmax=0.0) -%}
-  {%- for tier in band['tiers'] -%}
-    {%- if tier['employee_max'] is not none and (tier['employee_max'] | float) > bns.bmax -%}
-      {%- set bns.bmax = tier['employee_max'] | float -%}
-    {%- endif -%}
-  {%- endfor %}
-  WHEN {{ years_of_service_col }} >= {{ band['min_years'] | int }}
-       {%- if band['max_years'] is not none %} AND {{ years_of_service_col }} < {{ band['max_years'] | int }}{% endif %}
-  THEN CAST({{ bns.bmax | float }} AS DECIMAL(5,4))
-  {%- endfor %}
-  ELSE CAST(0 AS DECIMAL(5,4))
-END
-  {%- else -%}
-CAST(0 AS DECIMAL(5,4))
-  {%- endif -%}
+{{ tenure_graded_match_ceiling(years_of_service_col, tenure_graded_bands) }}
 {%- else -%}
 CAST(0 AS DECIMAL(5,4))
 {%- endif -%}
@@ -110,8 +94,11 @@ CAST(0 AS DECIMAL(5,4))
 {% macro plan_design_match_magnet_ceiling(match_parameters, years_of_service_col, points_col, deferral_scalar) %}
 {%- set family = match_parameters.get('family', 'deferral_based') -%}
 {%- if family == 'deferral_based' -%}
-  {%- set ns = namespace(ceiling=deferral_scalar | float) -%}
-  {%- for tier in match_parameters.get('tiers', []) -%}
+  {#- The design's own tiers set the ceiling; the run-wide scalar applies only
+      when it has none (#1432). -#}
+  {%- set design_tiers = match_parameters.get('tiers') or [] -%}
+  {%- set ns = namespace(ceiling=0.0 if design_tiers else (deferral_scalar | float)) -%}
+  {%- for tier in design_tiers -%}
     {%- if tier['employee_max'] is not none and (tier['employee_max'] | float) > ns.ceiling -%}
       {%- set ns.ceiling = tier['employee_max'] | float -%}
     {%- endif -%}
@@ -136,8 +123,23 @@ CASE
   ELSE CAST(0 AS DECIMAL(5,4))
 END
 {%- elif family == 'tenure_graded' -%}
+{{ tenure_graded_match_ceiling(years_of_service_col, match_parameters.get('tenure_graded_bands', [])) }}
+{%- elif family == 'none' -%}
+CAST(0 AS DECIMAL(5,4))
+{%- else -%}
+CAST(0 AS DECIMAL(5,4))
+{%- endif -%}
+{% endmacro %}
+
+{#
+  Highest matched deferral rate (max employee_max) in the tenure-graded band that
+  covers the employee, or 0 outside every band. Shared by the match magnet and the
+  match-response events so both target the same rate (#1432).
+#}
+{% macro tenure_graded_match_ceiling(years_of_service_col, bands) %}
+{%- if bands -%}
 CASE
-  {%- for band in match_parameters.get('tenure_graded_bands', []) %}
+  {%- for band in bands %}
     {%- set ns = namespace(ceiling=0.0) -%}
     {%- for tier in band['tiers'] -%}
       {%- if tier['employee_max'] is not none and (tier['employee_max'] | float) > ns.ceiling -%}
@@ -150,8 +152,6 @@ CASE
   {%- endfor %}
   ELSE CAST(0 AS DECIMAL(5,4))
 END
-{%- elif family == 'none' -%}
-CAST(0 AS DECIMAL(5,4))
 {%- else -%}
 CAST(0 AS DECIMAL(5,4))
 {%- endif -%}
