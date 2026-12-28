@@ -102,7 +102,7 @@ The net view is a **what-if overlay**: it applies one vesting schedule to every
 selected scenario rather than reading each scenario's own plan design.
 
 No new endpoint. The page fetches
-`GET /workspaces/{id}/analytics/vesting/forfeitures?scenarios=…&schedule_type=…&forfeiture_policy=…`
+`GET /workspaces/{id}/analytics/vesting/forfeitures?scenarios=…&schedule_type=…&forfeiture_policy=…&cohort=…`
 in parallel with `compareDCPlanAnalytics` and joins on
 `(scenario_id, simulation_year)`. Policy and timing semantics stay server-side.
 

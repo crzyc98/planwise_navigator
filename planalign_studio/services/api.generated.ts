@@ -15272,6 +15272,8 @@ export interface operations {
                 hours_threshold?: number;
                 /** @description What the plan does with forfeited money. Determines whether the returned employer cost offsets reduce sponsor outlay at all. */
                 forfeiture_policy?: components["schemas"]["ForfeiturePolicy"];
+                /** @description Whose forfeitures to report: all employees, employees hired during the simulation, or the starting census. */
+                cohort?: "all" | "new_hires" | "baseline";
             };
             header?: never;
             path: {

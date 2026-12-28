@@ -20,7 +20,9 @@ from planalign_api.services.report_render import (
 )
 from planalign_api.services.report_service import (
     ReportAnchorError,
+    ReportComputationError,
     ReportNotFoundError,
+    ReportOptions,
     ReportRequestError,
     build_scenario_report,
 )
@@ -652,7 +654,6 @@ def test_report_options_honors_effective_year_and_net_forfeitures(
     from fastapi.testclient import TestClient
 
     from planalign_api.main import create_app
-    from planalign_api.services.report_service import ReportOptions
 
     # Effective year 2026 splices 2025 from the baseline anchor into richer.
     spliced = build_scenario_report(
@@ -717,7 +718,6 @@ def test_net_of_forfeitures_report_computes_offsets_and_renders_slides(
     from fastapi.testclient import TestClient
 
     from planalign_api.main import create_app
-    from planalign_api.services.report_service import ReportOptions
 
     pptx = pytest.importorskip("pptx")
     settings = api_config.APISettings(workspaces_root=tmp_path / "workspaces")
@@ -949,3 +949,239 @@ def test_report_endpoint_rejects_misleading_option_combinations(
     )
     assert response.status_code == 400
     assert expected_fragment in response.json()["detail"]
+
+
+# --- Figures must match the view they are labelled with (#1462) ---
+
+
+def _get_report(env: Env, sid: str, **params: object):
+    from fastapi.testclient import TestClient
+
+    from planalign_api.main import create_app
+
+    return TestClient(create_app()).get(
+        ENDPOINT.format(ws=env.workspace_id, sid=sid),
+        params={"format": "html", **params},
+    )
+
+
+def _database(env: Env, scenario: Scenario) -> Path:
+    return env.storage._scenario_path(env.workspace_id, scenario.id) / (
+        "simulation.duckdb"
+    )
+
+
+def _rebuild(env: Env, scenario: Scenario, scale: float, years: tuple[int, ...]):
+    _database(env, scenario).unlink()
+    _build_db(_database(env, scenario), scale, f"run-{scenario.name}", years=years)
+
+
+def _add_vesting_columns(env: Env) -> None:
+    """The columns the forfeiture projection reads, absent from the shared fixture."""
+    for scenario in (env.baseline, env.richer):
+        with duckdb.connect(str(_database(env, scenario))) as conn:
+            for column in (
+                "current_tenure DOUBLE DEFAULT 5",
+                "tenure_band VARCHAR DEFAULT '5-9'",
+                "annual_hours_worked DOUBLE DEFAULT 2080",
+                "total_employer_contributions DECIMAL(12, 2) DEFAULT 1000",
+            ):
+                conn.execute(f"ALTER TABLE fct_workforce_snapshot ADD COLUMN {column}")
+
+
+def _grandfathered(env: Env, cost_view: str = "gross", anchor: str | None = None):
+    return build_scenario_report(
+        env.storage,
+        env.workspace_id,
+        env.baseline.id,
+        [env.richer.id],
+        anchor=anchor,
+        options=ReportOptions(cost_view=cost_view, grandfather_existing=True),
+    )
+
+
+@pytest.mark.parametrize("cost_view", ["gross", "net"])
+def test_grandfathered_report_keeps_existing_employees_on_the_anchor(env, cost_view):
+    """Everyone was hired in 2020, so every design costs what the anchor costs."""
+    _add_vesting_columns(env)
+    report = _grandfathered(env, cost_view)
+    richer = next(s for s in report.scenarios if not s.is_anchor)
+
+    assert report.view_basis.grandfather_cutoff_year == 2025
+    assert richer.total_employer_cost == report.anchor.total_employer_cost
+    assert richer.total_difference_from_anchor == 0
+    if cost_view == "net":
+        assert richer.total_net_employer_cost is not None
+
+
+def test_failed_grandfathering_is_an_error_not_a_mislabelled_report(env, caplog):
+    """The fixture lacks the contribution totals, so the forfeiture projection fails."""
+    response = _get_report(
+        env,
+        env.baseline.id,
+        compare=env.richer.id,
+        grandfather_existing=True,
+        cost_view="net",
+    )
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert "Grandfathered costs could not be calculated" in detail
+    assert "turn off grandfathering" in detail
+    assert "total_employer_contributions" not in detail
+    assert "total_employer_contributions" in caplog.text
+
+
+def test_grandfathering_error_does_not_leak_the_result_path(env, monkeypatch):
+    def missing(*args: object, **kwargs: object):
+        raise FileNotFoundError("/private/client/simulation.duckdb")
+
+    monkeypatch.setattr(AnalyticsService, "get_grandfathered_cost_comparison", missing)
+    response = _get_report(
+        env, env.baseline.id, compare=env.richer.id, grandfather_existing=True
+    )
+
+    assert response.status_code == 422
+    assert "/private" not in response.json()["detail"]
+
+
+def test_grandfathering_needs_an_anchor_with_a_result(env):
+    response = _get_report(
+        env,
+        env.richer.id,
+        compare=env.unrun.id,
+        anchor=env.unrun.id,
+        grandfather_existing=True,
+    )
+
+    assert response.status_code == 422
+    assert "Re-enroll All has no usable result" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("gap", ["scenario", "offsets"])
+def test_incomplete_grandfathered_results_are_an_error(env, monkeypatch, gap):
+    _add_vesting_columns(env)
+    compute = AnalyticsService.get_grandfathered_cost_comparison
+
+    def incomplete(self: AnalyticsService, *args: object, **kwargs: object):
+        result = compute(self, *args, **kwargs)
+        if gap == "scenario":
+            result.scenarios.pop()
+        else:
+            result.scenarios[-1].employer_cost_offsets = []
+        return result
+
+    monkeypatch.setattr(
+        AnalyticsService, "get_grandfathered_cost_comparison", incomplete
+    )
+    with pytest.raises(ReportComputationError, match="could not be calculated"):
+        _grandfathered(env, "net")
+
+
+def test_grandfathered_net_needs_matching_years(env):
+    """Offsets pair the two runs' years by position, so shifted years mix them."""
+    _rebuild(env, env.baseline, 1.0, (2025,))
+    _rebuild(env, env.richer, 1.5, (2026,))
+    _add_vesting_columns(env)
+
+    with pytest.raises(ReportComputationError, match="Richer Match.*different years"):
+        _grandfathered(env, "net")
+
+
+@pytest.mark.parametrize("compared", [True, False])
+def test_effective_year_after_the_last_simulated_year_is_rejected(env, compared):
+    params = {"compare": env.richer.id} if compared else {}
+    response = _get_report(env, env.baseline.id, effective_year=2099, **params)
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Effective year 2099 is after the last simulated year (2026)"
+    )
+
+
+def test_effective_year_limit_is_the_longest_selected_run(env):
+    _rebuild(env, env.baseline, 1.0, (2025,))
+    params = {"compare": env.richer.id}
+
+    assert (
+        _get_report(env, env.baseline.id, effective_year=2026, **params).status_code
+        == 200
+    )
+    after_last = _get_report(env, env.baseline.id, effective_year=2027, **params)
+    assert after_last.status_code == 400
+    assert "last simulated year (2026)" in after_last.json()["detail"]
+
+
+def test_effective_year_needs_an_anchor_with_a_result(env):
+    """Without one, no earlier year could show the anchor's costs as labelled."""
+    params = {"compare": env.unrun.id, "anchor": env.unrun.id}
+
+    valid = _get_report(env, env.richer.id, effective_year=2026, **params)
+    assert valid.status_code == 422
+    assert "Re-enroll All has no usable result" in valid.json()["detail"]
+    assert (
+        _get_report(env, env.richer.id, effective_year=2027, **params).status_code
+        == 400
+    )
+
+
+def test_effective_year_limit_ignores_the_cohort_filter(env):
+    """New hires who all left after 2025 don't make simulated 2026 invalid."""
+    with duckdb.connect(str(_database(env, env.baseline))) as conn:
+        conn.execute(
+            "UPDATE fct_workforce_snapshot SET employee_hire_date = DATE '2025-02-01' "
+            "WHERE employee_id = 'e1' AND simulation_year = 2025"
+        )
+    params = {"cohort": "new_hires", "effective_year": 2026}
+    assert _get_report(env, env.baseline.id, **params).status_code == 200
+
+
+def _empty_new_hire_cohort_in_2027(env: Env) -> None:
+    """One new hire leaves in 2026; only the anchor's leaver forfeits anything."""
+    _add_vesting_columns(env)
+    for scenario, tenure in ((env.baseline, 1), (env.richer, 30)):
+        with duckdb.connect(str(_database(env, scenario))) as conn:
+            conn.execute(
+                "UPDATE fct_workforce_snapshot SET current_tenure = ?, "
+                "employee_hire_date = DATE '2025-02-01' WHERE employee_id = 'e1'",
+                [tenure],
+            )
+            conn.execute(
+                "UPDATE fct_workforce_snapshot SET employment_status = 'terminated' "
+                "WHERE employee_id = 'e1' AND simulation_year = 2026"
+            )
+            conn.execute(
+                "INSERT INTO fct_workforce_snapshot SELECT * REPLACE "
+                "(2027 AS simulation_year) FROM fct_workforce_snapshot "
+                "WHERE employee_id = 'e2' AND simulation_year = 2026"
+            )
+
+
+def test_net_cohort_keeps_the_offset_of_a_year_with_no_one_left(env):
+    """2026's leavers offset 2027, as on Cost Comparison, though no one remains."""
+    _empty_new_hire_cohort_in_2027(env)
+    report = build_scenario_report(
+        env.storage,
+        env.workspace_id,
+        env.baseline.id,
+        [env.richer.id],
+        options=ReportOptions(cost_view="net", cohort="new_hires"),
+    )
+
+    anchor = report.anchor
+    last = anchor.years[-1]
+    assert (last.year, last.employer_cost) == (2027, 0.0)
+    assert last.forfeiture_offset and last.forfeiture_offset > 0
+    assert last.net_employer_cost == -last.forfeiture_offset
+    assert anchor.total_net_employer_cost == pytest.approx(
+        anchor.total_employer_cost - anchor.total_forfeiture_offset
+    )
+
+    # The other run forfeits nothing, but still covers the same years.
+    richer = next(s for s in report.scenarios if not s.is_anchor)
+    assert richer.years[-1].forfeiture_offset == 0
+    assert richer.total_net_difference_from_anchor is not None
+    assert "year_mismatch" not in {w.code for w in report.warnings}
+
+    summary = next(t for t in report_tables(report) if t.key == "summary")
+    assert "Participation (2026)" in summary.header

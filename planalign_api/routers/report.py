@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from ..config import APISettings, get_settings
 from ..models.report import ReportCohort, ReportCostView
 from ..services.report_service import (
+    ReportComputationError,
     ReportFormatError,
     ReportNotFoundError,
     ReportOptions,
@@ -107,6 +108,8 @@ def download_scenario_report(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ReportRequestError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ReportComputationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     directory = TemporaryDirectory(prefix="planalign-report-")
     output = Path(directory.name) / f"{scenario_id}-report.{format}"
     try:

@@ -15,6 +15,7 @@ from ..models.vesting import (
     VestingScheduleListResponse,
     VestingScheduleType,
 )
+from ..services.cohort import Cohort
 from ..services.scenario_read_warning import has_selected_result
 from ..services.vesting_evidence import VestingEvidenceError
 from ..services.vesting_service import (
@@ -159,6 +160,13 @@ def project_vesting_forfeitures(
             "returned employer cost offsets reduce sponsor outlay at all."
         ),
     ),
+    cohort: Cohort = Query(
+        "all",
+        description=(
+            "Whose forfeitures to report: all employees, employees hired during "
+            "the simulation, or the starting census."
+        ),
+    ),
     vesting_service: VestingService = Depends(get_vesting_service),
 ) -> ForfeitureProjectionResponse:
     """
@@ -189,7 +197,7 @@ def project_vesting_forfeitures(
         hours_threshold=hours_threshold,
     )
     return vesting_service.project_forfeitures(
-        workspace_id, selected, schedule, forfeiture_policy
+        workspace_id, selected, schedule, forfeiture_policy, cohort
     )
 
 

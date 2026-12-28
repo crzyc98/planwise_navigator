@@ -110,6 +110,24 @@ function sum(values: number[]): number {
 // Per-year figures
 // ---------------------------------------------------------------------------
 
+/**
+ * Every year to show. A year with no one in the cohort has no cost row, but
+ * the previous year's leavers can still offset it (#1462).
+ */
+export function comparisonYears(
+  analytics: DCPlanAnalytics[], offsets: EmployerCostOffsetRow[] = [],
+): number[] {
+  const years = new Set<number>();
+  analytics.forEach(item => {
+    item.contribution_by_year.forEach(year => years.add(year.year));
+    // #791: a combined year with no result still gets its column.
+    (item.year_sources ?? []).forEach(source => years.add(source.year));
+  });
+  offsets.filter(row => row.offset_amount || row.participant_allocation)
+    .forEach(row => years.add(row.simulation_year));
+  return Array.from(years).sort((a, b) => a - b);
+}
+
 /** The cost the page shows: gross, or the grandfathered splice when selected. */
 export function displayedCost(
   scenarioId: string, yearData: ContributionYearSummary, grandfather: GrandfatherInput | null,

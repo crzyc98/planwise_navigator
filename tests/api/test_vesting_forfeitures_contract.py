@@ -11,9 +11,13 @@ import pytest
 from planalign_api import config as api_config
 from planalign_api.constants import MAX_SCENARIO_COMPARISON
 from planalign_api.main import create_app
+from planalign_api.models.employer_cost import ForfeiturePolicy
 from planalign_api.models.scenario import ScenarioCreate
+from planalign_api.models.vesting import VestingScheduleConfig, VestingScheduleType
 from planalign_api.models.workspace import WorkspaceCreate
 from planalign_api.routers import vesting as vesting_router
+from planalign_api.services.analytics_service import AnalyticsService
+from planalign_api.services.report_snapshot_metrics import read_forfeiture_offsets
 from planalign_api.services.vesting_service import VestingService
 from planalign_api.storage.workspace_storage import WorkspaceStorage
 
@@ -39,6 +43,31 @@ ROWS = """
     INSERT INTO fct_workforce_snapshot VALUES
         ('e1', 2025, 'ACTIVE',     DATE '2022-01-01', NULL,              3, '2-4', 2080, 1000.00),
         ('e1', 2026, 'TERMINATED', DATE '2022-01-01', DATE '2026-06-30', 4, '2-4', 2080,    0.00)
+"""
+
+# Added to ROWS: a new hire on the cohort boundary (the first day of the first
+# simulation year) who leaves in 2026, an undated employee in neither cohort,
+# and 2027 rows so the 2026 forfeitures have a year to offset. The starting
+# census's 2027 cost ($100) is below its $200 offset, so its net is negative.
+COHORT_ROWS = """
+    ALTER TABLE fct_workforce_snapshot ADD COLUMN employer_match_amount DOUBLE DEFAULT 0;
+    ALTER TABLE fct_workforce_snapshot ADD COLUMN employer_core_amount DOUBLE DEFAULT 0;
+    ALTER TABLE fct_workforce_snapshot ADD COLUMN prorated_annual_contributions DOUBLE DEFAULT 0;
+    ALTER TABLE fct_workforce_snapshot ADD COLUMN prorated_annual_compensation DOUBLE DEFAULT 50000;
+    ALTER TABLE fct_workforce_snapshot ADD COLUMN current_deferral_rate DOUBLE DEFAULT 0;
+    ALTER TABLE fct_workforce_snapshot ADD COLUMN is_enrolled_flag BOOLEAN DEFAULT false;
+    CREATE TABLE config_irs_limits AS
+        SELECT unnest([2025, 2026, 2027]) AS limit_year, 350000 AS compensation_limit;
+    INSERT INTO fct_workforce_snapshot BY NAME
+        SELECT * FROM (VALUES
+            ('n1', 2025, 'ACTIVE',     DATE '2025-01-01', 1, 500.0,  500.0),
+            ('n1', 2026, 'TERMINATED', DATE '2025-01-01', 1, 0.0,    0.0),
+            ('n2', 2027, 'ACTIVE',     DATE '2026-03-01', 1, 5000.0, 5000.0),
+            ('b2', 2027, 'ACTIVE',     DATE '2024-12-31', 3, 100.0,  100.0),
+            ('u1', 2025, 'ACTIVE',     NULL,              1, 1000.0, 1000.0),
+            ('u1', 2026, 'TERMINATED', NULL,              1, 0.0,    0.0)
+        ) AS t(employee_id, simulation_year, employment_status, employee_hire_date,
+               current_tenure, total_employer_contributions, employer_match_amount);
 """
 
 
@@ -323,3 +352,99 @@ def test_unbuilt_scenario_database_is_skipped_not_fatal(env, tmp_path):
     assert [item["scenario_id"] for item in body["scenarios"]] == [scenarios[0].id]
     assert [item["scenario_id"] for item in body["skipped"]] == [ghost.id]
     assert body["skipped"][0]["reason"]
+
+
+def _cohort_offsets(env, cohort: str | None) -> dict[int, dict]:
+    """The offsets one cohort's Cost Comparison request returns, by year."""
+    client, workspace, scenarios = env
+    params = {"scenarios": scenarios[0].id, "schedule_type": "graded_5_year"}
+    if cohort is not None:
+        params["cohort"] = cohort
+    response = client.get(ENDPOINT.format(workspace_id=workspace.id), params=params)
+    assert response.status_code == 200
+    rows = response.json()["scenarios"][0]["employer_cost_offsets"]
+    return {row["simulation_year"]: row for row in rows}
+
+
+@pytest.fixture
+def cohort_db(env, tmp_path) -> Path:
+    """The first scenario's database, extended with a second cohort."""
+    path = tmp_path / f"{env[2][0].id}.duckdb"
+    with duckdb.connect(str(path)) as conn:
+        conn.execute(COHORT_ROWS)
+    return path
+
+
+def test_cohort_limits_the_forfeitures(env, cohort_db):
+    """#1462: one cohort's cost is offset only by that cohort's forfeitures."""
+    amounts = {
+        cohort: _cohort_offsets(env, cohort)[2027]["offset_amount"]
+        for cohort in (None, "all", "new_hires", "baseline")
+    }
+
+    # The undated employee's $800 is in "all" and, like their cost, in neither cohort.
+    assert amounts == {
+        None: 1400.0,
+        "all": 1400.0,
+        "new_hires": 400.0,
+        "baseline": 200.0,
+    }
+
+
+def test_cohort_forfeitures_add_up_when_every_hire_date_is_known(env, cohort_db):
+    with duckdb.connect(str(cohort_db)) as conn:
+        conn.execute("DELETE FROM fct_workforce_snapshot WHERE employee_id = 'u1'")
+
+    everyone, new_hires, baseline = (
+        _cohort_offsets(env, cohort) for cohort in ("all", "new_hires", "baseline")
+    )
+
+    assert everyone[2027]["offset_amount"] == 600.0
+    for year, row in everyone.items():
+        parts = (new_hires[year], baseline[year])
+        assert all(part["basis_available"] == row["basis_available"] for part in parts)
+        if row["basis_available"]:
+            assert sum(p["offset_amount"] for p in parts) == row["offset_amount"]
+
+
+@pytest.mark.parametrize("cohort", ["all", "new_hires", "baseline"])
+def test_page_and_powerpoint_agree_on_net_cost(env, cohort_db, cohort):
+    """The page nets these offsets from the analytics gross; the deck must match."""
+    gross_by_year = {
+        row.year: row.total_employer_cost
+        for row in AnalyticsService(env[0])
+        .get_employer_cost_summary(cohort_db, "ws", "s", cohort)
+        .contribution_by_year
+    }
+    deck = read_forfeiture_offsets(
+        cohort_db,
+        gross_by_year,
+        VestingScheduleConfig(
+            schedule_type=VestingScheduleType.GRADED_5_YEAR, name="5-Year Graded"
+        ),
+        ForfeiturePolicy.OFFSET_EMPLOYER_CONTRIBUTIONS,
+        cohort,
+    )
+    page = _cohort_offsets(env, cohort)
+
+    assert {year: row["offset_amount"] for year, row in page.items()} == {
+        year: item.forfeiture_offset for year, item in deck.items()
+    }
+    page_net = gross_by_year[2027] - page[2027]["offset_amount"]
+    assert deck[2027].net_employer_cost == page_net
+    assert page_net == {"all": 3700.0, "new_hires": 4600.0, "baseline": -100.0}[cohort]
+
+
+def test_unknown_cohort_is_422(env):
+    client, workspace, scenarios = env
+
+    response = client.get(
+        ENDPOINT.format(workspace_id=workspace.id),
+        params={
+            "scenarios": scenarios[0].id,
+            "schedule_type": "graded_5_year",
+            "cohort": "contractors",
+        },
+    )
+
+    assert response.status_code == 422

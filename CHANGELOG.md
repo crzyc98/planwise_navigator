@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Cost Comparison and its reports no longer show employer cost on a different basis from their label (#1462):
+  - **Net of forfeitures** for New hires or Existing now subtracts only that cohort's forfeitures. Before, the page subtracted the whole plan's, so net cost was too low.
+  - PowerPoint net costs now match the page. A year whose forfeitures exceed its employer cost shows a negative net cost instead of $0, and a year with no one left in the cohort keeps its offset.
+  - A grandfathered report whose costs can't be calculated now fails with a message, instead of showing ungrandfathered costs labelled as grandfathered.
+  - Exports wait until the page has loaded the chosen effective year. Before, a report or workbook could use the previous one.
+  - The report API rejects an effective year after the last simulated year, or one whose anchor scenario has no result.
+
 ## [4.1.0] - 2026-12-28
 
 ### Added

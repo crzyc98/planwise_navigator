@@ -7,6 +7,7 @@ from math import isfinite
 from decimal import Decimal
 from typing import List, Optional
 
+from .cohort import Cohort, cohort_where_clause
 from .duckdb_access import open_result_database
 from .vesting_evidence import (
     VestingEvidenceError,
@@ -706,9 +707,12 @@ class VestingService:
         conn,
         schedule: VestingScheduleConfig,
         policy: ForfeiturePolicy,
+        cohort: Cohort = "all",
     ) -> Optional[ScenarioForfeitureSeries]:
         """Build one scenario's full year series, or None if it has no years."""
-        rows = project_forfeitures_for_connection(conn, schedule)
+        rows = project_forfeitures_for_connection(
+            conn, schedule, cohort_where_clause(conn, cohort)
+        )
         if not rows:
             return None
 
@@ -730,6 +734,7 @@ class VestingService:
         scenarios: List[tuple[str, str]],
         schedule: VestingScheduleConfig,
         policy: ForfeiturePolicy = ForfeiturePolicy.OFFSET_EMPLOYER_CONTRIBUTIONS,
+        cohort: Cohort = "all",
     ) -> ForfeitureProjectionResponse:
         """Forfeitures under one schedule, every year, across several scenarios.
 
@@ -737,6 +742,8 @@ class VestingService:
         rather than failing the whole request. Each series also carries the
         per-year employer cost offsets implied by ``policy`` (#444), so the
         Cost Comparison page never has to re-implement the policy semantics.
+        ``cohort`` limits the terminations to the employees whose gross cost the
+        Cost Comparison page shows for the same cohort (#1462).
         """
         series: List[ScenarioForfeitureSeries] = []
         skipped: List[SkippedScenario] = []
@@ -759,7 +766,7 @@ class VestingService:
             try:
                 with open_result_database(str(resolved.path)) as conn:
                     built = self._build_scenario_series(
-                        scenario_id, scenario_name, conn, schedule, policy
+                        scenario_id, scenario_name, conn, schedule, policy, cohort
                     )
             except VestingEvidenceError as exc:
                 skipped.append(

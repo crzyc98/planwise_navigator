@@ -43,11 +43,13 @@ import {
   restoreEffectiveYear,
   unavailableYears,
 } from './effectiveYear';
+import { comparisonExportState, createRequestSequence, exportsDisabled, requestKey } from './comparisonRequests';
 import { buildCostBreakdownRows, componentKey, restoreCostBreakdown, splitUnavailableReason, type CostBreakdown } from './costBreakdown';
 import { buildSeedRangeView, seedRangeHiddenReason, SEED_RANGE_FOOTNOTE } from './seedRanges';
 import { useEnsembleCostRanges } from '../hooks/useEnsembleCostRanges';
 import {
   buildCostSummary,
+  comparisonYears,
   cumulativeCostRows,
   runIdsFromAnalytics,
   compensationMatrixTSV,
@@ -495,7 +497,9 @@ export default function ScenarioCostComparison() {
   // State: API Data & UI State
   // -------------------------------------------------------------------------
   const [comparisonData, setComparisonData] = useState<DCPlanComparisonResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  /** The request `comparisonData` or `error` answers; null while one is loading. */
+  const [settledComparisonKey, setSettledComparisonKey] = useState<string | null>(null);
+  const [comparisonRequests] = useState(createRequestSequence);
   const [loadingScenarios, setLoadingScenarios] = useState(true); // Start true since we fetch on mount
   const [error, setError] = useState<string | null>(null);
   const [anchorConfig, setAnchorConfig] = useState<Record<string, any> | null>(null);
@@ -511,7 +515,8 @@ export default function ScenarioCostComparison() {
   const [forfeiturePolicy, setForfeiturePolicy] = useState<ForfeiturePolicy>(DEFAULT_FORFEITURE_POLICY);
   const [schedules, setSchedules] = useState<VestingScheduleInfo[]>([]);
   const [forfeitureData, setForfeitureData] = useState<ForfeitureProjectionResponse | null>(null);
-  const [forfeitureLoading, setForfeitureLoading] = useState(false);
+  const [settledForfeitureKey, setSettledForfeitureKey] = useState<string | null>(null);
+  const [forfeitureRequests] = useState(createRequestSequence);
   const [forfeitureError, setForfeitureError] = useState<string | null>(null);
   const [grandfatherExisting, setGrandfatherExisting] = useState(false);
   const splitDisabledReason = splitUnavailableReason(costView, grandfatherExisting);
@@ -524,8 +529,33 @@ export default function ScenarioCostComparison() {
   const [effectiveYear, setEffectiveYear] = useState<number | null>(null);
   const effectiveYearBlocked = effectiveYearBlockedReason(grandfatherExisting, costView);
   const requestedEffectiveYear = effectiveYearBlocked === null ? effectiveYear : null;
+  // Only a set effective year makes the comparison depend on the anchor.
+  const effectiveAnchorId = requestedEffectiveYear === null ? '' : anchorScenarioId;
+
+  // #1462: loading is worked out from the request the controls describe, so data
+  // fetched for other settings is stale from the render that changed them.
+  const comparisonKey = requestKey(
+    activeWorkspace?.id, selectedScenarioIds, cohort, effectiveAnchorId, requestedEffectiveYear,
+  );
+  const loading = selectedScenarioIds.length > 0 && settledComparisonKey !== comparisonKey;
+  const exportState = comparisonExportState({
+    key: comparisonKey,
+    settledKey: settledComparisonKey,
+    hasData: comparisonData !== null,
+    effectiveYear: requestedEffectiveYear,
+  });
+  const forfeitureKey = requestKey(
+    activeWorkspace?.id, selectedScenarioIds, cohort, vestingSchedule, forfeiturePolicy,
+  );
+  const forfeitureLoading = costView === 'net' && !grandfatherExisting
+    && selectedScenarioIds.length > 0 && settledForfeitureKey !== forfeitureKey;
   const [exporting, setExporting] = useState<ComparisonExportFormat | 'summary' | null>(null);
   const [reportBusy, setReportBusy] = useState<ReportExportFormat | null>(null);
+  const exportsBlocked = exportsDisabled({
+    state: exportState,
+    selectedCount: selectedScenarioIds.length,
+    busy: exporting !== null || reportBusy !== null,
+  });
   const [reportSubtitle, setReportSubtitle] = useState('');
   const [reportIncludeAppendix, setReportIncludeAppendix] = useState(true);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -565,16 +595,12 @@ export default function ScenarioCostComparison() {
   // -------------------------------------------------------------------------
   // Derived Data: Years from comparison data
   // -------------------------------------------------------------------------
-  const years = useMemo(() => {
-    if (!comparisonData || comparisonData.analytics.length === 0) return [];
-    const allYears = new Set<number>();
-    comparisonData.analytics.forEach(a => {
-      a.contribution_by_year.forEach(y => allYears.add(y.year));
-      // #791: a combined year with no result still gets its column.
-      (a.year_sources ?? []).forEach(source => allYears.add(source.year));
-    });
-    return Array.from(allYears).sort((a, b) => a - b);
-  }, [comparisonData]);
+  const years = useMemo(() => comparisonYears(
+    comparisonData?.analytics ?? [],
+    costView === 'net' && !grandfatherExisting && !forfeitureLoading
+      ? forfeitureData?.scenarios.flatMap(series => series.employer_cost_offsets)
+      : undefined,
+  ), [comparisonData, costView, grandfatherExisting, forfeitureLoading, forfeitureData]);
 
   // -------------------------------------------------------------------------
   // Derived Data: Seed ranges beside gross employer cost
@@ -624,9 +650,9 @@ export default function ScenarioCostComparison() {
   // -------------------------------------------------------------------------
   // Derived Data: Forfeiture offsets (#444)
   // -------------------------------------------------------------------------
-  /** Net figures only render once the offsets have actually arrived. */
-  const netActive = costView === 'net' && (
-    grandfatherExisting ? grandfatherData !== null : forfeitureData !== null
+  /** Net figures only render once the offsets and gross cost for this view have both arrived. */
+  const netActive = costView === 'net' && !loading && (
+    grandfatherExisting ? grandfatherData !== null : forfeitureData !== null && !forfeitureLoading
   );
 
   const reportView = useMemo(() => ({
@@ -972,8 +998,8 @@ export default function ScenarioCostComparison() {
   }, [activeWorkspace?.id, selectedScenarioIds, anchorScenarioId, reportView]);
 
   /** The workbook carries exactly the figures on screen, so wait for them to load. */
-  const summaryReady = !loading && costSummary.length > 0
-    && !grandfatherLoading && !(costView === 'net' && forfeitureLoading);
+  const summaryReady = exportState === 'ready' && costSummary.length > 0
+    && !grandfatherLoading && !forfeitureLoading;
 
   const handleSummaryExport = useCallback(async () => {
     if (!activeWorkspace?.id || costSummary.length === 0) return;
@@ -1004,16 +1030,15 @@ export default function ScenarioCostComparison() {
       splitActive, vestingSchedule, forfeiturePolicy, grandfatherExisting, grandfatherCutoffYear,
       comparisonData, appliedEffectiveYear]);
 
-  // Only a set effective year makes the comparison depend on the anchor.
-  const effectiveAnchorId = requestedEffectiveYear === null ? '' : anchorScenarioId;
-
   const fetchComparison = useCallback(async () => {
+    const isLatest = comparisonRequests.begin();
     if (!activeWorkspace?.id || selectedScenarioIds.length === 0) {
       setComparisonData(null);
+      setSettledComparisonKey(comparisonKey);
       return;
     }
 
-    setLoading(true);
+    setSettledComparisonKey(null);
     setError(null);
     try {
       const data = await compareDCPlanAnalytics(
@@ -1028,8 +1053,10 @@ export default function ScenarioCostComparison() {
           ? { anchorId: effectiveAnchorId, year: requestedEffectiveYear }
           : undefined,
       );
+      if (!isLatest()) return;
       setComparisonData(data);
     } catch (err) {
+      if (!isLatest()) return;
       // #791: a saved year these runs can't use falls back to the first year (refetches).
       if (requestedEffectiveYear !== null && err instanceof ApiError && err.status === 400) {
         setEffectiveYear(null);
@@ -1038,10 +1065,10 @@ export default function ScenarioCostComparison() {
       console.error('Failed to fetch comparison:', err);
       setError(err instanceof Error ? err.message : 'Failed to load comparison data');
       setComparisonData(null);
-    } finally {
-      setLoading(false);
     }
-  }, [activeWorkspace?.id, selectedScenarioIds, cohort, effectiveAnchorId, requestedEffectiveYear]);
+    setSettledComparisonKey(comparisonKey);
+  }, [activeWorkspace?.id, selectedScenarioIds, cohort, effectiveAnchorId, requestedEffectiveYear,
+      comparisonKey, comparisonRequests]);
 
   /**
    * #444: the forfeiture offset comes from the endpoint the Vesting screens
@@ -1050,30 +1077,34 @@ export default function ScenarioCostComparison() {
    * (scenario_id, simulation_year) — no second page visit, no new endpoint.
    */
   const fetchForfeitures = useCallback(async () => {
+    const isLatest = forfeitureRequests.begin();
     if (!activeWorkspace?.id || selectedScenarioIds.length === 0) {
       setForfeitureData(null);
       return;
     }
 
-    setForfeitureLoading(true);
+    setSettledForfeitureKey(null);
     setForfeitureError(null);
     try {
       const data = await getForfeitureProjection(activeWorkspace.id, {
         scenarioIds: selectedScenarioIds,
         scheduleType: vestingSchedule,
         forfeiturePolicy,
+        cohort,
       });
+      if (!isLatest()) return;
       setForfeitureData(data);
     } catch (err) {
+      if (!isLatest()) return;
       console.error('Failed to fetch forfeiture projection:', err);
       setForfeitureError(
         err instanceof Error ? err.message : 'Failed to load forfeiture projection'
       );
       setForfeitureData(null);
-    } finally {
-      setForfeitureLoading(false);
     }
-  }, [activeWorkspace?.id, selectedScenarioIds, vestingSchedule, forfeiturePolicy]);
+    setSettledForfeitureKey(forfeitureKey);
+  }, [activeWorkspace?.id, selectedScenarioIds, vestingSchedule, forfeiturePolicy, cohort,
+      forfeitureKey, forfeitureRequests]);
 
   const fetchGrandfatheredCost = useCallback(async () => {
     if (!activeWorkspace?.id || !anchorScenarioId || grandfatherCutoffYear === null) {
@@ -1118,12 +1149,8 @@ export default function ScenarioCostComparison() {
     // Don't fetch comparison while scenarios are still loading
     if (loadingScenarios) return;
 
-    if (selectedScenarioIds.length > 0) {
-      fetchComparison();
-    } else {
-      setComparisonData(null);
-    }
-  }, [selectedScenarioIds, fetchComparison, loadingScenarios]);
+    fetchComparison();
+  }, [fetchComparison, loadingScenarios]);
 
   // #444: only pay for the forfeiture projection when the Net view is showing.
   useEffect(() => {
@@ -1132,10 +1159,13 @@ export default function ScenarioCostComparison() {
     if (costView === 'net' && !grandfatherExisting && selectedScenarioIds.length > 0) {
       fetchForfeitures();
     } else {
+      forfeitureRequests.cancel();
+      setSettledForfeitureKey(null);
       setForfeitureData(null);
       setForfeitureError(null);
     }
-  }, [costView, grandfatherExisting, selectedScenarioIds, fetchForfeitures, loadingScenarios]);
+  }, [costView, grandfatherExisting, selectedScenarioIds, fetchForfeitures, loadingScenarios,
+      forfeitureRequests]);
 
   useEffect(() => {
     if (loadingScenarios) return;
@@ -1455,7 +1485,7 @@ export default function ScenarioCostComparison() {
               <button
                 key={format}
                 onClick={() => handleExport(format)}
-                disabled={selectedScenarioIds.length === 0 || exporting !== null || reportBusy !== null}
+                disabled={exportsBlocked}
                 title={title}
                 className="py-2 bg-surface-raised border border-border-strong rounded-lg text-xs font-bold text-ink-muted hover:bg-surface-subtle flex items-center justify-center transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
@@ -1480,7 +1510,7 @@ export default function ScenarioCostComparison() {
           <ReportExportButtons
             onExport={handleReportExport}
             busy={reportBusy}
-            disabled={selectedScenarioIds.length === 0 || exporting !== null}
+            disabled={exportsBlocked}
           />
           <div className="space-y-1.5 pt-1">
             <input
@@ -1502,7 +1532,12 @@ export default function ScenarioCostComparison() {
               Include detailed appendix slides
             </label>
           </div>
-          {reportNote && <p className="text-[11px] text-ink-subtle">{reportNote}</p>}
+          {exportState === 'failed' && (
+            <p className="text-[11px] text-danger-ink">
+              Exports need the comparison for effective year {requestedEffectiveYear}, which failed to load. Retry it first.
+            </p>
+          )}
+          {exportState === 'ready' && reportNote && <p className="text-[11px] text-ink-subtle">{reportNote}</p>}
           {exporting === 'xlsx' && (
             <p className="text-[11px] text-ink-subtle">
               Large Excel exports can take several minutes. Tableau is much faster.

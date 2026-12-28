@@ -28,6 +28,11 @@ from planalign_api.models.report import (
     ReportModelingInputs,
 )
 from planalign_api.models.vesting import VestingScheduleConfig, VestingScheduleType
+from planalign_api.services.cohort import (
+    cohort_predicate,
+    cohort_where_clause,
+    resolve_first_year as _resolve_first_year,
+)
 from planalign_api.services.duckdb_access import open_result_database
 from planalign_api.services.employer_cost_service import build_employer_cost_offsets
 from planalign_api.services.vesting_service import (
@@ -68,24 +73,13 @@ class ForfeitureYearOffset:
 
 
 def _cohort_sql(cohort: ReportCohort, first_year: int | None) -> str:
-    """Match ``AnalyticsService._cohort_predicate`` exactly (NULL hire dates excluded)."""
-    if cohort == "all" or first_year is None:
-        return ""
-    if cohort == "new_hires":
-        return f"employee_hire_date >= DATE '{int(first_year)}-01-01'"
-    return f"employee_hire_date < DATE '{int(first_year)}-01-01'"
+    """The shared cohort condition; empty when the run has no simulated years."""
+    return "" if first_year is None else cohort_predicate(cohort, first_year)
 
 
 def _where_clause(*predicates: str) -> str:
     parts = [p for p in predicates if p]
     return f"WHERE {' AND '.join(parts)}" if parts else ""
-
-
-def _resolve_first_year(conn: duckdb.DuckDBPyConnection) -> int | None:
-    row = conn.execute(
-        "SELECT MIN(simulation_year) FROM fct_workforce_snapshot"
-    ).fetchone()
-    return int(row[0]) if row and row[0] is not None else None
 
 
 def read_year_headcount_comp(
@@ -416,11 +410,15 @@ def apply_offset_rows(
     offsets: list[Any],
     policy: ForfeiturePolicy,
 ) -> dict[int, ForfeitureYearOffset]:
-    """Turn ``EmployerCostOffsetRow`` items into per-year offset and net figures."""
+    """Turn ``EmployerCostOffsetRow`` items into per-year offset and net figures.
+
+    A year absent from ``gross_by_year`` had no employees in the cohort, so it
+    cost nothing; a year mapped to ``None`` has an unknown cost.
+    """
     reduces = POLICY_REDUCES_EMPLOYER_COST[policy]
     result: dict[int, ForfeitureYearOffset] = {}
     for item in offsets:
-        gross = gross_by_year.get(item.simulation_year)
+        gross = gross_by_year.get(item.simulation_year, 0.0)
         if not item.basis_available or item.offset_amount is None:
             result[item.simulation_year] = ForfeitureYearOffset(
                 year=item.simulation_year,
@@ -431,10 +429,10 @@ def apply_offset_rows(
         offset_amt = float(item.offset_amount)
         net_amt: float | None = None
         if gross is not None:
-            net_dec = Decimal(str(gross)) - (
-                item.offset_amount if reduces else Decimal("0")
+            # Not floored at zero: Cost Comparison and the CLI show the same net.
+            net_amt = float(
+                Decimal(str(gross)) - (item.offset_amount if reduces else Decimal("0"))
             )
-            net_amt = float(max(Decimal("0"), net_dec))
         result[item.simulation_year] = ForfeitureYearOffset(
             year=item.simulation_year,
             forfeiture_offset=offset_amt,
@@ -453,8 +451,7 @@ def read_forfeiture_offsets(
     """Recognized forfeiture offsets and net employer cost per simulation year."""
     try:
         with open_result_database(str(database_path)) as conn:
-            first_year = _resolve_first_year(conn)
-            where = _where_clause(_cohort_sql(cohort, first_year))
+            where = cohort_where_clause(conn, cohort)
             forfeiture_rows = project_forfeitures_for_connection(conn, schedule, where)
     except duckdb.Error as exc:
         logger.debug("Forfeiture projection unavailable for %s: %s", database_path, exc)

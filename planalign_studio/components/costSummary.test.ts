@@ -12,6 +12,7 @@ import type {
 import {
   ANCHOR_NOTE,
   buildCostSummary,
+  comparisonYears,
   compensationMatrixTSV,
   costMatrixTSV,
   formatCurrency,
@@ -92,6 +93,24 @@ const NET_VIEW: CostSummaryView = {
 };
 
 const byId = (summary: ScenarioSummary[], id: string) => summary.find(item => item.scenario_id === id)!;
+
+describe('comparisonYears', () => {
+  const left = [analytics('base', [[2025, 100, 0, 1_000, 1_000], [2026, 100, 0, 1_000, 1_000]])];
+
+  it('keeps a year with no one in the cohort when leavers offset it', () => {
+    expect(comparisonYears(left)).toEqual([2025, 2026]);
+    expect(comparisonYears(left, [offset(2025, null), offset(2027, 0)])).toEqual([2025, 2026]);
+
+    const rows = [offset(2027, 50)];
+    const years = comparisonYears(left, rows);
+    expect(years).toEqual([2025, 2026, 2027]);
+    const [base] = buildCostSummary({
+      ...NET_INPUTS, analytics: left, scenarioIds: ['base'], years,
+      net: { offsets: new Map([['base', new Map([[2027, rows[0]]])]]), policyReducesCost: true },
+    });
+    expect(base.totals.net_employer_cost).toBe(150);
+  });
+});
 
 describe('cost summary derivation', () => {
   const summary = buildCostSummary(NET_INPUTS);
