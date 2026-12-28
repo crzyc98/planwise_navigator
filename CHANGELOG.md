@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Export buttons wait until the page finishes updating, so an export always uses the effective year and other settings shown.
   - The report API returns a 400 for an effective year after the last simulated year. A report no longer mentions an effective year that changes nothing.
   - Reports with a later effective year now use the same years as the page and carry its warning that the figures are an approximation. Reports also say when net or grandfathered costs could not be calculated, instead of leaving them blank without a reason.
+- A plan design with a tenure-graded match band that has no tiers now fails when the config loads, with a message naming the band (for example "0-2 years") (#1440). Before, the run started and then stopped partway once a match-eligible employee fell in that range. **Saved configs with such a band now fail at load**, even if nobody falls in the range or the design uses another match family; add a tier to the band, or remove the band if the design does not use it.
 
 ## [4.1.0] - 2026-12-28
 
