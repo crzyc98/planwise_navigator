@@ -22,7 +22,7 @@ from ..models.analytics import (
     RateBases,
 )
 from ..models.employer_cost import ForfeiturePolicy
-from ..models.vesting import VestingScheduleConfig
+from ..models.vesting import ForfeitureYearRow, VestingScheduleConfig
 from .duckdb_access import open_result_database
 from planalign_core.constants import TABLE_FCT_WORKFORCE_SNAPSHOT
 
@@ -67,9 +67,39 @@ class EmployerCostSummary:
     employer_cost_pct_of_capped_compensation: float
 
 
+_ADDITIVE_FORFEITURE_FIELDS = (
+    "terminated_employee_count",
+    "vesting_eligible_count",
+    "total_employer_contributions",
+    "vested_amount",
+    "forfeited_amount",
+)
+
 _CONTRIBUTOR_COMPENSATION_SQL = (
     "COALESCE(SUM(prorated_annual_compensation) FILTER (WHERE {condition}), 0)"
 )
+
+
+def _combine_forfeitures(
+    baseline: List[ForfeitureYearRow], proposed: List[ForfeitureYearRow]
+) -> Optional[List[ForfeitureYearRow]]:
+    """Add two cohorts' forfeitures by year; None when the years differ."""
+    if [r.simulation_year for r in baseline] != [r.simulation_year for r in proposed]:
+        return None
+    return [
+        old.model_copy(
+            update={
+                **{
+                    field: getattr(old, field) + getattr(new, field)
+                    for field in _ADDITIVE_FORFEITURE_FIELDS
+                },
+                "has_prior_year_basis": (
+                    old.has_prior_year_basis and new.has_prior_year_basis
+                ),
+            }
+        )
+        for old, new in zip(baseline, proposed, strict=True)
+    ]
 
 
 def _year_average_sql(exclude_zeros: bool) -> dict[str, str]:
@@ -539,6 +569,15 @@ class AnalyticsService:
                     | set(baseline_population)
                     | set(proposed_baseline_population)
                 )
+                combined_forfeitures = _combine_forfeitures(
+                    baseline_forfeitures, proposed_forfeitures
+                )
+                if combined_forfeitures is None:
+                    combined_forfeitures = []
+                    warnings.append(
+                        f"{scenario_name} covers different years from the baseline, "
+                        "so its cost net of forfeitures is not available."
+                    )
                 year_rows: List[GrandfatheredCostYear] = []
                 for year in years:
                     expected = baseline_population.get(year, (0, Decimal("0.00")))
@@ -576,42 +615,7 @@ class AnalyticsService:
                         scenario_name=scenario_name,
                         years=year_rows,
                         employer_cost_offsets=build_employer_cost_offsets(
-                            [
-                                baseline_row.model_copy(
-                                    update={
-                                        "terminated_employee_count": (
-                                            baseline_row.terminated_employee_count
-                                            + proposed_row.terminated_employee_count
-                                        ),
-                                        "vesting_eligible_count": (
-                                            baseline_row.vesting_eligible_count
-                                            + proposed_row.vesting_eligible_count
-                                        ),
-                                        "total_employer_contributions": (
-                                            baseline_row.total_employer_contributions
-                                            + proposed_row.total_employer_contributions
-                                        ),
-                                        "vested_amount": (
-                                            baseline_row.vested_amount
-                                            + proposed_row.vested_amount
-                                        ),
-                                        "forfeited_amount": (
-                                            baseline_row.forfeited_amount
-                                            + proposed_row.forfeited_amount
-                                        ),
-                                        "has_prior_year_basis": (
-                                            baseline_row.has_prior_year_basis
-                                            and proposed_row.has_prior_year_basis
-                                        ),
-                                    }
-                                )
-                                for baseline_row, proposed_row in zip(
-                                    baseline_forfeitures,
-                                    proposed_forfeitures,
-                                    strict=True,
-                                )
-                            ],
-                            forfeiture_policy,
+                            combined_forfeitures, forfeiture_policy
                         ),
                     )
                 )
@@ -745,7 +749,6 @@ class AnalyticsService:
         Queries fct_workforce_snapshot for contribution data.
         """
         try:
-
             resolved = self.db_resolver.resolve(workspace_id, scenario_id)
             if not resolved.exists:
                 logger.error(f"Database not found for scenario {scenario_id}")

@@ -233,6 +233,13 @@ def _design_table(report: ScenarioReport) -> ReportTable:
     )
 
 
+def _latest_rates(scenario: ReportScenario) -> ReportYear | None:
+    """The last year with participation figures; a cohort can be empty after it."""
+    rated = [y for y in scenario.years if y.participation_rate is not None]
+    years = rated or scenario.years
+    return years[-1] if years else None
+
+
 def _summary_table(
     report: ScenarioReport, available: list[ReportScenario]
 ) -> ReportTable:
@@ -243,7 +250,7 @@ def _summary_table(
     does not; differences from the anchor are blank for a mismatched period.
     """
     differ = _periods_differ(report)
-    finals = {s.years[-1].year for s in available if s.years}
+    finals = {y.year for y in map(_latest_rates, available) if y}
     last = next(iter(finals)) if len(finals) == 1 else "final year" if finals else None
     header = ["Scenario", "Total employer cost"]
     if report.is_comparison:
@@ -255,10 +262,12 @@ def _summary_table(
     ]
     rows = []
     for scenario in available:
-        final = scenario.years[-1] if scenario.years else ReportYear(year=0)
+        final = _latest_rates(scenario) or ReportYear(year=0)
         label = scenario_label(report, scenario)
         if differ:
             label += f" ({_scenario_period(scenario)})"
+        elif len(finals) > 1:
+            label += f" (rates for {final.year})"
         row = [label, _money(scenario.total_employer_cost)]
         if report.is_comparison:
             row += _summary_difference(scenario)

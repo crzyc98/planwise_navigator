@@ -585,6 +585,8 @@ def _apply_grandfathering(
         if series is None:
             logger.error("No grandfathered series for %s", scenario.scenario_id)
             raise ReportRequestError(_grandfather_failure(opts, scenario.name))
+        if opts.cost_view == "net":
+            _require_anchor_years(scenario, anchor, opts)
         _explain_blank_years(report, scenario, series)
         _splice_grandfathered_costs(scenario, series)
         if opts.cost_view == "net":
@@ -594,6 +596,14 @@ def _apply_grandfathering(
                 gross_map, series.employer_cost_offsets, gf.forfeiture_policy
             )
             _store_scenario_forfeitures(scenario, offsets)
+
+
+def _require_anchor_years(
+    scenario: ReportScenario, anchor: ReportScenario, opts: ReportOptions
+) -> None:
+    """Two runs' forfeitures can only be combined when their years match."""
+    if [yr.year for yr in scenario.years] != [yr.year for yr in anchor.years]:
+        raise ReportRequestError(_grandfather_failure(opts, scenario.name))
 
 
 def _grandfathered_comparison(
@@ -708,9 +718,36 @@ def _recompute_net_totals(scenario: ReportScenario) -> None:
     )
 
 
+def _add_empty_cohort_years(
+    scenario: ReportScenario, offsets: dict[int, ForfeitureYearOffset]
+) -> None:
+    """Add years with no one left in the cohort, which last year's leavers offset.
+
+    The Cost Comparison page shows the same years (``emptyCohortYears``).
+    """
+    shown = {yr.year for yr in scenario.years}
+    scenario.years.extend(
+        ReportYear(
+            year=year,
+            employer_cost=0.0,
+            active_headcount=0,
+            terminated_headcount=0,
+            total_compensation=0.0,
+            capped_compensation=0.0,
+            employer_match=0.0,
+            employer_core=0.0,
+        )
+        for year, item in offsets.items()
+        if item.cohort_empty and item.forfeiture_offset is not None
+        if year not in shown
+    )
+    scenario.years.sort(key=lambda yr: yr.year)
+
+
 def _store_scenario_forfeitures(
     scenario: ReportScenario, offsets: dict[int, ForfeitureYearOffset]
 ) -> None:
+    _add_empty_cohort_years(scenario, offsets)
     for yr in scenario.years:
         item = offsets.get(yr.year)
         if item is None:

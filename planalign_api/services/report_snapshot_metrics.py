@@ -8,7 +8,7 @@ All queries degrade gracefully on minimal or legacy schemas by returning ``None`
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 import logging
 from pathlib import Path
@@ -33,6 +33,7 @@ from planalign_api.services.duckdb_access import open_result_database
 from planalign_api.services.employer_cost_service import build_employer_cost_offsets
 from planalign_api.services.vesting_service import (
     SCHEDULE_INFO,
+    empty_cohort_years,
     project_forfeitures_for_connection,
 )
 
@@ -66,6 +67,7 @@ class ForfeitureYearOffset:
     year: int
     forfeiture_offset: float | None
     net_employer_cost: float | None
+    cohort_empty: bool = False
 
 
 def _cohort_sql(cohort: ReportCohort, first_year: int | None) -> str:
@@ -448,14 +450,22 @@ def read_forfeiture_offsets(
     policy: ForfeiturePolicy,
     cohort: ReportCohort = "all",
 ) -> dict[int, ForfeitureYearOffset]:
-    """Recognized forfeiture offsets and net employer cost per simulation year."""
+    """Recognized forfeiture offsets and net employer cost per simulation year.
+
+    A year with no one left in the cohort cost $0, so it is netted from there.
+    """
     try:
         with open_result_database(str(database_path)) as conn:
             first_year = _resolve_first_year(conn)
             where = _where_clause(_cohort_sql(cohort, first_year))
             forfeiture_rows = project_forfeitures_for_connection(conn, schedule, where)
+            empty_years = empty_cohort_years(conn, where)
     except duckdb.Error as exc:
         logger.debug("Forfeiture projection unavailable for %s: %s", database_path, exc)
         return {}
     offsets = build_employer_cost_offsets(forfeiture_rows, policy)
-    return apply_offset_rows(gross_by_year, offsets, policy)
+    gross = {**dict.fromkeys(empty_years, 0.0), **gross_by_year}
+    return {
+        year: replace(item, cohort_empty=year in empty_years)
+        for year, item in apply_offset_rows(gross, offsets, policy).items()
+    }

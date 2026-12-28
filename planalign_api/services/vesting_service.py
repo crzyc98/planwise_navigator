@@ -302,6 +302,15 @@ def _simulation_years(conn) -> List[int]:
     return [int(row[0]) for row in rows]
 
 
+def empty_cohort_years(conn, where_clause: str) -> List[int]:
+    """Simulated years in which ``where_clause`` selects no employees."""
+    rows = conn.execute(f"""
+        SELECT DISTINCT simulation_year FROM fct_workforce_snapshot {where_clause}
+        """).fetchall()
+    employed = {row[0] for row in rows}
+    return [year for year in _simulation_years(conn) if year not in employed]
+
+
 def _forfeiture_row(
     year: int,
     employees: List[dict],
@@ -714,9 +723,8 @@ class VestingService:
         if not years:
             return None
         predicate = cohort_predicate(cohort, years[0])
-        rows = project_forfeitures_for_connection(
-            conn, schedule, f"WHERE {predicate}" if predicate else ""
-        )
+        where = f"WHERE {predicate}" if predicate else ""
+        rows = project_forfeitures_for_connection(conn, schedule, where)
 
         return ScenarioForfeitureSeries(
             scenario_id=scenario_id,
@@ -728,6 +736,7 @@ class VestingService:
             total_vested=sum((row.vested_amount for row in rows), Decimal("0")),
             total_forfeited=sum((row.forfeited_amount for row in rows), Decimal("0")),
             employer_cost_offsets=build_employer_cost_offsets(rows, policy),
+            empty_cohort_years=empty_cohort_years(conn, where),
         )
 
     def project_forfeitures(

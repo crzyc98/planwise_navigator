@@ -12,8 +12,10 @@ import type {
 import {
   ANCHOR_NOTE,
   buildCostSummary,
+  comparisonYears,
   compensationMatrixTSV,
   costMatrixTSV,
+  emptyCohortYears,
   formatCurrency,
   formatPercent,
   formatSigned,
@@ -93,6 +95,53 @@ const NET_VIEW: CostSummaryView = {
 
 const byId = (summary: ScenarioSummary[], id: string) => summary.find(item => item.scenario_id === id)!;
 
+describe('a year with no one left in the cohort', () => {
+  const stayed: Year[] = [[2025, 100, 0, 1_000, 1_000], [2026, 100, 0, 1_000, 1_000]];
+  const both = [analytics('base', stayed), analytics('rich', stayed)];
+  const rows = {
+    base: [offset(2025, null), offset(2026, 0), offset(2027, 50)],
+    rich: [offset(2025, null), offset(2026, 0), offset(2027, 0)],
+  };
+  const empty = (items: EmployerCostOffsetRow[], years: number[]) =>
+    emptyCohortYears({ employer_cost_offsets: items, empty_cohort_years: years });
+
+  function summarize(emptyYears: Map<string, Set<number>>): ScenarioSummary[] {
+    return buildCostSummary({
+      ...NET_INPUTS, analytics: both, years: [2025, 2026, 2027], split: true,
+      net: {
+        offsets: new Map(Object.entries(rows).map(([id, items]) =>
+          [id, new Map(items.map(item => [item.simulation_year, item]))])),
+        emptyYears, policyReducesCost: true,
+      },
+    });
+  }
+
+  it('is shown only when it is empty and its offset was measured', () => {
+    expect([...empty(rows.base, [2025, 2027])]).toEqual([2027]);
+    expect([...empty(rows.base, [])]).toEqual([]);
+    expect([...empty(rows.base, [2025, 2026, 2027])]).toEqual([]);
+    expect(comparisonYears(both)).toEqual([2025, 2026]);
+    expect(comparisonYears(both, [empty(rows.base, [2027])])).toEqual([2025, 2026, 2027]);
+    expect(comparisonYears([], [empty(rows.base, [2027])])).toEqual([]);
+  });
+
+  it("costs $0 less the previous year's forfeitures", () => {
+    const [base, rich] = summarize(new Map([['base', new Set([2027])], ['rich', new Set([2027])]]));
+    expect(base.years[2]).toMatchObject({
+      has_data: true, employer_cost: 0, employer_match: 0, employer_core: 0,
+      forfeiture_offset: 50, net_employer_cost: -50, total_compensation: 0,
+    });
+    expect(rich.years[2]).toMatchObject({ employer_cost: 0, employer_cost_vs_anchor: 0, net_employer_cost: 0 });
+    expect(base.totals).toMatchObject({ employer_cost: 200, net_employer_cost: 150, total_compensation: 2_000 });
+    expect(rich.totals.net_employer_cost_vs_anchor).toBe(50);
+  });
+
+  it('is not assumed to cost $0 when the server does not say it is empty', () => {
+    const [base] = summarize(new Map());
+    expect(base.years[2]).toMatchObject({ has_data: false, employer_cost: null, net_employer_cost: null });
+  });
+});
+
 describe('cost summary derivation', () => {
   const summary = buildCostSummary(NET_INPUTS);
   const base = byId(summary, 'base');
@@ -160,6 +209,18 @@ describe('cost summary derivation', () => {
     }), 'base');
     expect(net.years[1].net_employer_cost).toBe(1_000 - 4_000);
     expect(net.totals.net_employer_cost).toBeNull();
+  });
+
+  it('has no net total or difference for a scenario without a forfeiture projection', () => {
+    for (const offsets of [new Map([...OFFSETS, ['rich', new Map()]]), new Map([['base', OFFSETS.get('base')!]])]) {
+      const result = buildCostSummary({ ...NET_INPUTS, net: { offsets, policyReducesCost: true } });
+      const { totals } = byId(result, 'rich');
+      expect(totals.employer_cost).toBe(380_000);
+      expect(totals.net_employer_cost).toBeNull();
+      expect(totals.notes.net_employer_cost).toBe('No forfeiture projection for this scenario.');
+      expect(totals.net_employer_cost_vs_anchor).toBeNull();
+      expect(byId(result, 'base').totals.net_employer_cost).toBe(351_000);
+    }
   });
 
   it('splits match and core only when the split is shown', () => {

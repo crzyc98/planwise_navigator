@@ -10684,6 +10684,11 @@ export interface components {
              * @description Per-year employer cost offsets implied by the requested forfeiture policy (#444). Indexed by the year the offset applies to, which is one year after the terminations that generated it.
              */
             employer_cost_offsets: components["schemas"]["EmployerCostOffsetRow"][];
+            /**
+             * Empty Cohort Years
+             * @description Simulated years with no employees in the requested cohort. They cost nothing, but the previous year's leavers can still offset them.
+             */
+            empty_cohort_years: number[];
             /** Scenario Id */
             scenario_id: string;
             /** Scenario Name */

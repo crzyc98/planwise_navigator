@@ -17240,6 +17240,14 @@
             "title": "Employer Cost Offsets",
             "type": "array"
           },
+          "empty_cohort_years": {
+            "description": "Simulated years with no employees in the requested cohort. They cost nothing, but the previous year's leavers can still offset them.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Empty Cohort Years",
+            "type": "array"
+          },
           "scenario_id": {
             "minLength": 1,
             "title": "Scenario Id",
@@ -17276,7 +17284,8 @@
           "total_employer_contributions",
           "total_vested",
           "total_forfeited",
-          "employer_cost_offsets"
+          "employer_cost_offsets",
+          "empty_cohort_years"
         ],
         "title": "ScenarioForfeitureSeries",
         "type": "object"

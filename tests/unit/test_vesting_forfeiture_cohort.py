@@ -197,3 +197,30 @@ def test_powerpoint_net_cost_goes_below_zero_like_the_page(dated_db: Path) -> No
         dated_db, {year: gross}, SCHEDULE, POLICY, "baseline"
     )
     assert report[year].net_employer_cost == pytest.approx(-100.0)
+
+
+def test_a_year_with_no_one_left_nets_the_leavers_from_zero(tmp_path: Path) -> None:
+    employees = [row for row in EMPLOYEES if row[0] != "new_stayer"]
+    path = _write_db(tmp_path / "emptied.duckdb", employees)
+
+    # The last new hire leaves in 2027, so 2028 has an offset and no employees.
+    page = _series(path, "new_hires")
+    assert page.empty_cohort_years == [2028]
+    assert _series(path, "all").empty_cohort_years == []
+
+    gross = _gross(path, "new_hires")
+    assert 2028 not in gross
+    report = read_forfeiture_offsets(path, gross, SCHEDULE, POLICY, "new_hires")
+    assert [year for year, item in report.items() if item.cohort_empty] == [2028]
+    assert report[2028].net_employer_cost == pytest.approx(-600.0)
+
+
+def test_a_year_without_an_irs_limit_is_not_an_empty_one(dated_db: Path) -> None:
+    with duckdb.connect(str(dated_db)) as conn:
+        conn.execute("DELETE FROM config_irs_limits WHERE limit_year = 2028")
+
+    gross = _gross(dated_db, "new_hires")
+    assert 2028 not in gross
+    assert _series(dated_db, "new_hires").empty_cohort_years == []
+    report = read_forfeiture_offsets(dated_db, gross, SCHEDULE, POLICY, "new_hires")
+    assert report[2028].net_employer_cost is None

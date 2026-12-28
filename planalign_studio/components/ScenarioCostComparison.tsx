@@ -50,12 +50,14 @@ import { buildSeedRangeView, seedRangeHiddenReason, SEED_RANGE_FOOTNOTE } from '
 import { useEnsembleCostRanges } from '../hooks/useEnsembleCostRanges';
 import {
   buildCostSummary,
+  comparisonYears,
   cumulativeCostRows,
   runIdsFromAnalytics,
   compensationMatrixTSV,
   costMatrixTSV,
   differenceFromAnchor,
   displayedCost,
+  emptyCohortYears,
   formatCurrency,
   formatPercent,
   toSummaryExportRequest,
@@ -580,16 +582,14 @@ export default function ScenarioCostComparison() {
   // -------------------------------------------------------------------------
   // Derived Data: Years from comparison data
   // -------------------------------------------------------------------------
-  const years = useMemo(() => {
-    if (!comparisonData || comparisonData.analytics.length === 0) return [];
-    const allYears = new Set<number>();
-    comparisonData.analytics.forEach(a => {
-      a.contribution_by_year.forEach(y => allYears.add(y.year));
-      // #791: a combined year with no result still gets its column.
-      (a.year_sources ?? []).forEach(source => allYears.add(source.year));
-    });
-    return Array.from(allYears).sort((a, b) => a - b);
-  }, [comparisonData]);
+  /** Only the net view reads forfeitures, so this is empty in the gross and grandfathered views. */
+  const emptyYears = useMemo(() => new Map(
+    (forfeitureData?.scenarios ?? []).map(series => [series.scenario_id, emptyCohortYears(series)])
+  ), [forfeitureData]);
+  const years = useMemo(
+    () => comparisonYears(comparisonData?.analytics ?? [], emptyYears.values()),
+    [comparisonData, emptyYears]
+  );
 
   // -------------------------------------------------------------------------
   // Derived Data: Seed ranges beside gross employer cost
@@ -821,10 +821,10 @@ export default function ScenarioCostComparison() {
     years,
     cohort,
     grandfather: grandfatherInput,
-    net: netActive ? { offsets: offsetsByScenario, policyReducesCost } : null,
+    net: netActive ? { offsets: offsetsByScenario, emptyYears, policyReducesCost } : null,
     split: splitActive,
   }), [comparisonData, orderedScenarioIds, anchorScenarioId, years, cohort, grandfatherInput,
-      netActive, offsetsByScenario, policyReducesCost, splitActive]);
+      netActive, offsetsByScenario, emptyYears, policyReducesCost, splitActive]);
 
   const scenarioNames = useMemo(() => Object.fromEntries(
     (comparisonData?.analytics ?? []).map(item => [
@@ -838,7 +838,7 @@ export default function ScenarioCostComparison() {
     if (!anchorAnalytics || !anchor) return null;
     return {
       name: anchorAnalytics.scenario_name,
-      yearCount: anchorAnalytics.contribution_by_year.length,
+      yearCount: anchor.years.filter(year => year.has_data).length,
       totalCost: anchor.totals.employer_cost,
       totalCostPctOfCappedCompensation: anchor.totals.cost_pct_of_capped_pay,
     };

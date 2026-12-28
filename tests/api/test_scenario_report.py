@@ -1326,3 +1326,106 @@ def test_scenario_with_an_empty_cohort_shows_the_anchors_early_years(env):
     assert [y.year for y in scenario.years] == [2025]
     assert scenario.total_employer_cost == report.anchor.years[0].employer_cost
     assert scenario.scenario_id in {p.scenario_id for p in report.provenance}
+
+
+# --------------------------------------------------------------------------
+# Net of forfeitures when a cohort or a run has no year to match (#1462)
+# --------------------------------------------------------------------------
+def _add_vesting_columns(env: Env) -> None:
+    """The columns the forfeiture projection reads, absent from the shared fixture."""
+    for scenario in (env.baseline, env.richer):
+        with duckdb.connect(str(_db_path(env, scenario))) as conn:
+            for column in (
+                "current_tenure DOUBLE DEFAULT 5",
+                "tenure_band VARCHAR DEFAULT '5-9'",
+                "annual_hours_worked DOUBLE DEFAULT 2080",
+                "total_employer_contributions DECIMAL(12, 2) DEFAULT 1000",
+            ):
+                conn.execute(f"ALTER TABLE fct_workforce_snapshot ADD COLUMN {column}")
+
+
+def _add_2027(conn: duckdb.DuckDBPyConnection, employee_id: str) -> None:
+    conn.execute(
+        "INSERT INTO fct_workforce_snapshot SELECT * REPLACE "
+        "(2027 AS simulation_year) FROM fct_workforce_snapshot "
+        "WHERE employee_id = ? AND simulation_year = 2026",
+        [employee_id],
+    )
+
+
+def _empty_new_hire_cohort_in_2027(env: Env) -> None:
+    """One new hire leaves in 2026; only the anchor's leaver forfeits anything."""
+    _add_vesting_columns(env)
+    for scenario, tenure in ((env.baseline, 1), (env.richer, 30)):
+        _hire_in_first_year(env, scenario, "2025, 2026")
+        with duckdb.connect(str(_db_path(env, scenario))) as conn:
+            conn.execute(
+                "UPDATE fct_workforce_snapshot SET current_tenure = ? "
+                "WHERE employee_id = 'e1'",
+                [tenure],
+            )
+            conn.execute(
+                "UPDATE fct_workforce_snapshot SET employment_status = 'terminated' "
+                "WHERE employee_id = 'e1' AND simulation_year = 2026"
+            )
+            _add_2027(conn, "e2")
+
+
+def test_net_cohort_keeps_the_offset_of_a_year_with_no_one_left(env):
+    """2026's leavers offset 2027, as on Cost Comparison, though no one remains."""
+    _empty_new_hire_cohort_in_2027(env)
+    report = _build_with(env, cost_view="net", cohort="new_hires")
+    anchor, richer = report.scenarios
+
+    last = anchor.years[-1]
+    assert (last.year, last.employer_cost) == (2027, 0.0)
+    assert last.forfeiture_offset and last.forfeiture_offset > 0
+    assert last.net_employer_cost == -last.forfeiture_offset
+    assert anchor.total_net_employer_cost == pytest.approx(
+        anchor.total_employer_cost - anchor.total_forfeiture_offset
+    )
+
+    # The other run forfeits nothing, but still covers the same years.
+    assert richer.years[-1].forfeiture_offset == 0
+    assert richer.total_net_difference_from_anchor is not None
+    assert "year_mismatch" not in {w.code for w in report.warnings}
+
+    summary = next(t for t in report_tables(report) if t.key == "summary")
+    assert "Participation (2026)" in summary.header
+
+
+def test_summary_names_the_rate_year_when_one_cohort_empties_first(env):
+    _empty_new_hire_cohort_in_2027(env)
+    with duckdb.connect(str(_db_path(env, env.baseline))) as conn:
+        conn.execute("INSERT INTO config_irs_limits VALUES (2027, 370000)")
+        _add_2027(conn, "e1")
+    report = _build_with(env, cost_view="net", cohort="new_hires")
+
+    summary = next(t for t in report_tables(report) if t.key == "summary")
+    assert "Participation (final year)" in summary.header
+    assert [row[0] for row in summary.rows] == [
+        "Baseline (anchor) (rates for 2027)",
+        "Richer Match (rates for 2026)",
+    ]
+
+
+def test_a_year_with_an_unknown_cost_is_not_shown_as_free(env):
+    """2027 has new hires but no IRS limit, so its cost is missing, not $0."""
+    _empty_new_hire_cohort_in_2027(env)
+    with duckdb.connect(str(_db_path(env, env.baseline))) as conn:
+        _add_2027(conn, "e1")
+    anchor = _build_with(env, cost_view="net", cohort="new_hires").anchor
+
+    assert [y.year for y in anchor.years] == [2025, 2026]
+
+
+def test_grandfathered_net_needs_matching_years(env):
+    """Equally long runs over different years must not be added up by position."""
+    for scenario, year in ((env.baseline, 2025), (env.richer, 2026)):
+        path = _db_path(env, scenario)
+        path.unlink()
+        _build_db(path, 1.0, f"run-{scenario.name}", years=(year,))
+    _add_vesting_columns(env)
+
+    with pytest.raises(ReportRequestError, match="Richer Match.*cover the same years"):
+        _build_with(env, grandfather_existing=True, cost_view="net")
