@@ -310,6 +310,17 @@ class WorkspaceStorage:
                 return workspace_dir.name
         return None
 
+    def find_workspace_id(self, workspace_id: str) -> Optional[str]:
+        """Return the name of the workspace folder matching an id, if there is one.
+
+        The result comes from the directory listing, so paths built from it
+        never contain the caller's text.
+        """
+        for workspace_dir in iter_workspace_dirs(self.workspaces_root):
+            if workspace_dir.name == workspace_id:
+                return workspace_dir.name
+        return None
+
     def get_workspace(self, workspace_id: str) -> Optional[Workspace]:
         """Get a workspace by ID."""
         workspace_json = self._workspace_json_path(workspace_id)

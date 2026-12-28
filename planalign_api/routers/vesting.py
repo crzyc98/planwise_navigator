@@ -163,8 +163,8 @@ def project_vesting_forfeitures(
     cohort: Cohort = Query(
         "all",
         description=(
-            "Whose forfeitures to report: all employees, employees hired during "
-            "the simulation, or the starting census."
+            "Whose terminations to project: all employees, employees hired "
+            "during the simulation, or the starting census."
         ),
     ),
     vesting_service: VestingService = Depends(get_vesting_service),

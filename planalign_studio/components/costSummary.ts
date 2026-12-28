@@ -18,6 +18,7 @@ import type {
   DCPlanCohort,
   EmployerCostOffsetRow,
   GrandfatheredCostComparisonResponse,
+  ScenarioForfeitureSeries,
 } from '../services/api';
 import { tsvCell } from '../services/spreadsheetSafety';
 import { UNAVAILABLE_YEAR_NOTE, unavailableYears } from './effectiveYear';
@@ -28,7 +29,7 @@ export type SummaryFigures = Record<SummaryField, number | null> & { notes: Summ
 
 export interface SummaryYear extends SummaryFigures {
   year: number;
-  /** False when the selected cohort has no employees this year. */
+  /** False when the selected cohort has no employees, and no measured offset, this year. */
   has_data: boolean;
 }
 
@@ -47,6 +48,8 @@ export interface GrandfatherInput {
 
 export interface NetInput {
   offsets: Map<string, Map<number, EmployerCostOffsetRow>>;
+  /** Each scenario's `emptyCohortYears`; absent when grandfathered. */
+  emptyYears?: Map<string, Set<number>>;
   policyReducesCost: boolean;
 }
 
@@ -111,21 +114,43 @@ function sum(values: number[]): number {
 // ---------------------------------------------------------------------------
 
 /**
- * Every year to show. A year with no one in the cohort has no cost row, but
- * the previous year's leavers can still offset it (#1462).
+ * Years with no one left in the cohort that still have a measured offset, from
+ * the previous year's leavers (#1462). They cost $0. The server names the empty
+ * years because a missing cost row can also mean the cost is unknown.
  */
+export function emptyCohortYears(
+  series: Pick<ScenarioForfeitureSeries, 'employer_cost_offsets' | 'empty_cohort_years'>,
+): Set<number> {
+  const empty = new Set(series.empty_cohort_years);
+  return new Set(series.employer_cost_offsets
+    .filter(row => row.basis_available && empty.has(row.simulation_year))
+    .map(row => row.simulation_year));
+}
+
+/** Every year to show: those with a cost, plus the net view's empty years. */
 export function comparisonYears(
-  analytics: DCPlanAnalytics[], offsets: EmployerCostOffsetRow[] = [],
+  analytics: DCPlanAnalytics[], emptyYears: Iterable<Set<number>> = [],
 ): number[] {
+  if (analytics.length === 0) return [];
   const years = new Set<number>();
   analytics.forEach(item => {
     item.contribution_by_year.forEach(year => years.add(year.year));
     // #791: a combined year with no result still gets its column.
     (item.year_sources ?? []).forEach(source => years.add(source.year));
   });
-  offsets.filter(row => row.offset_amount || row.participant_allocation)
-    .forEach(row => years.add(row.simulation_year));
+  for (const empty of emptyYears) empty.forEach(year => years.add(year));
   return Array.from(years).sort((a, b) => a - b);
+}
+
+function setEmptyCohortYear(figures: SummaryYear, split: boolean): void {
+  figures.has_data = true;
+  figures.employer_cost = 0;
+  figures.cost_pct_of_capped_pay = costPctOfCappedPay(0, 0);
+  figures.total_compensation = 0;
+  if (split) {
+    figures.employer_match = 0;
+    figures.employer_core = 0;
+  }
 }
 
 /** The cost the page shows: gross, or the grandfathered splice when selected. */
@@ -169,6 +194,8 @@ function yearFigures(
   const figures: SummaryYear = { ...emptyFigures(), year, has_data: yearData !== undefined || gaps.has(year) };
   if (gaps.has(year)) {
     FIELDS.forEach(field => { figures.notes[field] = UNAVAILABLE_YEAR_NOTE; });
+  } else if (!yearData && inputs.net?.emptyYears?.get(analytics.scenario_id)?.has(year)) {
+    setEmptyCohortYear(figures, inputs.split);
   } else if (!yearData) {
     const note = inputs.cohort !== 'all' ? 'No employees in cohort' : 'No cost data for this year';
     FIELDS.forEach(field => { figures.notes[field] = note; });

@@ -7,7 +7,7 @@ from math import isfinite
 from decimal import Decimal
 from typing import List, Optional
 
-from .cohort import Cohort, cohort_where_clause
+from .cohort import Cohort, cohort_predicate
 from .duckdb_access import open_result_database
 from .vesting_evidence import (
     VestingEvidenceError,
@@ -300,6 +300,15 @@ def _simulation_years(conn) -> List[int]:
         ORDER BY simulation_year
         """).fetchall()
     return [int(row[0]) for row in rows]
+
+
+def empty_cohort_years(conn, where_clause: str) -> List[int]:
+    """Simulated years in which ``where_clause`` selects no employees."""
+    rows = conn.execute(f"""
+        SELECT DISTINCT simulation_year FROM fct_workforce_snapshot {where_clause}
+        """).fetchall()
+    employed = {row[0] for row in rows}
+    return [year for year in _simulation_years(conn) if year not in employed]
 
 
 def _forfeiture_row(
@@ -710,11 +719,12 @@ class VestingService:
         cohort: Cohort = "all",
     ) -> Optional[ScenarioForfeitureSeries]:
         """Build one scenario's full year series, or None if it has no years."""
-        rows = project_forfeitures_for_connection(
-            conn, schedule, cohort_where_clause(conn, cohort)
-        )
-        if not rows:
+        years = _simulation_years(conn)
+        if not years:
             return None
+        predicate = cohort_predicate(cohort, years[0])
+        where = f"WHERE {predicate}" if predicate else ""
+        rows = project_forfeitures_for_connection(conn, schedule, where)
 
         return ScenarioForfeitureSeries(
             scenario_id=scenario_id,
@@ -726,6 +736,7 @@ class VestingService:
             total_vested=sum((row.vested_amount for row in rows), Decimal("0")),
             total_forfeited=sum((row.forfeited_amount for row in rows), Decimal("0")),
             employer_cost_offsets=build_employer_cost_offsets(rows, policy),
+            empty_cohort_years=empty_cohort_years(conn, where),
         )
 
     def project_forfeitures(
@@ -742,8 +753,10 @@ class VestingService:
         rather than failing the whole request. Each series also carries the
         per-year employer cost offsets implied by ``policy`` (#444), so the
         Cost Comparison page never has to re-implement the policy semantics.
-        ``cohort`` limits the terminations to the employees whose gross cost the
-        Cost Comparison page shows for the same cohort (#1462).
+
+        ``cohort`` limits the terminations to employees hired before
+        (``baseline``) or from (``new_hires``) each scenario's own first
+        simulated year, matching the gross cost it is subtracted from.
         """
         series: List[ScenarioForfeitureSeries] = []
         skipped: List[SkippedScenario] = []

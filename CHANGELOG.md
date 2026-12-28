@@ -7,14 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Studio's Calibration page now lists recent calibration runs, reconnects to a running calibration after a reload, and lets you reopen a finished one and apply it without running it again (#1450). Each run shows whether it was applied and whether the settings or census changed since.
+
 ### Fixed
 
-- Cost Comparison and its reports no longer show employer cost on a different basis from their label (#1462):
-  - **Net of forfeitures** for New hires or Existing now subtracts only that cohort's forfeitures. Before, the page subtracted the whole plan's, so net cost was too low.
-  - PowerPoint net costs now match the page. A year whose forfeitures exceed its employer cost shows a negative net cost instead of $0, and a year with no one left in the cohort keeps its offset.
-  - A grandfathered report whose costs can't be calculated now fails with a message, instead of showing ungrandfathered costs labelled as grandfathered.
-  - Exports wait until the page has loaded the chosen effective year. Before, a report or workbook could use the previous one.
-  - The report API rejects an effective year after the last simulated year, or one whose anchor scenario has no result.
+- Auto-enrollment with scope New Hires Only now reaches employees hired below the plan's minimum age, in the year the simulation first counts them as eligible (#1464). Before, someone who joined at 20 a plan with a minimum age of 21 (the default) and immediate entry was never auto-enrolled. **Saved New Hires Only scenarios can show higher participation and match cost when rerun** if anyone hired on or after the cutoff reaches the minimum age after the first simulated year. This includes census employees and acquired members, and census employees in plans with monthly, quarterly, semi-annual or annual entry whose simulated age reaches the minimum a year or more after their birth date does. Scenarios where nobody is below the minimum age in the simulation, or with scope All Eligible Employees, are unchanged.
+- Cost Comparison and its reports no longer show employer cost on the wrong basis (#1462):
+  - Net of forfeitures for New hires or Existing now subtracts only that group's forfeitures. Before, the page subtracted the whole plan's, so net cost was too low. The PowerPoint already used the right group, but it no longer raises a net cost below $0 to $0, so it matches the page.
+  - A report requested with grandfathering now fails with a message if those costs can't be calculated. Before, it could show ungrandfathered costs labeled "Grandfathered".
+  - Export buttons wait until the page finishes updating, so an export always uses the effective year and other settings shown.
+  - The report API returns a 400 for an effective year after the last simulated year. A report no longer mentions an effective year that changes nothing.
+  - Net of forfeitures for New hires or Existing now includes a year in which nobody in the group is left, at $0 cost, so forfeitures from people who left the year before still count. Before, the page and the PowerPoint left that year and its offset out.
+  - Grandfathered costs net of forfeitures no longer add up forfeitures from different years when two runs start in different years. The page now shows gross cost with a warning, and a report fails with a message.
+  - Reports with a later effective year now use the same years as the page and carry its warning that the figures are an approximation. Reports also say when net or grandfathered costs could not be calculated, instead of leaving them blank without a reason.
+- A plan design with a tenure-graded match band that has no tiers now fails when the config loads, with a message naming the band (for example "0-2 years") (#1440). Before, the run started and then stopped partway once a match-eligible employee fell in that range. **Saved configs with such a band now fail at load**, even if nobody falls in the range or the design uses another match family; add a tier to the band, or remove the band if the design does not use it.
+- Employees are now drawn toward the match cap that applies to them (#1432). **Three kinds of saved scenarios can show different deferral rates and match cost when rerun**: with several plan designs, voluntary enrollees in a design whose match stops below the run-wide match were drawn to the run-wide cap, and now go to their own design's cap; with a single tenure-graded match (including older tenure-based configs), match-response events aimed at 6%, and now aim at the cap of the employee's tenure band; and with the match switched off by `match_enabled: false`, employees were still drawn toward a match that is not paid, and no longer are. Other runs are unchanged.
+- The reason recorded for match eligibility now always agrees with the eligibility flag (#1432). Before, with contract checks off, an employee with no hire date could be not eligible with the reason `eligible`. The consistency checks also no longer reject terminated employees excluded while `require_active_at_year_end` is false.
 
 ## [4.1.0] - 2026-12-28
 

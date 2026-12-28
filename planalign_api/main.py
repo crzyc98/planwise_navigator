@@ -196,6 +196,7 @@ SCENARIO_READ_ROUTES = {
     "get_scenario_evidence_pack",
     "get_cross_scenario_evidence_pack",
     "list_events",
+    "list_calibration_runs",
     "list_ensemble_jobs",
     "get_ensemble_cost_ranges",
 }

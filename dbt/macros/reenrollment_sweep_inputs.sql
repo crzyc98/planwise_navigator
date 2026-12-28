@@ -94,6 +94,7 @@ active_workforce AS (
     parameters.deferral_escalation_increment,
     parameters.deferral_escalation_cap,
     eligibility.plan_eligibility_date,
+    eligibility.eligibility_effective_date,
     eligibility.is_plan_eligible,
     COALESCE(ov.is_plan_ineligible_override, false) AS is_plan_ineligible_override
   FROM (

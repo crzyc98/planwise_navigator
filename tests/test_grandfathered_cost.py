@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import duckdb
+import pytest
 
 from planalign_api.models.employer_cost import ForfeiturePolicy
 from planalign_api.models.vesting import VestingScheduleConfig, VestingScheduleType
@@ -291,3 +292,30 @@ def test_cutoff_equal_first_year_keeps_starting_census_on_baseline(
         1_000.0,
         1_900.0,
     ]
+
+
+@pytest.mark.parametrize("shift", [1, None], ids=["shifted", "shorter"])
+def test_forfeitures_from_different_years_are_not_combined(
+    tmp_path: Path, shift: int | None
+) -> None:
+    """Gross costs still compare; the net view has no offsets and says why."""
+    baseline, proposal = tmp_path / "base.duckdb", tmp_path / "new.duckdb"
+    _forfeiture_database(baseline)
+    _forfeiture_database(proposal)
+    with duckdb.connect(str(proposal)) as conn:
+        conn.execute(
+            f"UPDATE fct_workforce_snapshot SET simulation_year = simulation_year + {shift}"
+            if shift
+            else "DELETE FROM fct_workforce_snapshot WHERE simulation_year = 2029"
+        )
+
+    result = _service(
+        {"base": baseline, "new": proposal}
+    ).get_grandfathered_cost_comparison(
+        "workspace", "base", {"base": "Baseline", "new": "New design"}, 2026, _cliff_4()
+    )
+
+    own, other = result.scenarios
+    assert own.employer_cost_offsets and own.years
+    assert other.employer_cost_offsets == [] and other.years
+    assert len([w for w in result.warnings if "New design covers different" in w]) == 1

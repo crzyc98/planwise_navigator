@@ -275,10 +275,10 @@ def test_plan_level_age_snapping_independent_of_integer_age() -> None:
 
 
 def test_deferred_hire_auto_enrollment_scope_both_filters_match() -> None:
-    # H3: int_enrollment_events must pass aw.plan_eligibility_date to is_auto_enrollment_row too.
+    # H3: int_enrollment_events must pass aw.eligibility_effective_date to is_auto_enrollment_row too.
     enroll_sql = Path("dbt/models/intermediate/int_enrollment_events.sql").read_text()
     assert (
-        "is_eligible_for_auto_enrollment_scope('aw.employee_hire_date', 'aw.simulation_year', 'aw.auto_enrollment_scope', 'aw.plan_eligibility_date')"
+        "is_eligible_for_auto_enrollment_scope('aw.employee_hire_date', 'aw.simulation_year', 'aw.auto_enrollment_scope', 'aw.eligibility_effective_date')"
         in enroll_sql
     )
     assert (

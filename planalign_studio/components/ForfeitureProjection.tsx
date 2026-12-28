@@ -153,7 +153,6 @@ export default function ForfeitureProjection({
           scheduleType,
           requireHoursCredit,
           hoursThreshold,
-          cohort: 'all',
         })
       );
     } catch (err) {

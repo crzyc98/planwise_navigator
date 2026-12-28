@@ -279,6 +279,13 @@ class ScenarioForfeitureSeries(APIModel):
             "one year after the terminations that generated it."
         ),
     )
+    empty_cohort_years: List[int] = Field(
+        default_factory=list,
+        description=(
+            "Simulated years with no employees in the requested cohort. They "
+            "cost nothing, but the previous year's leavers can still offset them."
+        ),
+    )
 
     @field_serializer(
         "total_employer_contributions",

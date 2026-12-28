@@ -15,6 +15,7 @@ import json
 import shutil
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
@@ -39,12 +40,20 @@ from planalign_api.services.calibration_temp import (
     create_calibration_temp_dir,
     remove_calibration_scratch,
 )
-from planalign_api.services.provenance.capture import config_fingerprint, sha256_file
+from planalign_api.services.provenance.capture import (
+    CaptureError,
+    config_fingerprint,
+    sha256_file,
+)
 from planalign_api.services.path_guard import CensusOutsideWorkspaceError
 from planalign_api.services.simulation.run_execution import resolve_census_with_fallback
 
 from ..config import APISettings, get_settings
-from ..models.calibration import CalibrationContext, CalibrationJob
+from ..models.calibration import (
+    CalibrationContext,
+    CalibrationJob,
+    CalibrationRunSummary,
+)
 from ..services.calibration_jobs import (
     CalibrationQueueFullError,
     get_job_runner,
@@ -121,6 +130,9 @@ class CalibrationApplyRequest(APIModel):
     context: "CalibrationContext"
     best_params: CalibrationParameterSet
     target_comp_growth_pct: float = Field(ge=-100.0, le=100.0)
+    # The run being applied, so its record can say so. A run that is unknown or
+    # does not match is ignored rather than refused.
+    run_id: Optional[str] = None
 
 
 class CalibrationApplyOutcome(APIModel):
@@ -560,28 +572,133 @@ def _apply_to_scenario(
     return merged, HIRE_PAY_SKIPPED
 
 
-def _verify_apply_context(
-    context: CalibrationContext, storage: WorkspaceStorage
-) -> Dict[str, Any]:
-    config = _effective_workspace_config(
-        context.workspace_id, context.scenario_id, storage
-    )
-    census = _canonical_census(config, context.workspace_id, storage)
+@dataclass(frozen=True)
+class _TargetIdentity:
+    """What a calibration target resolves to now; decides if a run still applies."""
+
+    config_fingerprint: str
+    census_fingerprint: str
+    random_seed: int
+    start_year: int
+    end_year: int
+
+    def matches(self, context: CalibrationContext) -> bool:
+        return (
+            self.config_fingerprint == context.config_fingerprint
+            and self.census_fingerprint == context.census_fingerprint
+            and self.random_seed == context.random_seed
+            and self.start_year == context.start_year
+            and self.end_year == context.end_year
+        )
+
+
+def _current_identity(
+    workspace_id: str, scenario_id: Optional[str], storage: WorkspaceStorage
+) -> _TargetIdentity:
+    config = _effective_workspace_config(workspace_id, scenario_id, storage)
+    census = _canonical_census(config, workspace_id, storage)
     start, end = _effective_horizon(config, None, None)
     seed = int((config.get("simulation") or {}).get("random_seed", 42))
     census_hash, _ = sha256_file(census)
-    if (
-        config_fingerprint(config) != context.config_fingerprint
-        or census_hash != context.census_fingerprint
-        or seed != context.random_seed
-        or start != context.start_year
-        or end != context.end_year
-    ):
+    return _TargetIdentity(
+        config_fingerprint=config_fingerprint(config),
+        census_fingerprint=census_hash,
+        random_seed=seed,
+        start_year=start,
+        end_year=end,
+    )
+
+
+def _verify_apply_context(
+    context: CalibrationContext, storage: WorkspaceStorage
+) -> None:
+    identity = _current_identity(context.workspace_id, context.scenario_id, storage)
+    if not identity.matches(context):
         raise HTTPException(
             status_code=409,
             detail="The target config or census changed after calibration; run calibration again before applying.",
         )
-    return config
+
+
+def _identity_or_none(
+    workspace_id: str, scenario_id: Optional[str], storage: WorkspaceStorage
+) -> Optional[_TargetIdentity]:
+    """The target's identity, or None when apply could not resolve it either."""
+    try:
+        return _current_identity(workspace_id, scenario_id, storage)
+    except HTTPException as exc:  # deleted scenario, missing census, bad config
+        reason: object = exc.detail
+    except (
+        CaptureError,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        yaml.YAMLError,
+    ) as exc:  # unreadable or malformed files on disk
+        reason = type(exc).__name__
+    logger.warning(
+        "Calibration target %s/%s cannot be resolved: %s",
+        workspace_id,
+        scenario_id,
+        reason,
+    )
+    return None
+
+
+class _CurrentTargets:
+    """Resolves each scenario of one workspace at most once, on first need."""
+
+    def __init__(self, workspace_id: str, storage: WorkspaceStorage) -> None:
+        self._workspace_id = workspace_id
+        self._storage = storage
+        self._identities: Dict[Optional[str], Optional[_TargetIdentity]] = {}
+
+    def matches(self, job: CalibrationJob) -> Optional[bool]:
+        """Whether apply would accept ``job`` now; None without a result to apply."""
+        if job.status != "completed" or job.context is None:
+            return None
+        if job.outcome is None or not job.outcome.results:
+            return None
+        scenario_id = job.context.scenario_id
+        if scenario_id not in self._identities:
+            self._identities[scenario_id] = _identity_or_none(
+                self._workspace_id, scenario_id, self._storage
+            )
+        identity = self._identities[scenario_id]
+        return identity is not None and identity.matches(job.context)
+
+
+def _is_applied_run(job: CalibrationJob, request: CalibrationApplyRequest) -> bool:
+    """Whether ``request`` carries exactly what this stored run solved."""
+    return (
+        job.kind == "optimize"
+        and job.status == "completed"
+        and job.outcome is not None
+        and job.context == request.context
+        and job.outcome.best_params == request.best_params
+        and job.outcome.target_comp_growth_pct == request.target_comp_growth_pct
+    )
+
+
+def _record_applied(request: CalibrationApplyRequest) -> None:
+    """Stamp the run a finished apply came from; never fails that apply."""
+    if request.run_id is None:
+        return
+    store = get_job_store()
+    job = store.load(request.run_id)
+    if job is None or not _is_applied_run(job, request):
+        logger.warning(
+            "Calibration run %r does not match what was applied; not marked applied",
+            request.run_id,
+        )
+        return
+    try:
+        store.update(job.run_id, applied_at=datetime.now())
+    except (LookupError, OSError, ValueError):  # LookupError: pruned since load
+        logger.warning(
+            "Could not mark calibration run %s applied", job.run_id, exc_info=True
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -613,7 +730,9 @@ def _enqueue(
     store = get_job_store()
     try:
         job = store.create(worker_request.kind)
-        store.update(job.run_id, context=target.context)
+        store.update(
+            job.run_id, context=target.context, settings=worker_request.settings
+        )
     except Exception:
         _remove_temp_config(target.config_path)
         _remove_temp_database(target.database_path)
@@ -769,6 +888,8 @@ def apply_calibration(
                 )
             )
     applied = sum(outcome.success for outcome in outcomes)
+    if applied == len(outcomes):
+        _record_applied(request)
     return CalibrationApplyResult(
         workspace_updated=True,
         scenarios=outcomes,
@@ -776,6 +897,30 @@ def apply_calibration(
         total_failed=len(outcomes) - applied,
         workspace_note=workspace_note,
     )
+
+
+@router.get("/calibration/runs", response_model=List[CalibrationRunSummary])
+def list_calibration_runs(
+    workspace_id: str,
+    scenario_id: Optional[str] = None,
+    storage: WorkspaceStorage = Depends(get_storage),
+) -> List[CalibrationRunSummary]:
+    """List a workspace's retained calibration runs, newest first."""
+    known_id = storage.find_workspace_id(workspace_id)
+    if known_id is None or storage.get_workspace(known_id) is None:
+        raise HTTPException(
+            status_code=404, detail=f"Workspace {workspace_id} not found"
+        )
+    jobs = [
+        job
+        for job in get_job_store().list_jobs()
+        if job.context is not None
+        and job.context.workspace_id == known_id
+        and (scenario_id is None or job.context.scenario_id == scenario_id)
+    ]
+    jobs.sort(key=lambda job: (job.created_at, job.run_id), reverse=True)
+    targets = _CurrentTargets(known_id, storage)
+    return [CalibrationRunSummary.from_job(job, targets.matches(job)) for job in jobs]
 
 
 @router.get("/calibration/runs/{run_id}", response_model=CalibrationJob)

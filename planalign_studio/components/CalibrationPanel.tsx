@@ -7,15 +7,9 @@ import {
 import { SlidersHorizontal, Loader2, Database, Sparkles, Plus, X, Check } from 'lucide-react';
 import {
   optimizeCalibration,
-  cancelCalibrationRun,
-  CalibrationCancelled,
-  retrieveCalibrationResult,
-  CalibrationStatusUnavailable,
   applyCalibrationCandidate,
   AutoCalibrationOutcome,
-  CalibrationContext,
   PerYearCompensationResult,
-  ApiError,
   getWorkspace,
   getScenario,
   getScenarioConfig,
@@ -27,14 +21,19 @@ import {
   analyzeAgeDistribution,
   analyzeTurnoverRates,
   TurnoverAnalysisResult,
+  type AutoCalibrationResponse,
   Workspace,
   Scenario,
 } from '../services/api';
 import { extractCensusPath } from './config/ConfigContext';
 import { MAX_NEW_HIRE_SCALE, MIN_SEARCH_SCALE } from './config/constants';
 import { RateSliderRow, typedRatesReady, type RateSlider } from './CalibrationRateSlider';
+import { RecentCalibrations } from './RecentCalibrations';
+import { applyBlockedReason, savedSearchLimits, SOLVE_MODE_TITLES } from './calibrationHistory';
+import { useCalibrationSession } from '../hooks/useCalibrationSession';
 import { useChartTheme } from '../hooks/useChartTheme';
-import { applyNotes, baselineScenarioId, changedTerminationRates, costSummary, growthMetricSettings, horizonSummaryLines, isMissingRunError, percentRate, percentText, ratePercent, searchInputLines, searchLimitsError, searchLimitNotes, withSharedPayScale, type SearchLimits, type GrowthMetric, type SolveMode, type TerminationRates } from './calibrationScenario';
+import { useRecentCalibrations } from '../hooks/useRecentCalibrations';
+import { applyNotes, baselineScenarioId, changedTerminationRates, costSummary, errorText, growthMetricSettings, horizonSummaryLines, percentRate, percentText, ratePercent, searchInputLines, searchLimitsError, searchLimitNotes, withSharedPayScale, type GrowthMetric, type SolveMode, type TerminationRates } from './calibrationScenario';
 
 interface CalibrationOutletContext {
   activeWorkspace: Workspace | null;
@@ -82,19 +81,19 @@ const RAISE_BUDGET_SLIDER: SliderConfig = { key: 'merit_budget', label: 'Raise B
 const SOLVE_MODES: { key: SolveMode; title: string; description: string }[] = [
   {
     key: 'horizon',
-    title: 'Raises and hire pay together',
+    title: SOLVE_MODE_TITLES.horizon,
     description:
       'Solves raises, hire pay growth and hire pay against existing staff, averaged over three seeds. Needs the shared pay scale. Recommended.',
   },
   {
     key: 'new_hire_scale',
-    title: 'New-hire salary ranges',
+    title: SOLVE_MODE_TITLES.new_hire_scale,
     description:
       'Scale new-hire pay so hiring absorbs your compensation-growth target, holding COLA & merit fixed.',
   },
   {
     key: 'levers',
-    title: 'COLA & merit',
+    title: SOLVE_MODE_TITLES.levers,
     description:
       'Adjust the annual COLA and merit budget to hit your target, holding new-hire salary ranges fixed.',
   },
@@ -137,26 +136,19 @@ const compactMoney = (v: number | null): string => {
   return `$${Math.round(v).toLocaleString()}`;
 };
 
-/** Coerce any error (incl. FastAPI 422 detail arrays) to a display string. */
-function errorText(e: unknown): string {
-  if (e instanceof ApiError) {
-    const d = e.detail as unknown;
-    if (Array.isArray(d)) {
-      return d
-        .map((item: any) =>
-          item?.msg
-            ? `${(item.loc ?? []).join('.')}: ${item.msg}`.replace(/^: /, '')
-            : JSON.stringify(item)
-        )
-        .join('; ');
-    }
-    if (d && typeof d === 'object') return JSON.stringify(d);
-    return (d as string) ?? `${e.status} ${e.statusText}`;
-  }
-  return e instanceof Error ? e.message : String(e);
-}
-
 const RUN_POLL_MS = 3000;
+const NO_RESULTS: PerYearCompensationResult[] = [];
+
+type ApplyStatus = 'idle' | 'applying' | 'applied' | 'error';
+
+/** Feedback from Apply, tied to the run it was for so it never shows against another result. */
+interface ApplyFeedback {
+  runId: string;
+  status: ApplyStatus;
+  error?: string;
+  summary?: string;
+  notes?: string[];
+}
 
 const DEFAULT_START_YEAR = new Date().getFullYear();
 const DEFAULT_END_YEAR = DEFAULT_START_YEAR + 1;
@@ -191,7 +183,6 @@ export default function CalibrationPanel() {
     total_termination_rate: DEFAULT_TERMINATION.total,
     new_hire_termination_rate: DEFAULT_TERMINATION.newHire,
   });
-  const [results, setResults] = useState<PerYearCompensationResult[]>([]);
 
   // New-hire age distribution (real lever: flows through the same
   // new_hire_age_distribution dbt var the full simulation consumes).
@@ -204,22 +195,7 @@ export default function CalibrationPanel() {
   const [ageDistError, setAgeDistError] = useState<string | null>(null);
   const ageDistEnabled = ageDistMode !== 'default';
 
-  // Auto-calibrate: iterated comp-only runs that SOLVE for COLA/merit given
-  // the two targets (workforce growth is set exactly; comp growth is searched).
-  const [autoLoading, setAutoLoading] = useState(false);
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
-  const [cancelling, setCancelling] = useState(false);
-  const [autoCancelled, setAutoCancelled] = useState(false);
-  const [autoError, setAutoError] = useState<string | null>(null);
-  const [recoverableRunId, setRecoverableRunId] = useState<string | null>(null);
-  // Set when calibration failed because the scenario hasn't been run as configured.
-  const [missingRun, setMissingRun] = useState(false);
-  const [runProgress, setRunProgress] = useState<string | null>(null);
   const [scenarioHorizon, setScenarioHorizon] = useState<{ start: number; end: number } | null>(null);
-  const unmountedRef = useRef(false);
-  useEffect(() => () => { unmountedRef.current = true; }, []);
-  const [autoOutcome, setAutoOutcome] = useState<AutoCalibrationOutcome | null>(null);
-  const [autoContext, setAutoContext] = useState<CalibrationContext | null>(null);
   const [tolerancePct, setTolerancePct] = useState(0.5);
   const [maxIterations, setMaxIterations] = useState(20);
   // Every scenario opens on raises and hire pay together; other modes live
@@ -246,7 +222,6 @@ export default function CalibrationPanel() {
   const [raiseMaxPct, setRaiseMaxPct] = useState(10);
   const [ratioMinPct, setRatioMinPct] = useState(90);
   const [ratioMaxPct, setRatioMaxPct] = useState(110);
-  const [runLimits, setRunLimits] = useState<SearchLimits>({ scaleMax: MAX_NEW_HIRE_SCALE, salaryGrowthMaxPct: 8 });
   const solvingNewHireRanges = searchMode === 'new_hire_scale';
   const horizonSearch = searchMode === 'horizon';
   const needsSharedPayScale = horizonSearch && payScale?.shared === false;
@@ -264,8 +239,27 @@ export default function CalibrationPanel() {
   const scenarios = scenariosLoaded && scenarioList ? scenarioList.items : [];
   const selectedScenarioId = selection?.workspaceId === activeWorkspace?.id
     && scenarios.some(scenario => scenario.id === selection?.id) ? selection!.id : '';
-  const targetKey = selectedScenarioId ? `${activeWorkspace?.id}/${selectedScenarioId}/${searchMode}` : '';
+  const targetKeyFor = (mode: SolveMode) => `${activeWorkspace?.id}/${selectedScenarioId}/${mode}`;
+  const targetKey = selectedScenarioId ? targetKeyFor(searchMode) : '';
   const targetReady = !!targetKey && loadedTarget === targetKey;
+  // A saved run's inputs, waiting for the settings reload its solve mode causes.
+  const pendingInputs = useRef<{ targetKey: string; apply: () => void } | null>(null);
+
+  // Auto-calibrate: iterated comp-only runs that SOLVE for COLA/merit given
+  // the two targets (workforce growth is set exactly; comp growth is searched).
+  const session = useCalibrationSession(`${activeWorkspace?.id}/${selectedScenarioId}`);
+  const { shown, error: autoError, missingRun, recoverable, progress: runProgress, clear: clearResult } = session;
+  const autoLoading = session.activity !== null;
+  const calibrating = session.activity === 'calibrating';
+  const autoOutcome = shown?.outcome ?? null;
+  const results = autoOutcome?.results ?? NO_RESULTS;
+  const history = useRecentCalibrations({
+    workspaceId: activeWorkspace?.id ?? '',
+    scenarioId: selectedScenarioId,
+    enabled: targetReady,
+    revision: session.revision,
+    onLoaded: session.autoFollow,
+  });
   const raisesMoved = configuredRaises != null
     && (configuredRaises.cola_rate !== values.cola_rate || configuredRaises.merit_budget !== values.merit_budget);
 
@@ -328,12 +322,10 @@ export default function CalibrationPanel() {
     setLoadedTarget(null);
     setTargetError(null);
     setCensusPath('');
-    setAutoOutcome(null);
-    setAutoContext(null);
-    setResults([]);
-    setRecoverableRunId(null);
-    setAutoError(null);
-    setMissingRun(false);
+    if (pendingInputs.current?.targetKey !== targetKey) {
+      pendingInputs.current = null;
+      clearResult();
+    }
     setScenarioHorizon(null);
     setPayScale(null);
     setScenarioTerm(null);
@@ -408,20 +400,25 @@ export default function CalibrationPanel() {
       .then(([ws, targetConfig]) => {
         if (cancelled) return;
         seedFromConfig(targetConfig, ws.base_config);
+        if (pendingInputs.current?.targetKey === targetKey) {
+          pendingInputs.current.apply();
+          pendingInputs.current = null;
+        }
         setLoadedTarget(targetKey);
       })
       .catch(error => { if (!cancelled) setTargetError(errorText(error)); });
     return () => { cancelled = true; };
-  }, [activeWorkspace?.id, selectedScenarioId, solvingNewHireRanges, targetKey]);
+  }, [activeWorkspace?.id, selectedScenarioId, solvingNewHireRanges, targetKey, clearResult]);
 
   // Derive UNSCALED per-level ranges from the workspace census; the
   // displayed/sent ranges apply the Scale (×) input, exactly like the
   // Workforce Parameters page. Throws with a readable message on failure.
-  const fetchBaseRanges = async (): Promise<JobRange[]> => {
+  const fetchBaseRanges = async (signal?: AbortSignal): Promise<JobRange[]> => {
     if (!activeWorkspace?.id || !censusPath) {
       throw new Error('This workspace has no census file uploaded yet.');
     }
     const result = await analyzeCompensation(activeWorkspace.id, censusPath, lookbackYears);
+    signal?.throwIfAborted();
     const rows = result.has_level_data ? result.levels : result.suggested_levels;
     if (!rows || rows.length === 0) {
       throw new Error('Census analysis returned no per-level data.');
@@ -539,6 +536,18 @@ export default function CalibrationPanel() {
   const limitsError = searchLimitsError(searchSettings(baseRanges));
 
   const loadSavedInputs = (outcome: AutoCalibrationOutcome) => {
+    const mode = outcome.settings.search_mode ?? 'levers';
+    if (mode === searchMode) {
+      applySavedInputs(outcome);
+      return;
+    }
+    // Changing the mode reloads the scenario's settings over the controls, so
+    // the inputs go in once that reload is done.
+    pendingInputs.current = { targetKey: targetKeyFor(mode), apply: () => applySavedInputs(outcome) };
+    setSearchMode(mode);
+  };
+
+  const applySavedInputs = (outcome: AutoCalibrationOutcome) => {
     const { settings, starting_params: start } = outcome;
     setTolerancePct(settings.tolerance_pct ?? tolerancePct);
     setMaxIterations(settings.max_iterations ?? maxIterations);
@@ -552,21 +561,31 @@ export default function CalibrationPanel() {
     setSolveSalaryGrowth(settings.solve_salary_growth ?? solveSalaryGrowth);
     setSolveRaiseBudget(settings.solve_raise_budget ?? solveRaiseBudget);
     setGrowthMetric(settings.growth_metric ?? growthMetric);
-    if (settings.base_job_level_compensation) {
-      setBaseRanges(settings.base_job_level_compensation.map(range => ({ ...range, name: range.name ?? `Level ${range.level}` })));
+    setStartYear(outcome.start_year);
+    setEndYear(outcome.end_year);
+    const usedRanges = settings.search_mode === 'new_hire_scale'
+      ? settings.base_job_level_compensation : start.job_level_compensation;
+    if (usedRanges) {
+      setBaseRanges(usedRanges.map(range => ({ ...range, name: range.name ?? `Level ${range.level}` })));
+      // Levers mode saves the ranges as sent, with the scale already in them.
+      if (settings.search_mode !== 'new_hire_scale') setScaleFactor(1);
     }
-    if (start.new_hire_age_distribution) {
-      setAgeDist(start.new_hire_age_distribution);
-      setAgeDistMode('custom');
-    }
+    // Ages and termination rates are saved only when changed from the scenario's.
+    setAgeDist(start.new_hire_age_distribution ?? scenarioAgeDist ?? DEFAULT_AGE_DIST);
+    setAgeDistMode(start.new_hire_age_distribution ? 'custom' : 'default');
+    // A raise budget travels in the merit field with COLA at zero, so a run saved
+    // before the scenario had one loads as the two combined.
+    const raises = usesRaiseBudget && start.merit_budget != null
+      ? { cola_rate: 0, merit_budget: (start.cola_rate ?? 0) + start.merit_budget }
+      : start;
     setValues((prev) => ({
       ...prev,
       target_growth_pct: settings.target_comp_growth,
       workforce_growth_rate: settings.target_workforce_growth,
-      cola_rate: start.cola_rate ?? prev.cola_rate,
-      merit_budget: start.merit_budget ?? prev.merit_budget,
-      total_termination_rate: start.total_termination_rate ?? prev.total_termination_rate,
-      new_hire_termination_rate: start.new_hire_termination_rate ?? prev.new_hire_termination_rate,
+      cola_rate: raises.cola_rate ?? prev.cola_rate,
+      merit_budget: raises.merit_budget ?? prev.merit_budget,
+      total_termination_rate: start.total_termination_rate ?? scenarioTerm?.total ?? prev.total_termination_rate,
+      new_hire_termination_rate: start.new_hire_termination_rate ?? scenarioTerm?.newHire ?? prev.new_hire_termination_rate,
     }));
   };
 
@@ -575,147 +594,108 @@ export default function CalibrationPanel() {
     setValues((prev) => ({ ...prev, ...configuredRaises }));
   };
 
-  const runAutoCalibrate = async (resumeRunId?: string) => {
-    if (!typedRatesReady(!!resumeRunId)) return;
+  const requestCalibration = async (workspaceId: string, signal: AbortSignal, onStarted: (runId: string) => void) => {
+    // Scale mode NEVER silently falls back: derive the census ranges
+    // automatically if Match Census hasn't been run, or fail clearly.
+    const scaleBases = searchMode === 'new_hire_scale' && baseRanges.length === 0
+      ? await fetchBaseRanges(signal) : baseRanges;
+    return optimizeCalibration({
+      start_year: startYear,
+      end_year: endYear,
+      workspace_id: workspaceId,
+      scenario_id: selectedScenarioId,
+      settings: { ...searchSettings(scaleBases) },
+      params: {
+        cola_rate: values.cola_rate,
+        merit_budget: values.merit_budget,
+        workforce_growth_rate: values.workforce_growth_rate,
+        new_hire_age_distribution: ageDistEnabled ? ageDist : null,
+        // In scale mode the optimizer injects the ranges itself.
+        job_level_compensation:
+          searchMode === 'levers' && jobRanges.length > 0 ? jobRanges : null,
+        // Held fixed; sent only when changed under Advanced.
+        ...changedTerminationRates(
+          { total: values.total_termination_rate, newHire: values.new_hire_termination_rate },
+          scenarioTerm,
+        ),
+      },
+    }, onStarted, signal);
+  };
+
+  /** Calibrate with the current controls, after any setup the scenario needs first. */
+  const runAutoCalibrate = async (prepare?: (workspaceId: string, signal: AbortSignal) => Promise<void>) => {
+    if (!typedRatesReady(false)) return;
     if (!targetReady || !activeWorkspace || !selectedScenarioId) {
-      setAutoError('Select a scenario and wait for its settings to load before calibrating.');
+      session.setError('Select a scenario and wait for its settings to load before calibrating.');
       return;
     }
-    setAutoLoading(true);
-    setActiveRunId(resumeRunId ?? null);
-    setCancelling(false);
-    setAutoCancelled(false);
-    setRecoverableRunId(null);
-    setAutoError(null);
-    setMissingRun(false);
-    setAutoOutcome(null);
-    setAutoContext(null);
-    setResults([]);
-    setApplyStatus('idle');
-    setApplyNoteLines([]);
-    if (!resumeRunId) setRunLimits({ scaleMax, salaryGrowthMaxPct });
-    try {
-      // Scale mode NEVER silently falls back: derive the census ranges
-      // automatically if Match Census hasn't been run, or fail clearly.
-      let scaleBases = baseRanges;
-      if (!resumeRunId && searchMode === 'new_hire_scale' && scaleBases.length === 0) {
-        scaleBases = await fetchBaseRanges();
-      }
-      const response = resumeRunId ? await retrieveCalibrationResult(resumeRunId) : await optimizeCalibration({
-        start_year: startYear,
-        end_year: endYear,
-        workspace_id: activeWorkspace.id,
-        scenario_id: selectedScenarioId,
-        settings: { ...searchSettings(scaleBases) },
-        params: {
-          cola_rate: values.cola_rate,
-          merit_budget: values.merit_budget,
-          workforce_growth_rate: values.workforce_growth_rate,
-          new_hire_age_distribution: ageDistEnabled ? ageDist : null,
-          // In scale mode the optimizer injects the ranges itself.
-          job_level_compensation:
-            searchMode === 'levers' && jobRanges.length > 0 ? jobRanges : null,
-          // Held fixed; sent only when changed under Advanced.
-          ...changedTerminationRates(
-            { total: values.total_termination_rate, newHire: values.new_hire_termination_rate },
-            scenarioTerm,
-          ),
-        },
-      }, setActiveRunId);
-      const outcome = response.outcome;
-      setRecoverableRunId(null);
-      setAutoContext(response.context);
-      setAutoOutcome(outcome);
-      setResults(outcome.results);
-      // Load the solved levers into the sliders so Apply to Workspace persists them.
-      setValues((prev) => ({
-        ...prev,
-        cola_rate: outcome.best_params.cola_rate ?? prev.cola_rate,
-        merit_budget: outcome.best_params.merit_budget ?? prev.merit_budget,
-      }));
-      // Apply the winning scale so the ranges table + Apply to Workspace match.
-      if (outcome.best_scale !== null && outcome.best_scale !== undefined) {
-        setScaleFactor(outcome.best_scale);
-      }
-    } catch (e) {
-      setRecoverableRunId(e instanceof CalibrationStatusUnavailable ? e.runId : null);
-      if (e instanceof CalibrationCancelled) {
-        setAutoCancelled(true);
-        setAutoError(null);
-      } else {
-        setMissingRun(isMissingRunError(e));
-        setAutoError(errorText(e) || 'Calibration stopped without a result. Please try again.');
-      }
-    } finally {
-      setAutoLoading(false);
-      setActiveRunId(null);
-    }
+    const workspaceId = activeWorkspace.id;
+    const response = await session.run(async (signal, onStarted) => {
+      await prepare?.(workspaceId, signal);
+      return requestCalibration(workspaceId, signal, onStarted);
+    });
+    if (response) loadSolvedLevers(response);
   };
 
-  const handleCancelCalibration = async () => {
-    if (!activeRunId || cancelling) return;
-    setCancelling(true);
-    try {
-      await cancelCalibrationRun(activeRunId);
-    } catch (e) {
-      setAutoError(errorText(e));
-      setCancelling(false);
-    }
+  /** Ask again for a run whose status could not be read. */
+  const retrieveResult = async ({ runId, restored }: { runId: string; restored: boolean }) => {
+    const response = await session.follow(runId, { restored });
+    if (response && !restored) loadSolvedLevers(response);
   };
 
-  // Run the selected scenario as currently configured, wait for it, then retry
-  // calibration so a missing/stale run doesn't dead-end the user.
-  const runScenarioThenCalibrate = async () => {
-    if (!selectedScenarioId || !typedRatesReady(false)) return;
+  /** Load the solved levers into the controls, so the page matches what Apply writes. */
+  const loadSolvedLevers = ({ outcome }: AutoCalibrationResponse) => {
+    const { best_params: best, best_scale: bestScale } = outcome;
+    setValues((prev) => ({
+      ...prev,
+      cola_rate: best.cola_rate ?? prev.cola_rate,
+      merit_budget: best.merit_budget ?? prev.merit_budget,
+    }));
+    if (bestScale != null) setScaleFactor(bestScale);
+  };
+
+  // Run the selected scenario as currently configured and wait for it, so a
+  // missing/stale run doesn't dead-end the user.
+  const runScenario = async (signal: AbortSignal) => {
     const scenarioId = selectedScenarioId;
-    setAutoLoading(true);
-    setAutoError(null);
-    setMissingRun(false);
-    setRunProgress('Starting simulation…');
+    session.setProgress('Starting simulation…');
     try {
       await startSimulation(scenarioId);
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, RUN_POLL_MS));
-        if (unmountedRef.current) return;
+        signal.throwIfAborted();
         const run = await getSimulationStatus(scenarioId);
+        signal.throwIfAborted();
         if (run.status === 'completed') break;
         if (run.status === 'failed' || run.status === 'cancelled') {
           throw new Error(run.error_message || `The scenario simulation ${run.status}.`);
         }
-        setRunProgress(
+        session.setProgress(
           `Running scenario${run.current_year ? ` (year ${run.current_year})` : ''}… ${run.progress}%`
         );
       }
     } catch (e) {
-      if (unmountedRef.current) return;
-      setAutoError(`Could not run the scenario: ${errorText(e)}`);
-      setAutoLoading(false);
-      return;
-    } finally {
-      if (!unmountedRef.current) setRunProgress(null);
+      throw new Error(`Could not run the scenario: ${errorText(e)}`);
     }
-    await runAutoCalibrate();
+    session.setProgress(null);
   };
+  const runScenarioThenCalibrate = () => runAutoCalibrate((_, signal) => runScenario(signal));
   // Saved workspaces keep the shared pay scale off (#1075). Turn it on for this
   // scenario only, then run it: calibration needs a run under the new setting.
-  const turnOnSharedPayScaleThenCalibrate = async () => {
-    if (!activeWorkspace?.id || !selectedScenarioId || autoLoading || !typedRatesReady(false)) return;
-    setAutoLoading(true);
-    setAutoError(null);
-    setMissingRun(false);
+  const turnOnSharedPayScaleThenCalibrate = () => runAutoCalibrate(async (workspaceId, signal) => {
     try {
-      const scenario = await getScenario(activeWorkspace.id, selectedScenarioId);
-      await updateScenario(activeWorkspace.id, selectedScenarioId, {
+      const scenario = await getScenario(workspaceId, selectedScenarioId);
+      signal.throwIfAborted();
+      await updateScenario(workspaceId, selectedScenarioId, {
         config_overrides: withSharedPayScale(scenario.config_overrides),
       });
     } catch (e) {
-      setAutoError(`Could not update the scenario: ${errorText(e)}`);
-      setAutoLoading(false);
-      return;
+      throw new Error(`Could not update the scenario: ${errorText(e)}`);
     }
+    signal.throwIfAborted();
     setPayScale(previous => previous && { ...previous, shared: true });
-    await runScenarioThenCalibrate();
-  };
+    await runScenario(signal);
+  });
   const horizonMismatch = !!scenarioHorizon
     && (scenarioHorizon.start !== startYear || scenarioHorizon.end !== endYear);
 
@@ -724,34 +704,33 @@ export default function CalibrationPanel() {
   // base_config alone leaves runs on the old values. Merging the calibrated
   // keys into each scenario (preserving its other settings) makes "calibrate,
   // apply, run the real sim" one click.
-  const [applyStatus, setApplyStatus] = useState<'idle' | 'applying' | 'applied' | 'error'>('idle');
-  const [applyError, setApplyError] = useState<string | null>(null);
-  const [applySummary, setApplySummary] = useState<string | null>(null);
-  const [applyNoteLines, setApplyNoteLines] = useState<string[]>([]);
+  const [applyFeedback, setApplyFeedback] = useState<ApplyFeedback | null>(null);
+  const apply = applyFeedback?.runId === shown?.run_id ? applyFeedback : null;
+  const applyStatus: ApplyStatus = apply?.status ?? 'idle';
+  // Any run's apply: two at once could leave the scenarios with a mix of both.
+  const applyInFlight = applyFeedback?.status === 'applying';
+  const applyBlocked = applyBlockedReason(history.runs.find(run => run.run_id === shown?.run_id));
 
   const handleApplyToWorkspace = async () => {
-    if (!activeWorkspace?.id || !autoOutcome || !autoContext) return;
-    setApplyStatus('applying');
-    setApplyError(null);
-    setApplySummary(null);
-    setApplyNoteLines([]);
+    if (!shown || applyInFlight) return;
+    const { run_id: runId, context, outcome } = shown;
+    // Another run may be applied before this one answers; its feedback stays.
+    const finish = (feedback: Omit<ApplyFeedback, 'runId'>) =>
+      setApplyFeedback(prev => (prev?.runId === runId ? { runId, ...feedback } : prev));
+    setApplyFeedback({ runId, status: 'applying' });
     try {
-      const result = await applyCalibrationCandidate(autoContext, autoOutcome);
-      setApplyNoteLines(applyNotes(result, scenarios));
-      const applied = result.total_applied;
-      const failed = result.total_failed;
-      setApplySummary(
-        `Updated workspace base config and ${applied} scenario${applied === 1 ? '' : 's'}` +
-          (failed > 0 ? ` (${failed} failed)` : '') + '.'
-      );
-      setApplyStatus(failed > 0 ? 'error' : 'applied');
-      if (failed > 0) {
-        setApplyError(`${failed} scenario${failed === 1 ? '' : 's'} could not be updated.`);
-      }
+      const result = await applyCalibrationCandidate(context, outcome, runId);
+      const { total_applied: applied, total_failed: failed } = result;
+      finish({
+        status: failed > 0 ? 'error' : 'applied',
+        notes: applyNotes(result, scenarios),
+        summary: `Updated workspace base config and ${applied} scenario${applied === 1 ? '' : 's'}.`,
+        error: failed > 0 ? `${failed} scenario${failed === 1 ? '' : 's'} could not be updated.` : undefined,
+      });
     } catch (e) {
-      setApplyError(errorText(e));
-      setApplyStatus('error');
+      finish({ status: 'error', error: errorText(e) });
     }
+    session.historyChanged();
   };
 
   const selectedScenario = scenarios.find(scenario => scenario.id === selectedScenarioId);
@@ -762,6 +741,8 @@ export default function CalibrationPanel() {
   const shownAgeDist = ageDistEnabled ? ageDist : scenarioAgeDist ?? DEFAULT_AGE_DIST;
 
   const showsPayPerHead = results.some(row => row.active_avg_compensation !== null);
+  // A saved result may predate the scenario's raise budget and carry a COLA.
+  const showsRaiseBudget = usesRaiseBudget && !autoOutcome?.best_params.cola_rate;
   const cost = costSummary(autoOutcome?.cost_estimate ?? []);
   const targetLine =
     results.length > 0 && results[0].target_growth_pct !== null
@@ -869,18 +850,18 @@ export default function CalibrationPanel() {
             title={needsSharedPayScale ? 'Turn on the shared pay scale first' : limitsError ?? (!targetReady ? 'Wait for the scenario settings to load' : endYear <= startYear ? 'Needs a multi-year range to measure YoY growth' : undefined)}
             className="inline-flex items-center gap-2 rounded-md bg-info-solid px-4 py-2 text-ink-inverse text-sm font-medium hover:bg-info-solid-hover disabled:opacity-50"
           >
-            {autoLoading ? <Loader2 className="animate-spin" size={16} /> : <Sparkles size={16} />}
-            {runProgress ? 'Running scenario…' : autoLoading ? 'Calibrating…' : 'Calibrate'}
+            {calibrating ? <Loader2 className="animate-spin" size={16} /> : <Sparkles size={16} />}
+            {runProgress ? 'Running scenario…' : calibrating ? 'Calibrating…' : 'Calibrate'}
           </button>
-          {autoLoading && (
+          {calibrating && (
             <button
               type="button"
-              onClick={() => void handleCancelCalibration()}
-              disabled={!activeRunId || cancelling}
+              onClick={() => void session.cancel()}
+              disabled={!session.runId || session.cancelling}
               className="inline-flex items-center gap-2 rounded-md border border-border-strong bg-surface-raised px-4 py-2 text-sm font-medium text-ink-muted hover:bg-surface-subtle disabled:opacity-50"
             >
               <X size={16} />
-              {cancelling ? 'Cancelling…' : 'Cancel'}
+              {session.cancelling ? 'Cancelling…' : 'Cancel'}
             </button>
           )}
           <span className="text-xs text-ink-muted">
@@ -888,7 +869,10 @@ export default function CalibrationPanel() {
           </span>
         </div>
         <div>
-          {autoCancelled && (
+          {session.activity === 'opening' && (
+            <p role="status" className="mt-3 text-sm text-ink-muted">Opening the saved result…</p>
+          )}
+          {session.cancelled && (
             <p role="status" className="mt-3 text-sm text-ink-muted">Calibration cancelled.</p>
           )}
           {runProgress && (
@@ -898,11 +882,17 @@ export default function CalibrationPanel() {
             <div role="alert" className="mt-3 rounded-md border border-warning-border bg-warning-surface p-3 text-sm text-warning-ink">
               <p className="font-semibold">This scenario hasn't been run with its current settings</p>
               {horizonMismatch && scenarioHorizon ? (
-                <p>
-                  Calibration years ({startYear}–{endYear}) differ from the scenario's
-                  ({scenarioHorizon.start}–{scenarioHorizon.end}). Match them, or change the
-                  scenario's years, so a run can be calibrated against.
-                </p>
+                <>
+                  <p>
+                    Calibration years ({startYear}–{endYear}) differ from the scenario's
+                    ({scenarioHorizon.start}–{scenarioHorizon.end}). Match them, or change the
+                    scenario's years, so a run can be calibrated against.
+                  </p>
+                  <button type="button" onClick={() => { setStartYear(scenarioHorizon.start); setEndYear(scenarioHorizon.end); }}
+                    className="mt-1 underline font-medium">
+                    Use the scenario's years
+                  </button>
+                </>
               ) : (
                 <>
                   <p>Calibration needs a completed run of the selected scenario as it's configured now.</p>
@@ -917,8 +907,8 @@ export default function CalibrationPanel() {
             <div role="alert" className="mt-3 rounded-md border border-danger-border bg-danger-surface p-3 text-sm text-danger-ink">
               <p className="font-semibold">No calibration result is available to apply</p>
               <p>{autoError}</p>
-              {recoverableRunId && (
-                <button type="button" disabled={autoLoading} onClick={() => void runAutoCalibrate(recoverableRunId)}
+              {recoverable && (
+                <button type="button" disabled={autoLoading} onClick={() => void retrieveResult(recoverable)}
                   className="mt-2 underline font-medium disabled:opacity-50">
                   Retrieve result
                 </button>
@@ -940,7 +930,7 @@ export default function CalibrationPanel() {
                 {autoOutcome.max_abs_error_pct.toFixed(2)}pp.
               </p>
               <p className="mt-1 text-xs text-info-ink">
-                {usesRaiseBudget
+                {showsRaiseBudget
                   ? <>Best config: raise budget {pct(autoOutcome.best_params.merit_budget ?? 0)}</>
                   : <>Best config: COLA {pct(autoOutcome.best_params.cola_rate ?? 0)}, merit {pct(autoOutcome.best_params.merit_budget ?? 0)}</>}
                 {autoOutcome.best_salary_growth_rate != null && (
@@ -949,15 +939,16 @@ export default function CalibrationPanel() {
                 {autoOutcome.best_scale != null && (
                   <>, new-hire range scale {autoOutcome.best_scale.toFixed(2)}×</>
                 )}{' '}
-                — controls updated; use “Apply to Workspace” to persist, then run the
-                full simulation.
+                {!shown?.restored
+                  ? '— controls updated; use “Apply to Workspace” to persist, then run the full simulation.'
+                  : !applyBlocked && '— a saved result, so the controls were left as they are; use “Apply to Workspace” to persist it, then run the full simulation.'}
               </p>
               {autoOutcome.horizon && (
                 <ul className="mt-1 list-disc pl-4 text-xs text-ink-muted">
                   {horizonSummaryLines(autoOutcome.horizon).map(line => <li key={line}>{line}</li>)}
                 </ul>
               )}
-              {searchLimitNotes(autoOutcome.best_scale, autoOutcome.best_salary_growth_rate, runLimits).map(note => (
+              {searchLimitNotes(autoOutcome.best_scale, autoOutcome.best_salary_growth_rate, savedSearchLimits(autoOutcome.settings)).map(note => (
                 <p key={note} className="mt-1 text-xs font-medium text-info-ink">
                   {note} Raise the limit and rerun to see if it was holding the result back.
                 </p>
@@ -971,7 +962,7 @@ export default function CalibrationPanel() {
                   </li>
                   {searchInputLines(autoOutcome.settings).map(line => <li key={line}>{line}</li>)}
                 </ul>
-                <button type="button" disabled={autoLoading} onClick={() => loadSavedInputs(autoOutcome)}
+                <button type="button" disabled={autoLoading || !targetReady} onClick={() => loadSavedInputs(autoOutcome)}
                   className="mt-1 underline disabled:opacity-50">
                   Load these inputs to rerun
                 </button>
@@ -980,8 +971,8 @@ export default function CalibrationPanel() {
                 <thead className="text-info-ink">
                   <tr>
                     <th className="text-left">Run</th>
-                    {!usesRaiseBudget && <th className="text-right">COLA</th>}
-                    <th className="text-right">{usesRaiseBudget ? 'Raise Budget' : 'Merit'}</th>
+                    {!showsRaiseBudget && <th className="text-right">COLA</th>}
+                    <th className="text-right">{showsRaiseBudget ? 'Raise Budget' : 'Merit'}</th>
                     <th className="text-right">Scale</th>
                     <th className="text-right">Starting-Pay Growth</th>
                     <th className="text-right">Comp Growth</th>
@@ -992,7 +983,7 @@ export default function CalibrationPanel() {
                   {autoOutcome.iterations.map((it) => (
                     <tr key={it.iteration} className="border-t border-info-border">
                       <td>{it.iteration}</td>
-                      {!usesRaiseBudget && <td className="text-right">{pct(it.cola_rate)}</td>}
+                      {!showsRaiseBudget && <td className="text-right">{pct(it.cola_rate)}</td>}
                       <td className="text-right">{pct(it.merit_budget)}</td>
                       <td className="text-right">{it.scale != null ? `${it.scale.toFixed(2)}×` : '—'}</td>
                       <td className="text-right">{it.salary_growth_rate != null ? pct(it.salary_growth_rate) : '—'}</td>
@@ -1045,8 +1036,9 @@ export default function CalibrationPanel() {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 onClick={handleApplyToWorkspace}
-                disabled={autoLoading || applyStatus === 'applying' || !activeWorkspace?.id || !autoOutcome || !autoContext || results.length === 0}
-                title={results.length === 0 ? 'Calibrate first' : 'Write these levers to the workspace base config and all its scenarios'}
+                disabled={autoLoading || applyInFlight || results.length === 0 || applyBlocked !== null}
+                aria-describedby={applyBlocked && applyStatus !== 'applied' ? 'apply-blocked' : undefined}
+                title={results.length === 0 ? 'Calibrate first' : applyBlocked ?? 'Write these levers to the workspace base config and all its scenarios'}
                 className="inline-flex items-center gap-2 rounded bg-brand-green px-4 py-2 text-ink-inverse font-medium hover:bg-brand-dark disabled:opacity-50"
               >
                 {applyStatus === 'applying' ? <Loader2 className="animate-spin" size={18} /> : <Database size={18} />}
@@ -1058,16 +1050,19 @@ export default function CalibrationPanel() {
               </button>
               {applyStatus === 'applied' && (
                 <span className="text-xs text-ink-muted">
-                  {applySummary ?? 'Applied.'} Run the full simulation to make it official.
+                  {apply?.summary} Run the full simulation to make it official.
                 </span>
               )}
-              {applyStatus === 'error' && applyError && (
-                <span className="text-xs text-danger-ink">{applyError}</span>
+              {applyStatus === 'error' && (
+                <span className="text-xs text-danger-ink">{apply?.error}</span>
+              )}
+              {applyBlocked && applyStatus !== 'applied' && (
+                <span id="apply-blocked" className="text-xs text-warning-ink">{applyBlocked}</span>
               )}
             </div>
-            {applyNoteLines.length > 0 && (
+            {!!apply?.notes?.length && (
               <ul className="list-disc pl-5 text-xs text-ink-muted">
-                {applyNoteLines.map(line => <li key={line}>{line}</li>)}
+                {apply.notes.map(line => <li key={line}>{line}</li>)}
               </ul>
             )}
             <p className="text-xs text-ink-muted">
@@ -1078,6 +1073,10 @@ export default function CalibrationPanel() {
             </p>
           </div>
       </div>
+
+      <RecentCalibrations runs={history.runs} error={history.error} onRetry={history.retry}
+        shownRunId={shown?.run_id ?? null} followedRunId={session.runId} busy={autoLoading || applyInFlight || !targetReady}
+        onSelect={run => void session.follow(run.run_id, { activity: run.status === 'completed' ? 'opening' : 'calibrating' })} />
 
       {results.length > 0 && (
         <>

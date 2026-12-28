@@ -55,7 +55,7 @@ Cover edge configs, not only the defaults. Run a full multi-year simulation to c
 
 ## CI
 
-Don't add the `full-ci` label by default. PRs run lint, Studio, fast tests, the dependency audit and model validation. Simulations, integration shards and coverage run on every push to `main` and nightly, and a failed nightly run opens an issue. Add `full-ci` at creation only for a risky engine change. Adding it later starts a second run, and the cancelled first run's `CI Gate` failure is spurious.
+Don't add the `full-ci` label by default. PRs run lint, Studio, fast tests, the dependency audit and model validation. Simulations, integration shards and coverage run on every push to `main` and nightly, and a failed run on `main` opens an issue that the next passing run closes. Add `full-ci` at creation only for a risky engine change. Adding it later starts a second run, and the cancelled first run's `CI Gate` failure is spurious.
 
 ## Gotchas
 
