@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from ..config import APISettings, get_settings
 from ..models.report import ReportCohort, ReportCostView
 from ..services.report_service import (
+    ReportFormatError,
     ReportNotFoundError,
     ReportOptions,
     ReportRequestError,
@@ -110,6 +111,9 @@ def download_scenario_report(
     output = Path(directory.name) / f"{scenario_id}-report.{format}"
     try:
         render_report(report, output, format)
+    except ReportFormatError as exc:
+        directory.cleanup()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         directory.cleanup()
         raise HTTPException(status_code=501, detail=str(exc)) from exc

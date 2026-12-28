@@ -14,9 +14,9 @@ describe('reportRequest', () => {
     });
   });
 
-  it('forwards Cost Comparison view toggles and deck options when provided', () => {
+  it('forwards Cost Comparison view toggles and deck options for PowerPoint', () => {
     const request = reportRequest(ids, 'a', 'pptx', {
-      cohort: 'new_hires',
+      cohort: 'all',
       costView: 'net',
       vestingSchedule: 'cliff_3_year',
       forfeiturePolicy: 'offset_employer_contributions',
@@ -31,7 +31,6 @@ describe('reportRequest', () => {
         format: 'pptx',
         compare: ['b', 'c', 'd', 'e', 'f'],
         anchor: 'a',
-        cohort: 'new_hires',
         costView: 'net',
         vestingSchedule: 'cliff_3_year',
         forfeiturePolicy: 'offset_employer_contributions',
@@ -42,6 +41,53 @@ describe('reportRequest', () => {
       },
     });
   });
+
+  it('drops the cohort only when grandfathering', () => {
+    const view = { cohort: 'new_hires', costView: 'gross' } as const;
+    expect(
+      reportRequest(ids, 'a', 'pptx', { ...view, grandfatherExisting: false })?.options.cohort,
+    ).toBe('new_hires');
+    expect(
+      reportRequest(ids, 'a', 'pptx', { ...view, grandfatherExisting: true })?.options,
+    ).toEqual({
+      format: 'pptx',
+      compare: ['b', 'c', 'd', 'e', 'f'],
+      anchor: 'a',
+      grandfatherExisting: true,
+    });
+  });
+
+  it('sends a PDF from the net view as gross', () => {
+    const request = reportRequest(ids, 'a', 'pdf', {
+      cohort: 'baseline',
+      costView: 'net',
+      vestingSchedule: 'cliff_3_year',
+      forfeiturePolicy: 'offset_employer_contributions',
+      grandfatherExisting: false,
+    });
+    expect(request?.options).toEqual({
+      format: 'pdf',
+      compare: ['b', 'c', 'd', 'e', 'f'],
+      anchor: 'a',
+      cohort: 'baseline',
+    });
+  });
+
+  it.each([
+    { costView: 'gross', grandfatherExisting: false, sent: 2027 },
+    { costView: 'net', grandfatherExisting: false, sent: undefined },
+    { costView: 'gross', grandfatherExisting: true, sent: undefined },
+    { costView: 'net', grandfatherExisting: true, sent: undefined },
+  ] as const)(
+    'sends and notes the fetched effective year alike ($costView, grandfathered: $grandfatherExisting)',
+    ({ sent, ...rest }) => {
+      const view = { ...rest, cohort: 'all', effectiveYear: 2027 } as const;
+      for (const format of ['pdf', 'pptx'] as const) {
+        expect(reportRequest(ids, 'a', format, view)?.options.effectiveYear).toBe(sent);
+      }
+      expect(reportBasisNote(view)?.includes('effective 2027')).toBe(sent !== undefined);
+    },
+  );
 
   it('falls back to the first selected scenario when the anchor is not selected', () => {
     expect(reportRequest(ids, '', 'pdf')?.options.anchor).toBe('a');
@@ -139,10 +185,7 @@ describe('reportBasisNote', () => {
         ...base,
         cohort: 'baseline',
         grandfatherExisting: true,
-        effectiveYear: 2027,
       }),
-    ).toBe(
-      'Report reflects current view (existing employees, grandfathered existing employees, effective 2027).',
-    );
+    ).toBe('Report reflects current view (grandfathered existing employees).');
   });
 });

@@ -636,7 +636,6 @@ export default function ScenarioCostComparison() {
     forfeiturePolicy: costView === 'net' ? forfeiturePolicy : undefined,
     grandfatherExisting,
     grandfatherCutoffYear: grandfatherExisting ? grandfatherCutoffYear : null,
-    effectiveYearApplied: appliedEffectiveYear !== null,
     effectiveYear: appliedEffectiveYear,
     subtitle: reportSubtitle,
     includeAppendix: reportIncludeAppendix,
