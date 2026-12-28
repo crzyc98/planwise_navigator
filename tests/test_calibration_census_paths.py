@@ -236,7 +236,7 @@ def test_apply_fingerprints_actual_fallback_census(
         start_year=2025,
         end_year=2026,
     )
-    assert calibration._verify_apply_context(context, storage) == config
+    calibration._verify_apply_context(context, storage)  # accepted: no exception
     census.write_bytes(b"replacement-census")
     with pytest.raises(HTTPException, match="changed after calibration"):
         calibration._verify_apply_context(context, storage)

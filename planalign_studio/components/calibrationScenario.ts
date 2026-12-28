@@ -16,6 +16,25 @@ export function applyNotes(result: CalibrationApplyResult, scenarios: { id: stri
   return notes;
 }
 
+/** Coerce any error (incl. FastAPI 422 detail arrays) to a display string. */
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    const d = e.detail as unknown;
+    if (Array.isArray(d)) {
+      return d
+        .map((item: any) =>
+          item?.msg
+            ? `${(item.loc ?? []).join('.')}: ${item.msg}`.replace(/^: /, '')
+            : JSON.stringify(item)
+        )
+        .join('; ');
+    }
+    if (d && typeof d === 'object') return JSON.stringify(d);
+    return (d as string) ?? `${e.status} ${e.statusText}`;
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
 /** The 409 the API returns when the target scenario has no matching completed run. */
 export function isMissingRunError(e: unknown): boolean {
   return e instanceof ApiError && e.status === 409

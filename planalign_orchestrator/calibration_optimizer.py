@@ -78,6 +78,10 @@ _RAISE_MARGIN_PP = 1.0
 _SEED_VARIATION_PP = 0.26
 
 
+SearchMode = Literal["levers", "new_hire_scale", "horizon"]
+OutcomeStatus = Literal["converged", "best_achievable", "not_converged", "infeasible"]
+
+
 class AutoCalibrationSettings(BaseModel):
     """Search targets and knobs for one auto-calibration."""
 
@@ -94,7 +98,7 @@ class AutoCalibrationSettings(BaseModel):
     growth_metric: GrowthMetric = "active_average"
 
     # -- new_hire_scale mode ------------------------------------------------
-    search_mode: Literal["levers", "new_hire_scale", "horizon"] = "levers"
+    search_mode: SearchMode = "levers"
     # UNSCALED (1.0x) per-level ranges, e.g. straight from census analysis.
     base_job_level_compensation: Optional[List[JobLevelRange]] = None
     initial_scale: float = Field(default=1.0, gt=0, le=5.0)
@@ -221,7 +225,7 @@ class AutoCalibrationResult(BaseModel):
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
     converged: bool
-    status: Literal["converged", "best_achievable", "not_converged", "infeasible"]
+    status: OutcomeStatus
     reason: Optional[str] = None
     message: str
     best_params: CalibrationParameterSet
