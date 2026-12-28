@@ -36,6 +36,7 @@ from .employer_cost_service import (
     build_employer_cost_offsets,
     query_gross_employer_cost,
 )
+from .cohort import Cohort, cohort_predicate
 from .effective_year import combine_contribution_years, effective_year_applies
 from .vesting_service import project_forfeitures_for_connection
 from .database_path_resolver import (
@@ -49,7 +50,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-Cohort = Literal["all", "new_hires", "baseline"]
 Population = Literal[
     "all_eligible",
     "active_eligible",
@@ -316,19 +316,8 @@ class AnalyticsService:
 
     @staticmethod
     def _cohort_predicate(cohort: Cohort, cutoff_year: Optional[int]) -> str:
-        """Return a WHERE-fragment (no leading AND/WHERE) classifying rows by cohort.
-
-        `all` has no predicate; `new_hires` is hired on/after the supplied
-        cutoff year; `baseline` is everyone else. Existing callers supply the
-        resolved first simulation year, preserving Feature 134 behavior.
-        """
-        if cohort != "all" and cutoff_year is None:
-            raise ValueError("cutoff_year is required for a cohort predicate")
-        if cohort == "new_hires":
-            return f"employee_hire_date >= DATE '{cutoff_year}-01-01'"
-        if cohort == "baseline":
-            return f"employee_hire_date < DATE '{cutoff_year}-01-01'"
-        return ""
+        """See :func:`cohort_predicate`; callers pass the first simulation year."""
+        return cohort_predicate(cohort, cutoff_year)
 
     @staticmethod
     def _combine_where(*fragments: str) -> str:

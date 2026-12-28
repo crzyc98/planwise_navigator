@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cost Comparison and its reports no longer show employer cost on the wrong basis (#1462):
+  - Net of forfeitures for New hires or Existing now subtracts only that group's forfeitures. Before, the page subtracted the whole plan's, so net cost was too low. The PowerPoint already used the right group, but it no longer raises a net cost below $0 to $0, so it matches the page.
+  - A report requested with grandfathering now fails with a message if those costs can't be calculated. Before, it could show ungrandfathered costs labeled "Grandfathered".
+  - Export buttons wait until the page finishes updating, so an export always uses the effective year and other settings shown.
+  - The report API returns a 400 for an effective year after the last simulated year. A report no longer mentions an effective year that changes nothing.
+  - Reports with a later effective year now use the same years as the page and carry its warning that the figures are an approximation. Reports also say when net or grandfathered costs could not be calculated, instead of leaving them blank without a reason.
+- A plan design with a tenure-graded match band that has no tiers now fails when the config loads, with a message naming the band (for example "0-2 years") (#1440). Before, the run started and then stopped partway once a match-eligible employee fell in that range. **Saved configs with such a band now fail at load**, even if nobody falls in the range or the design uses another match family; add a tier to the band, or remove the band if the design does not use it.
 - Employees are now drawn toward the match cap that applies to them (#1432). **Three kinds of saved scenarios can show different deferral rates and match cost when rerun**: with several plan designs, voluntary enrollees in a design whose match stops below the run-wide match were drawn to the run-wide cap, and now go to their own design's cap; with a single tenure-graded match (including older tenure-based configs), match-response events aimed at 6%, and now aim at the cap of the employee's tenure band; and with the match switched off by `match_enabled: false`, employees were still drawn toward a match that is not paid, and no longer are. Other runs are unchanged.
 - The reason recorded for match eligibility now always agrees with the eligibility flag (#1432). Before, with contract checks off, an employee with no hire date could be not eligible with the reason `eligible`. The consistency checks also no longer reject terminated employees excluded while `require_active_at_year_end` is false.
 

@@ -135,6 +135,16 @@ class TenureGradedBand(BaseModel):
     def validate_band(self) -> "TenureGradedBand":
         if self.max_years is not None and self.max_years <= self.min_years:
             raise ValueError("tenure band max_years must exceed min_years")
+        if not self.tiers:
+            years = (
+                f"{self.min_years}+"
+                if self.max_years is None
+                else f"{self.min_years}-{self.max_years}"
+            )
+            raise ValueError(
+                f"tenure-graded match band for {years} years has no tiers; "
+                "add at least one"
+            )
         _validate_nonoverlapping_match_tiers(self.tiers, "tenure-graded match tiers")
         return self
 
