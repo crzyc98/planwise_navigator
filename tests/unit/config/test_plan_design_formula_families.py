@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 
+from planalign_orchestrator.config import SimulationConfig
 from planalign_orchestrator.config.plan_design import validate_points_min_service
 from pydantic import ValidationError
 
@@ -65,6 +67,78 @@ def test_legacy_alias_normalizes_to_tenure_graded() -> None:
         configured.plan_design_id
     ]
     assert design.match.family == "tenure_graded"
+
+
+def _load_with_tenure_bands(bands: list[dict]) -> SimulationConfig:
+    match = {
+        "family": "tenure_graded",
+        "cap_percent": 0.04,
+        "tenure_graded_bands": bands,
+    }
+    raw = _config().model_dump(mode="json")
+    raw["plan_design_parameters"] = {
+        raw["plan_design_id"]: {
+            **relation_contract_payload()["age_design"],
+            "match": match,
+        }
+    }
+    return SimulationConfig.model_validate(raw)
+
+
+_FULL_MATCH_TIER = {"employee_min": 0.0, "employee_max": 0.04, "match_rate": 1.0}
+
+
+@pytest.mark.parametrize(
+    ("bands", "service_range"),
+    [
+        (
+            [
+                {"min_years": 0, "max_years": 2, "tiers": []},
+                {"min_years": 2, "tiers": [_FULL_MATCH_TIER]},
+            ],
+            "0-2 years",
+        ),
+        (
+            [
+                {"min_years": 0, "max_years": 2},
+                {"min_years": 2, "tiers": [_FULL_MATCH_TIER]},
+            ],
+            "0-2 years",
+        ),
+        (
+            [
+                {"min_years": 0, "max_years": 2, "tiers": [_FULL_MATCH_TIER]},
+                {"min_years": 2, "tiers": []},
+            ],
+            "2+ years",
+        ),
+    ],
+    ids=["empty_tiers", "omitted_tiers", "open_ended_band"],
+)
+def test_tenure_band_without_tiers_fails_at_load(
+    bands: list[dict], service_range: str
+) -> None:
+    """Issue #1440: such a band used to load, then abort the run partway."""
+    with pytest.raises(
+        ValidationError, match=rf"band for {re.escape(service_range)} has no tiers"
+    ):
+        _load_with_tenure_bands(bands)
+
+
+def test_tenure_band_with_a_zero_rate_tier_loads() -> None:
+    configured = _load_with_tenure_bands(
+        [
+            {
+                "min_years": 0,
+                "max_years": 2,
+                "tiers": [{**_FULL_MATCH_TIER, "match_rate": 0.0}],
+            },
+            {"min_years": 2, "tiers": [_FULL_MATCH_TIER]},
+        ]
+    )
+    parameters = configured.validated_plan_design_parameters()
+    bands = parameters.root[configured.plan_design_id].match.tenure_graded_bands
+    assert bands[0].tiers[0].match_rate == 0
 
 
 def test_omitted_families_inherit_run_global_defaults() -> None:
@@ -301,8 +375,6 @@ def test_points_min_service_inherits_from_studio_dc_plan() -> None:
 
 
 def test_studio_dc_plan_rejects_half_set_points_min_service() -> None:
-    from planalign_orchestrator.config import SimulationConfig
-
     raw = _config().model_dump(mode="json")
     raw["dc_plan"] = {
         "core_status": "points_based",
