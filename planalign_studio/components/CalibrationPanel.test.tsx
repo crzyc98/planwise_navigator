@@ -217,7 +217,46 @@ describe('a new calibration', () => {
   });
 });
 
+describe('retrieving a result after its status could not be read', () => {
+  /** Lose contact with `runId`, then get its result with the button. */
+  const loseThenRetrieve = async (runId: string) => {
+    jobs[runId] = () => new Response('{}', { status: 503 });
+    await settle(20_000);
+    expect(button('Retrieve result')).toBeTruthy();
+    jobs[runId] = finished(runId);
+    await click('Retrieve result');
+  };
+
+  it('loads the solved values into the controls for a calibration started here', async () => {
+    routes['POST /api/calibration/optimize'] = { run_id: 'mine', status: 'queued' };
+    jobs.mine = job('mine', 'running');
+    await open();
+    expect(screen()).toContain('Raises start at COLA 2.0%, merit 3.5%.');
+    await click('Calibrate');
+    await loseThenRetrieve('mine');
+    expect(screen()).toContain('controls updated');
+    expect(screen()).toContain('Raises start at COLA 1.1%, merit 2.2%');
+  });
+
+  it('leaves the controls alone for a re-attached calibration', async () => {
+    lists.w1 = [summary('live', { status: 'running', matches_current: null })];
+    jobs.live = job('live', 'running');
+    await open();
+    await loseThenRetrieve('live');
+    expect(screen()).toContain('Solved it.');
+    expect(screen()).not.toContain('controls updated');
+  });
+});
+
 describe('reopening a finished calibration', () => {
+  it('is not offered when the run has no result to show', async () => {
+    lists.w1 = [summary('empty', { outcome_status: null, matches_current: null })];
+    await open();
+    expect(screen()).toContain('Finished');
+    expect(buttons('Show result')).toHaveLength(0);
+    expect(screen()).not.toContain('Can be applied');
+  });
+
   it('applies it with its own context and run ID, and keeps the Applied feedback', async () => {
     lists.w1 = [summary('done'), summary('older', { status: 'failed', error: 'Worker stopped', matches_current: null })];
     jobs.done = finished('done');

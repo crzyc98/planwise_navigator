@@ -77,7 +77,7 @@ class CalibrationRunSummary(APIModel):
     max_abs_error_pct: Optional[float] = None
     error: Optional[str] = None
     applied_at: Optional[datetime] = None
-    # Whether apply would accept this run now; null unless it completed.
+    # Whether apply would accept this run now; null without a result to apply.
     matches_current: Optional[bool] = None
 
     @classmethod

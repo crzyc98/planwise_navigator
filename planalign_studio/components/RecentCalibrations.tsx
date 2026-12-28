@@ -22,7 +22,8 @@ const rate = (value: number | null) => (value === null ? '—' : `${percentText(
 function RunAction({ run, shownRunId, followedRunId, busy, onSelect }: RowProps) {
   if (run.run_id === shownRunId) return <span className="font-medium text-ink">Shown above</span>;
   if (run.run_id === followedRunId) return null;
-  if (!isActiveRun(run) && run.status !== 'completed') return null;
+  // Null unless the run finished with a result that can be shown.
+  if (!isActiveRun(run) && run.matches_current === null) return null;
   const label = isActiveRun(run) ? 'Follow progress' : 'Show result';
   return (
     <button type="button" disabled={busy} onClick={() => onSelect(run)}

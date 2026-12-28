@@ -21,6 +21,7 @@ import {
   analyzeAgeDistribution,
   analyzeTurnoverRates,
   TurnoverAnalysisResult,
+  type AutoCalibrationResponse,
   Workspace,
   Scenario,
 } from '../services/api';
@@ -247,7 +248,7 @@ export default function CalibrationPanel() {
   // Auto-calibrate: iterated comp-only runs that SOLVE for COLA/merit given
   // the two targets (workforce growth is set exactly; comp growth is searched).
   const session = useCalibrationSession(`${activeWorkspace?.id}/${selectedScenarioId}`);
-  const { shown, error: autoError, missingRun, recoverableRunId, progress: runProgress, clear: clearResult } = session;
+  const { shown, error: autoError, missingRun, recoverable, progress: runProgress, clear: clearResult } = session;
   const autoLoading = session.activity !== null;
   const calibrating = session.activity === 'calibrating';
   const autoOutcome = shown?.outcome ?? null;
@@ -633,9 +634,18 @@ export default function CalibrationPanel() {
       await prepare?.(workspaceId, signal);
       return requestCalibration(workspaceId, signal, onStarted);
     });
-    if (!response) return;
-    // Load the solved levers into the controls, so the page matches what Apply writes.
-    const { best_params: best, best_scale: bestScale } = response.outcome;
+    if (response) loadSolvedLevers(response);
+  };
+
+  /** Ask again for a run whose status could not be read. */
+  const retrieveResult = async ({ runId, restored }: { runId: string; restored: boolean }) => {
+    const response = await session.follow(runId, { restored });
+    if (response && !restored) loadSolvedLevers(response);
+  };
+
+  /** Load the solved levers into the controls, so the page matches what Apply writes. */
+  const loadSolvedLevers = ({ outcome }: AutoCalibrationResponse) => {
+    const { best_params: best, best_scale: bestScale } = outcome;
     setValues((prev) => ({
       ...prev,
       cola_rate: best.cola_rate ?? prev.cola_rate,
@@ -897,8 +907,8 @@ export default function CalibrationPanel() {
             <div role="alert" className="mt-3 rounded-md border border-danger-border bg-danger-surface p-3 text-sm text-danger-ink">
               <p className="font-semibold">No calibration result is available to apply</p>
               <p>{autoError}</p>
-              {recoverableRunId && (
-                <button type="button" disabled={autoLoading} onClick={() => void session.follow(recoverableRunId)}
+              {recoverable && (
+                <button type="button" disabled={autoLoading} onClick={() => void retrieveResult(recoverable)}
                   className="mt-2 underline font-medium disabled:opacity-50">
                   Retrieve result
                 </button>
@@ -1066,7 +1076,7 @@ export default function CalibrationPanel() {
 
       <RecentCalibrations runs={history.runs} error={history.error} onRetry={history.retry}
         shownRunId={shown?.run_id ?? null} followedRunId={session.runId} busy={autoLoading || applyInFlight || !targetReady}
-        onSelect={run => void session.follow(run.run_id, run.status === 'completed' ? 'opening' : 'calibrating')} />
+        onSelect={run => void session.follow(run.run_id, { activity: run.status === 'completed' ? 'opening' : 'calibrating' })} />
 
       {results.length > 0 && (
         <>

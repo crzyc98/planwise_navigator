@@ -655,8 +655,10 @@ class _CurrentTargets:
         self._identities: Dict[Optional[str], Optional[_TargetIdentity]] = {}
 
     def matches(self, job: CalibrationJob) -> Optional[bool]:
-        """Whether apply would accept ``job`` now; None unless it completed."""
+        """Whether apply would accept ``job`` now; None without a result to apply."""
         if job.status != "completed" or job.context is None:
+            return None
+        if job.outcome is None or not job.outcome.results:
             return None
         scenario_id = job.context.scenario_id
         if scenario_id not in self._identities:
@@ -904,7 +906,8 @@ def list_calibration_runs(
     storage: WorkspaceStorage = Depends(get_storage),
 ) -> List[CalibrationRunSummary]:
     """List a workspace's retained calibration runs, newest first."""
-    if storage.get_workspace(workspace_id) is None:
+    known_id = storage.find_workspace_id(workspace_id)
+    if known_id is None or storage.get_workspace(known_id) is None:
         raise HTTPException(
             status_code=404, detail=f"Workspace {workspace_id} not found"
         )
@@ -912,11 +915,11 @@ def list_calibration_runs(
         job
         for job in get_job_store().list_jobs()
         if job.context is not None
-        and job.context.workspace_id == workspace_id
+        and job.context.workspace_id == known_id
         and (scenario_id is None or job.context.scenario_id == scenario_id)
     ]
     jobs.sort(key=lambda job: (job.created_at, job.run_id), reverse=True)
-    targets = _CurrentTargets(workspace_id, storage)
+    targets = _CurrentTargets(known_id, storage)
     return [CalibrationRunSummary.from_job(job, targets.matches(job)) for job in jobs]
 
 

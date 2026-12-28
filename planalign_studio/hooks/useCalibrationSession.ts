@@ -25,22 +25,23 @@ interface SessionState {
   error: string | null;
   /** The scenario hasn't been run as configured, so there was nothing to calibrate against. */
   missingRun: boolean;
-  recoverableRunId: string | null;
+  /** A run whose status could not be read; the server may still have its result. */
+  recoverable: { runId: string; restored: boolean } | null;
   shown: ShownCalibration | null;
 }
 
 const IDLE: SessionState = {
   activity: null, runId: null, cancelling: false, cancelled: false, progress: null,
-  error: null, missingRun: false, recoverableRunId: null, shown: null,
+  error: null, missingRun: false, recoverable: null, shown: null,
 };
 
-function failureState(e: unknown): SessionState {
+function failureState(e: unknown, restored: boolean): SessionState {
   if (e instanceof CalibrationCancelled) return { ...IDLE, cancelled: true };
   return {
     ...IDLE,
     error: errorText(e) || 'Calibration stopped without a result. Please try again.',
     missingRun: isMissingRunError(e),
-    recoverableRunId: e instanceof CalibrationStatusUnavailable ? e.runId : null,
+    recoverable: e instanceof CalibrationStatusUnavailable ? { runId: e.runId, restored } : null,
   };
 }
 
@@ -101,7 +102,7 @@ export function useCalibrationSession(target: string) {
       response = await work(signal, onStarted);
       settled = { ...IDLE, shown: { ...response, restored } };
     } catch (e) {
-      settled = failureState(e);
+      settled = failureState(e, restored);
     }
     if (signal.aborted) return null;
     current.busy = false;
@@ -111,12 +112,15 @@ export function useCalibrationSession(target: string) {
   }, [patch, historyChanged]);
 
   /** Wait for a run the server already has, or reopen a finished one. */
-  const follow = useCallback((runId: string, activity: 'calibrating' | 'opening' = 'calibrating') => run(
+  const follow = useCallback((
+    runId: string,
+    { restored = true, activity = 'calibrating' }: { restored?: boolean; activity?: 'calibrating' | 'opening' } = {},
+  ) => run(
     signal => {
       patch({ runId });
       return retrieveCalibrationResult(runId, signal);
     },
-    { restored: true, activity },
+    { restored, activity },
   ), [run, patch]);
 
   /**
@@ -147,7 +151,7 @@ export function useCalibrationSession(target: string) {
 
   /** Take the result off screen, e.g. when another solve mode is picked. */
   const clear = useCallback(
-    () => patch({ shown: null, error: null, missingRun: false, recoverableRunId: null, cancelled: false }),
+    () => patch({ shown: null, error: null, missingRun: false, recoverable: null, cancelled: false }),
     [patch],
   );
   const setProgress = useCallback((progress: string | null) => patch({ progress }), [patch]);

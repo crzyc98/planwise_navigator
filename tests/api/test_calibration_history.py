@@ -168,10 +168,11 @@ def test_no_runs_is_an_empty_list(history: History) -> None:
 def test_unknown_workspace_is_404_and_workspace_id_is_required(
     history: History,
 ) -> None:
-    missing = history.client.get(
-        "/calibration/runs", params={"workspace_id": "missing"}
-    )
-    assert missing.status_code == 404
+    for unknown in ("missing", "", "..", f"../workspaces/{history.workspace_id}"):
+        missing = history.client.get(
+            "/calibration/runs", params={"workspace_id": unknown}
+        )
+        assert missing.status_code == 404, unknown
     assert history.client.get("/calibration/runs").status_code == 422
 
 
@@ -327,6 +328,13 @@ def test_one_unresolvable_scenario_does_not_fail_the_list(history: History) -> N
         "broken": False,
         "good": True,
     }
+
+
+def test_a_finished_run_without_a_result_is_not_offered(history: History) -> None:
+    history.add_job("plain_run", kind="run", outcome=None)
+    history.add_job("no_outcome", outcome=None)
+    history.add_job("no_years", outcome=OUTCOME.model_copy(update={"results": []}))
+    assert [run["matches_current"] for run in history.runs()] == [None] * 3
 
 
 def test_missing_census_is_not_current(history: History) -> None:
