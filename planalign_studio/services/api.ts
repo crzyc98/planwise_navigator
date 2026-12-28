@@ -1772,6 +1772,8 @@ export interface ForfeitureProjectionParams {
   requireHoursCredit?: boolean;
   hoursThreshold?: number;
   forfeiturePolicy?: ForfeiturePolicy;
+  /** Whose terminations to project; every employee when omitted. */
+  cohort?: DCPlanCohort;
 }
 
 /**
@@ -1827,6 +1829,9 @@ export async function getForfeitureProjection(
   }
   if (params.forfeiturePolicy !== undefined) {
     query.set('forfeiture_policy', params.forfeiturePolicy);
+  }
+  if (params.cohort !== undefined) {
+    query.set('cohort', params.cohort);
   }
   const response = await fetchWithAuth(
     `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/analytics/vesting/forfeitures?${query}`

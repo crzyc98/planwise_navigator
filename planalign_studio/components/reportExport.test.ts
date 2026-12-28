@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, downloadScenarioReport, scenarioReportUrl } from '../services/api';
-import { reportBasisNote, reportRequest } from './reportExport';
+import {
+  EXPORT_NEEDS_CUTOFF,
+  EXPORT_WAITING,
+  exportEffectiveYear,
+  exportHoldReason,
+  reportBasisNote,
+  reportRequest,
+} from './reportExport';
 
 const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
 
@@ -96,6 +103,46 @@ describe('reportRequest', () => {
 
   it('returns null with nothing selected', () => {
     expect(reportRequest([], 'a', 'pdf')).toBeNull();
+  });
+});
+
+describe('exportHoldReason', () => {
+  const idle = { data: null, loading: false };
+  const loaded = { data: {}, loading: false };
+  const pending = { data: null, loading: true };
+  const loads = { comparison: loaded, forfeitures: idle, grandfather: idle };
+  const view = { grandfatherExisting: false, grandfatherCutoffYear: null };
+
+  it('allows exports once everything the view shows has loaded', () => {
+    expect(exportHoldReason(loads, view)).toBeNull();
+    expect(exportHoldReason({ ...loads, forfeitures: loaded }, view)).toBeNull();
+  });
+
+  it.each(['comparison', 'forfeitures', 'grandfather'] as const)('waits while %s is loading', name => {
+    expect(exportHoldReason({ ...loads, [name]: pending }, view)).toBe(EXPORT_WAITING);
+  });
+
+  it('does not hold exports after a failed load', () => {
+    const failed = { comparison: idle, forfeitures: idle, grandfather: idle };
+    expect(exportHoldReason(failed, view)).toBeNull();
+    expect(exportHoldReason(failed, { ...view, grandfatherExisting: true })).toBeNull();
+  });
+
+  it('asks for the hire year when a grandfathered view has none', () => {
+    expect(exportHoldReason(loads, { ...view, grandfatherExisting: true })).toBe(EXPORT_NEEDS_CUTOFF);
+  });
+});
+
+describe('exportEffectiveYear', () => {
+  it('uses the year applied to the figures on the page', () => {
+    expect(exportEffectiveYear(2027, { effective_year: 2027 })).toBe(2027);
+    // On or before the first simulated year the API applies nothing.
+    expect(exportEffectiveYear(2025, { effective_year: null })).toBeNull();
+  });
+
+  it('uses the selected year when the page has no figures', () => {
+    expect(exportEffectiveYear(2027, null)).toBe(2027);
+    expect(exportEffectiveYear(null, null)).toBeNull();
   });
 });
 

@@ -9,7 +9,7 @@ Rendering lives in ``report_render`` and ``report_pptx``.
 from __future__ import annotations
 
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import logging
 import os
@@ -19,6 +19,10 @@ from typing import Any
 
 import duckdb
 
+from planalign_api.models.analytics import (
+    GrandfatheredCostComparisonResponse,
+    GrandfatheredCostSeries,
+)
 from planalign_api.models.census_tie_out import CensusTieOut
 from planalign_api.models.comparison import RunTrustResult
 from planalign_api.models.report import (
@@ -45,6 +49,8 @@ from planalign_api.services.database_path_resolver import (
     create_api_database_path_resolver,
     is_selected_result,
 )
+from planalign_api.services.duckdb_access import open_result_database
+from planalign_api.services.effective_year import effective_year_applies
 from planalign_api.services.report_design import (
     describe_plan_design,
     describe_plan_design_summary,
@@ -64,7 +70,9 @@ from planalign_api.services.report_snapshot_metrics import (
     resolve_vesting_and_policy,
 )
 from planalign_api.services.run_trust import add_current_config_drift, read_run_trust
+from planalign_api.services.vesting_evidence import VestingEvidenceError
 from planalign_api.storage.workspace_storage import WorkspaceStorage
+from planalign_core.constants import TABLE_FCT_WORKFORCE_SNAPSHOT
 from planalign_core.process_security import scrub_child_env
 
 __all__ = [
@@ -101,7 +109,8 @@ class ReportNotFoundError(ValueError):
 
 
 class ReportRequestError(ValueError):
-    """The report request itself is invalid (too many scenarios or bad options)."""
+    """The report can't be built as requested (bad options, or results that
+    can't support the requested view)."""
 
 
 class ReportAnchorError(ReportRequestError):
@@ -160,6 +169,7 @@ def build_scenario_report(
     _validate_options(opts)
     scenarios = _selected_scenarios(storage, workspace_id, scenario_id, comparison_ids)
     anchor_id = _resolve_anchor(anchor, scenarios)
+    opts = _options_for_selection(opts, scenarios)
     basis = _build_view_basis(opts)
     report = ScenarioReport(
         title=_title(scenarios),
@@ -225,6 +235,19 @@ def _validate_options(opts: ReportOptions) -> None:
             resolve_vesting_and_policy(opts.vesting_schedule, opts.forfeiture_policy)
         except ValueError as exc:
             raise ReportRequestError(str(exc)) from exc
+
+
+def _options_for_selection(
+    opts: ReportOptions, scenarios: list[Scenario]
+) -> ReportOptions:
+    """Drop grandfathering for a single scenario.
+
+    Everyone is already on the only design, so its figures don't change and the
+    report must not mention an anchor design it doesn't have.
+    """
+    if len(scenarios) > 1:
+        return opts
+    return replace(opts, grandfather_existing=False, grandfather_cutoff_year=None)
 
 
 def _build_view_basis(opts: ReportOptions) -> ReportViewBasis:
@@ -493,17 +516,12 @@ def _apply_view_transforms(
     resolved_paths: dict[str, Path],
     opts: ReportOptions,
 ) -> None:
-    grandfathered_net = False
-    if opts.grandfather_existing and report.is_comparison and report.anchor.available:
-        grandfathered_net = _apply_grandfathering(report, storage, workspace_id, opts)
-    if opts.cost_view == "net" and not grandfathered_net:
+    if opts.grandfather_existing:
+        _apply_grandfathering(report, storage, workspace_id, opts)
+    elif opts.cost_view == "net":
         _apply_forfeitures(report, resolved_paths, opts)
-    if (
-        opts.effective_year is not None
-        and report.is_comparison
-        and report.anchor.available
-    ):
-        _apply_effective_year(report, opts.effective_year)
+    if opts.effective_year is not None:
+        _apply_effective_year(report, resolved_paths, opts.effective_year)
 
 
 def _apply_grandfathering(
@@ -511,79 +529,106 @@ def _apply_grandfathering(
     storage: WorkspaceStorage,
     workspace_id: str,
     opts: ReportOptions,
-) -> bool:
+) -> None:
     """Splice grandfathered gross costs and (in net view) cohort-spliced offsets.
 
-    Returns True when cohort-spliced forfeiture offsets were already applied.
+    Raises ``ReportRequestError`` when they can't be calculated: the report is
+    labelled grandfathered, so it must never show ungrandfathered figures.
     """
     anchor = report.anchor
-    cutoff = opts.grandfather_cutoff_year or (
-        anchor.years[0].year if anchor.years else None
-    )
-    if cutoff is None:
-        return False
+    if not anchor.available or not anchor.years:
+        raise ReportRequestError(
+            f"Grandfathered costs need a result for the anchor, {anchor.name}. "
+            f"{anchor.missing_reason or _UNREADABLE} Run it, choose another "
+            "anchor, or turn off grandfathering."
+        )
+    cutoff = opts.grandfather_cutoff_year or anchor.years[0].year
     if report.view_basis is not None:
         report.view_basis.grandfather_cutoff_year = cutoff
-    names = {s.scenario_id: s.name for s in report.scenarios if s.available}
-    schedule = None
-    policy = None
-    if opts.cost_view == "net":
-        schedule, _, policy, _ = resolve_vesting_and_policy(
-            opts.vesting_schedule, opts.forfeiture_policy
-        )
-    try:
-        kwargs: dict[str, Any] = {
-            "workspace_id": workspace_id,
-            "baseline_scenario_id": anchor.scenario_id,
-            "scenario_names": names,
-            "cutoff_year": cutoff,
-            "schedule": schedule,
-        }
-        if policy is not None:
-            kwargs["forfeiture_policy"] = policy
-        gf = AnalyticsService(storage).get_grandfathered_cost_comparison(**kwargs)
-    except (FileNotFoundError, duckdb.Error, ValueError) as exc:
-        logger.warning("Grandfathered comparison unavailable: %s", exc)
-        report.warnings.append(
-            ReportWarning(
-                code="grandfather_unavailable",
-                message="Grandfathered cost splice could not be computed; showing "
-                "ungrandfathered figures.",
-            )
-        )
-        return False
+    gf = _grandfathered_comparison(report, storage, workspace_id, cutoff, opts)
     for msg in gf.warnings:
         report.warnings.append(ReportWarning(code="grandfather_warning", message=msg))
     by_scenario = {s.scenario_id: s for s in gf.scenarios}
     for scenario in report.scenarios:
-        series = by_scenario.get(scenario.scenario_id)
-        if series is None or not scenario.available:
+        if not scenario.available:
             continue
-        by_year = {row.year: row for row in series.years}
-        for yr in scenario.years:
-            row = by_year.get(yr.year)
-            if row is None or not row.available:
-                yr.employer_cost = None
-                yr.cost_pct_of_capped_pay = None
-                continue
-            yr.employer_cost = (
-                float(row.total_employer_cost)
-                if row.total_employer_cost is not None
-                else None
-            )
-            yr.cost_pct_of_capped_pay = (
-                round(yr.employer_cost / yr.capped_compensation * 100.0, 2)
-                if yr.employer_cost is not None
-                and yr.capped_compensation
-                and yr.capped_compensation > 0
-                else None
-            )
-        _recompute_scenario_totals(scenario)
-        if policy is not None and series.employer_cost_offsets:
+        series = by_scenario.get(scenario.scenario_id)
+        if series is None:
+            logger.error("No grandfathered series for %s", scenario.scenario_id)
+            raise ReportRequestError(_grandfather_failure(opts, scenario.name))
+        _splice_grandfathered_costs(scenario, series)
+        if opts.cost_view == "net":
+            # Years without an offset row stay blank, never ungrandfathered.
             gross_map = {yr.year: yr.employer_cost for yr in scenario.years}
-            offsets = apply_offset_rows(gross_map, series.employer_cost_offsets, policy)
+            offsets = apply_offset_rows(
+                gross_map, series.employer_cost_offsets, gf.forfeiture_policy
+            )
             _store_scenario_forfeitures(scenario, offsets)
-    return policy is not None
+
+
+def _grandfathered_comparison(
+    report: ScenarioReport,
+    storage: WorkspaceStorage,
+    workspace_id: str,
+    cutoff: int,
+    opts: ReportOptions,
+) -> GrandfatheredCostComparisonResponse:
+    """The Cost Comparison page's grandfathered costs, or ``ReportRequestError``."""
+    kwargs: dict[str, Any] = {}
+    if opts.cost_view == "net":
+        schedule, _, policy, _ = resolve_vesting_and_policy(
+            opts.vesting_schedule, opts.forfeiture_policy
+        )
+        kwargs = {"schedule": schedule, "forfeiture_policy": policy}
+    try:
+        return AnalyticsService(storage).get_grandfathered_cost_comparison(
+            workspace_id=workspace_id,
+            baseline_scenario_id=report.anchor.scenario_id,
+            scenario_names={
+                s.scenario_id: s.name for s in report.scenarios if s.available
+            },
+            cutoff_year=cutoff,
+            **kwargs,
+        )
+    except VestingEvidenceError as exc:
+        logger.warning("Grandfathered forfeitures unavailable: %s", exc)
+        raise ReportRequestError(f"{_grandfather_failure(opts)} ({exc})") from exc
+    except (FileNotFoundError, duckdb.Error, ValueError) as exc:
+        # The exception can name server paths or SQL, so it is only logged.
+        logger.exception("Grandfathered comparison failed")
+        raise ReportRequestError(_grandfather_failure(opts)) from exc
+
+
+def _grandfather_failure(opts: ReportOptions, name: str | None = None) -> str:
+    message = (
+        f"Grandfathered costs could not be calculated for "
+        f"{name or 'the selected scenarios'}, so no report was created. "
+        "Re-run the scenarios and export again, or turn off grandfathering."
+    )
+    if opts.cost_view == "net":
+        message += (
+            " Net of forfeitures also needs every scenario to cover the same "
+            "years; if they differ, use gross cost."
+        )
+    return message
+
+
+def _splice_grandfathered_costs(
+    scenario: ReportScenario, series: GrandfatheredCostSeries
+) -> None:
+    """Replace each year's cost; a year that can't be spliced is left blank."""
+    by_year = {row.year: row for row in series.years if row.available}
+    for yr in scenario.years:
+        row = by_year.get(yr.year)
+        yr.employer_cost = row.total_employer_cost if row is not None else None
+        yr.cost_pct_of_capped_pay = (
+            round(yr.employer_cost / yr.capped_compensation * 100.0, 2)
+            if yr.employer_cost is not None
+            and yr.capped_compensation
+            and yr.capped_compensation > 0
+            else None
+        )
+    _recompute_scenario_totals(scenario)
 
 
 def _recompute_net_totals(scenario: ReportScenario) -> None:
@@ -623,7 +668,53 @@ def _store_scenario_forfeitures(
     _recompute_net_totals(scenario)
 
 
-def _apply_effective_year(report: ScenarioReport, effective_year: int) -> None:
+def _simulated_years(database_path: Path) -> set[int]:
+    """Every year a run simulated, whatever cohort the report shows."""
+    with open_result_database(str(database_path)) as conn:
+        rows = conn.execute(
+            f"SELECT DISTINCT simulation_year FROM {TABLE_FCT_WORKFORCE_SNAPSHOT}"
+        ).fetchall()
+    return {int(year) for (year,) in rows}
+
+
+def _effective_year_changes_report(
+    report: ScenarioReport, resolved_paths: dict[str, Path], effective_year: int
+) -> bool:
+    """Same limits as the Cost Comparison page and its workforce export.
+
+    False on or before the anchor's first simulated year, and for a single
+    scenario, which has no other design to take effect later.
+    """
+    anchor = report.anchor
+    if not anchor.available:
+        raise ReportRequestError(
+            f"A later effective year needs a result for the anchor, {anchor.name}. "
+            f"{anchor.missing_reason} Run it, choose another anchor, or remove the "
+            "effective year."
+        )
+    simulated = {
+        s.scenario_id: _simulated_years(resolved_paths[s.scenario_id])
+        for s in report.scenarios
+        if s.available
+    }
+    if not effective_year_applies(min(simulated[anchor.scenario_id]), effective_year):
+        return False
+    last = max(max(years) for years in simulated.values())
+    if effective_year > last:
+        raise ReportRequestError(
+            f"Effective year {effective_year} is after the last simulated year ({last})"
+        )
+    return report.is_comparison
+
+
+def _apply_effective_year(
+    report: ScenarioReport, resolved_paths: dict[str, Path], effective_year: int
+) -> None:
+    """Show the anchor's figures for other scenarios before ``effective_year``."""
+    if not _effective_year_changes_report(report, resolved_paths, effective_year):
+        if report.view_basis is not None:
+            report.view_basis.effective_year = None
+        return
     anchor = report.anchor
     anchor_by_year = {yr.year: yr for yr in anchor.years}
     for scenario in report.scenarios:

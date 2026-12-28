@@ -7,6 +7,7 @@ from math import isfinite
 from decimal import Decimal
 from typing import List, Optional
 
+from .cohort import Cohort, cohort_predicate
 from .duckdb_access import open_result_database
 from .vesting_evidence import (
     VestingEvidenceError,
@@ -706,11 +707,16 @@ class VestingService:
         conn,
         schedule: VestingScheduleConfig,
         policy: ForfeiturePolicy,
+        cohort: Cohort = "all",
     ) -> Optional[ScenarioForfeitureSeries]:
         """Build one scenario's full year series, or None if it has no years."""
-        rows = project_forfeitures_for_connection(conn, schedule)
-        if not rows:
+        years = _simulation_years(conn)
+        if not years:
             return None
+        predicate = cohort_predicate(cohort, years[0])
+        rows = project_forfeitures_for_connection(
+            conn, schedule, f"WHERE {predicate}" if predicate else ""
+        )
 
         return ScenarioForfeitureSeries(
             scenario_id=scenario_id,
@@ -730,6 +736,7 @@ class VestingService:
         scenarios: List[tuple[str, str]],
         schedule: VestingScheduleConfig,
         policy: ForfeiturePolicy = ForfeiturePolicy.OFFSET_EMPLOYER_CONTRIBUTIONS,
+        cohort: Cohort = "all",
     ) -> ForfeitureProjectionResponse:
         """Forfeitures under one schedule, every year, across several scenarios.
 
@@ -737,6 +744,10 @@ class VestingService:
         rather than failing the whole request. Each series also carries the
         per-year employer cost offsets implied by ``policy`` (#444), so the
         Cost Comparison page never has to re-implement the policy semantics.
+
+        ``cohort`` limits the terminations to employees hired before
+        (``baseline``) or from (``new_hires``) each scenario's own first
+        simulated year, matching the gross cost it is subtracted from.
         """
         series: List[ScenarioForfeitureSeries] = []
         skipped: List[SkippedScenario] = []
@@ -759,7 +770,7 @@ class VestingService:
             try:
                 with open_result_database(str(resolved.path)) as conn:
                     built = self._build_scenario_series(
-                        scenario_id, scenario_name, conn, schedule, policy
+                        scenario_id, scenario_name, conn, schedule, policy, cohort
                     )
             except VestingEvidenceError as exc:
                 skipped.append(
