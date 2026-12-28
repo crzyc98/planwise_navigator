@@ -13,6 +13,10 @@ dispatch, or with the `full-ci` label. A failed push or nightly run on `main`
 opens one `CI failed on main` issue, and later failures comment on it, so a
 regression that reaches `main` is reported within the hour.
 
+The next push or nightly run that passes on `main` closes the issue, unless a
+newer run has already failed. An intermittent failure is closed the same way, so
+check the closed issue's runs if a test keeps failing now and then.
+
 Each simulation test file (marked `multi_year_invariants` or
 `edge_config_matrix`) gets its own runner in the `simulation-suites` job, so the
 job takes as long as its slowest file, about 11 minutes. `ci_policy.py` finds the
