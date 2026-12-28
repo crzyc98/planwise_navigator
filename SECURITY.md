@@ -99,6 +99,8 @@ Security-relevant properties of the simulation engine itself:
 
 ### Approved Python Dependency Exceptions
 
+- [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) affects Pillow through 13.0.0. No patched version was available on 2026-12-23. PlanAlign uses Pillow indirectly for reporting and does not call the affected ImageMath integer division or modulo operations. The exception covers only this ID in the runtime, development and lockfile audits. Owner crzyc98 will review by 2027-01-06. CI resumes checking the advisory on 2027-01-07 UTC. Remove the exception sooner if a patched release becomes available or the application starts using those operations.
+
 The dated upgrade records below describe validation of the versions used at
 that time; they are historical evidence, not the current dependency inventory.
 
@@ -106,7 +108,7 @@ that time; they are historical evidence, not the current dependency inventory.
 
 `dbt-core` 1.8.8 -> 1.9.11, `dbt-duckdb` 1.8.1 -> 1.9.6, and `duckdb` 1.0.0 -> 1.1.3 were bumped (#705 phase 2, 2026-09-21), which pulled `dbt-common` to 1.39.0, `deepdiff` to 8.6.2, and `protobuf` to 6.33.6 via the resolver -- clearing the four exceptions below. Verified: fast suite (2,766 tests, plus 10 pre-existing local-only tests not tracked in git) and the full `multi_year_invariants`/`edge_config_matrix` integration suite (68 tests) pass; a same-config 5-year simulation (2025-2029, seed 42) run in parallel on an isolated DB against both the old and new engine pins produced byte-identical `fct_yearly_events` and `fct_workforce_snapshot` on every business column (compensation, deferral rates, event counts, ages, tenure) -- the only differences were the expected non-deterministic `created_at`/`snapshot_created_at` timestamps and float64 last-bit noise (max abs diff 1.4e-17) in 1,079 of 93,904 rows' diagnostic `event_probability` column, not used in any decision logic. The bump also surfaced a real dbt-core 1.9 breaking change: a bare `data_tests:` key in `dbt/tests/schema.yml` (used as directory-scoped config with `+severity`/`+store_failures`/`+schema`) is only valid as a list of test definitions per dbt's own docs, not `+`-prefixed config -- dbt-core 1.8 silently tolerated it, 1.9 correctly rejects it. Consolidated into `dbt_project.yml`'s existing `data_tests:` block, the only supported location for this config.
 
-There are currently **no active Python `pip-audit` exceptions**. The previously tracked `sqlparse` (`PYSEC-2026-3696`–`3699`, `PYSEC-2026-3923`, fixed in `0.6.0` / locked at `0.6.1`, #1191) and `black` (`PYSEC-2024-48`, `PYSEC-2026-2120`, `PYSEC-2026-2121`, fixed in `26.3.1` / pinned at `26.10.1`) entries have been resolved and removed from `.github/workflows/ci.yml`.
+The previously tracked `sqlparse` (`PYSEC-2026-3696`–`3699`, `PYSEC-2026-3923`, fixed in `0.6.0` / locked at `0.6.1`, #1191) and `black` (`PYSEC-2024-48`, `PYSEC-2026-2120`, `PYSEC-2026-2121`, fixed in `26.3.1` / pinned at `26.10.1`) entries have been resolved and removed from `.github/workflows/ci.yml`.
 
 ### Approved Studio Dependency Exceptions
 

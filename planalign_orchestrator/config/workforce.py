@@ -171,6 +171,7 @@ class WorkforceSettings(BaseModel):
 
     total_termination_rate: float = Field(default=0.12, ge=0, le=1)
     new_hire_termination_rate: float = Field(default=0.25, ge=0, le=1)
+    match_replacement_hours: bool = False
     part_time_new_hire_pct: float = Field(
         default=0.0,
         ge=0,

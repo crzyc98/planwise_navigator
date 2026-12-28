@@ -244,6 +244,32 @@ def test_failed_job_leaves_no_pack(harness, history_id, commands):
     assert (job_dir / "job.log").is_file()
 
 
+def test_job_log_is_written_before_the_job_reads_as_failed(
+    harness, history_id, commands, monkeypatch
+):
+    """A client that sees a finished job can read its log at once (#1413)."""
+    commands.behaviour = "exit:3"
+    log_present: list[bool] = []
+    update = JobStore.update
+
+    def _recording(self, workspace_id, job_id, mutate):
+        # Recorded inside the update, before the save, so no reader can see
+        # the failed status first.
+        def _wrapped(job):
+            before = job.status
+            mutate(job)
+            if before != "failed" and job.status == "failed":
+                directory = self.checked_job_dir(workspace_id, job_id)
+                log_present.append((directory / "job.log").is_file())
+
+        return update(self, workspace_id, job_id, _wrapped)
+
+    monkeypatch.setattr(JobStore, "update", _recording)
+    harness.wait(harness.start(history_id).json()["job_id"])
+
+    assert log_present == [True]
+
+
 @pytest.mark.parametrize(
     "overrides, status",
     [

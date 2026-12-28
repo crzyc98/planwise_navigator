@@ -66,6 +66,7 @@ class StudioWorkforceConfig(PartialConfig):
     new_hire_termination_rate: float | None = None
     new_hire_hours_distribution: list[NewHireHoursBand] | None = None
     scale_new_hire_pay_by_hours: bool | None = None
+    match_replacement_hours: bool | None = None
 
 
 class StudioCompensationConfig(PartialConfig):

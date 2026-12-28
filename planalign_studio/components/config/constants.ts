@@ -186,6 +186,7 @@ export const DEFAULT_FORM_DATA: FormData = {
   partTimeNewHirePct: 0.0,
   newHireHoursDistribution: [],
   scaleNewHirePayByHours: false,
+  matchReplacementHours: false,
 
   // Turnover
   totalTerminationRate: 12.0,

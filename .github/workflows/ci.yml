@@ -144,11 +144,20 @@ jobs:
       - name: Install pip-audit
         run: pip install --require-hashes -r .github/ci-tools/requirements.txt
 
+      # SECURITY.md documents the exposure review. Resume checking this ID
+      # automatically after January 6, even if no one removes this step.
+      - name: Apply temporary Pillow exception through 2027-01-06 UTC
+        run: |
+          today=$(date -u +%F)
+          if [[ "$today" < "2027-01-07" ]]; then
+            echo "PILLOW_AUDIT_EXCEPTION=--ignore-vuln=CVE-2026-137940" >> "$GITHUB_ENV"
+          fi
+
       - name: Audit runtime dependencies (requirements.txt)
-        run: pip-audit -r requirements.txt
+        run: pip-audit ${PILLOW_AUDIT_EXCEPTION:+"$PILLOW_AUDIT_EXCEPTION"} -r requirements.txt
 
       - name: Audit dev dependencies (requirements-dev.txt)
-        run: pip-audit -r requirements-dev.txt
+        run: pip-audit ${PILLOW_AUDIT_EXCEPTION:+"$PILLOW_AUDIT_EXCEPTION"} -r requirements-dev.txt
 
       # The requirements files above are what CI installs; uv.lock is what
       # `uv sync` installs for developers. Audit both so the lock cannot
@@ -163,7 +172,7 @@ jobs:
       - name: Audit locked dependencies (uv.lock)
         run: |
           uv export --frozen --all-extras --no-emit-project -o "$RUNNER_TEMP/uv-lock-requirements.txt"
-          pip-audit -r "$RUNNER_TEMP/uv-lock-requirements.txt" --require-hashes --disable-pip
+          pip-audit ${PILLOW_AUDIT_EXCEPTION:+"$PILLOW_AUDIT_EXCEPTION"} -r "$RUNNER_TEMP/uv-lock-requirements.txt" --require-hashes --disable-pip
 
   # The PR gate. About 3,250 tests run on 4 xdist workers; recent hosted
   # timings vary from 368-463s (see #928). Budget is enforced below per

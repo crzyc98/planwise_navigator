@@ -14,6 +14,7 @@ Features:
 
 from __future__ import annotations
 
+import os
 import json
 import logging
 import subprocess
@@ -35,6 +36,7 @@ from .run_pool import (
     resolve_worker_count,
 )
 from .utils import DatabaseConnectionManager, ExecutionMutex
+from planalign_core.process_security import scrub_child_env
 
 logger = logging.getLogger(__name__)
 
@@ -597,12 +599,14 @@ class ScenarioBatchRunner:
             if result.get("status") == "completed"
         )
 
+        success_rate = len(successful) / len(results) if results else 0
+
         summary = {
             "batch_timestamp": self.batch_timestamp,
             "total_scenarios": len(results),
             "successful_scenarios": len(successful),
             "failed_scenarios": len(failed),
-            "success_rate": len(successful) / len(results) if results else 0,
+            "success_rate": success_rate,
             "total_execution_time_seconds": total_time,
             "scenarios": {"successful": successful, "failed": failed},
             "detailed_results": results,
@@ -620,7 +624,7 @@ class ScenarioBatchRunner:
             "   Summary saved: %s",
             len(successful),
             len(failed),
-            summary["success_rate"] * 100,
+            success_rate * 100,
             total_time,
             summary_path,
         )
@@ -666,6 +670,7 @@ class ScenarioBatchRunner:
                 text=True,
                 encoding="utf-8",
                 check=True,
+                env=scrub_child_env(os.environ),
             )
             metadata["git_sha"] = result.stdout.strip()
         except Exception:
@@ -679,6 +684,7 @@ class ScenarioBatchRunner:
                 text=True,
                 encoding="utf-8",
                 check=True,
+                env=scrub_child_env(os.environ),
             )
             metadata["git_branch"] = result.stdout.strip()
         except Exception:
@@ -692,6 +698,7 @@ class ScenarioBatchRunner:
                 text=True,
                 encoding="utf-8",
                 check=True,
+                env=scrub_child_env(os.environ),
             )
             metadata["git_clean"] = len(result.stdout.strip()) == 0
         except Exception:

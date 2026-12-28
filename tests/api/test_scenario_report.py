@@ -713,6 +713,9 @@ def test_report_options_honors_effective_year_and_net_forfeitures(
 def test_net_of_forfeitures_report_computes_offsets_and_renders_slides(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from fastapi.testclient import TestClient
+
+    from planalign_api.main import create_app
     from planalign_api.services.report_service import ReportOptions
 
     pptx = pytest.importorskip("pptx")
@@ -797,7 +800,18 @@ def test_net_of_forfeitures_report_computes_offsets_and_renders_slides(
     assert by_year[2027].net_employer_cost is not None
     assert by_year[2027].net_employer_cost < (by_year[2027].employer_cost or 0)
 
-    out = render_report(report, tmp_path / "net.pptx", "pptx")
+    response = TestClient(create_app()).get(
+        ENDPOINT.format(ws=ws.id, sid=sc.id),
+        params={
+            "format": "pptx",
+            "cost_view": "net",
+            "vesting_schedule": "cliff_3_year",
+            "forfeiture_policy": "offset_employer_contributions",
+        },
+    )
+    assert response.status_code == 200
+    out = tmp_path / "net.pptx"
+    out.write_bytes(response.content)
     deck = pptx.Presentation(str(out))
     titles = [
         next(s.text_frame.text for s in slide.shapes if s.name == "title")
@@ -868,3 +882,69 @@ def test_modeling_inputs_reads_real_engine_config_keys_and_cohort_predicate() ->
     )
     assert partial.total_net_employer_cost is None
     assert partial.total_forfeiture_offset is None
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_fragment"),
+    [
+        (
+            {
+                "format": "pptx",
+                "grandfather_existing": "true",
+                "cohort": "new_hires",
+            },
+            "Grandfathering cannot be combined with a cohort filter",
+        ),
+        (
+            {
+                "format": "pptx",
+                "grandfather_cutoff_year": 2026,
+            },
+            "grandfather_cutoff_year requires grandfather_existing=true",
+        ),
+        (
+            {
+                "format": "pptx",
+                "cost_view": "gross",
+                "vesting_schedule": "cliff_3_year",
+            },
+            "vesting_schedule and forfeiture_policy require cost_view=net",
+        ),
+        (
+            {
+                "format": "pptx",
+                "cost_view": "gross",
+                "forfeiture_policy": "offset_employer_contributions",
+            },
+            "vesting_schedule and forfeiture_policy require cost_view=net",
+        ),
+        (
+            {
+                "format": "pdf",
+                "cost_view": "net",
+            },
+            "Net-of-forfeiture reporting is only supported for PowerPoint",
+        ),
+        (
+            {
+                "format": "html",
+                "cost_view": "net",
+            },
+            "Net-of-forfeiture reporting is only supported for PowerPoint",
+        ),
+    ],
+)
+def test_report_endpoint_rejects_misleading_option_combinations(
+    env: Env, params: dict[str, object], expected_fragment: str
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from planalign_api.main import create_app
+
+    client = TestClient(create_app())
+    response = client.get(
+        ENDPOINT.format(ws=env.workspace_id, sid=env.baseline.id),
+        params={"compare": env.richer.id, **params},
+    )
+    assert response.status_code == 400
+    assert expected_fragment in response.json()["detail"]

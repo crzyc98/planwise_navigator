@@ -12,6 +12,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
+import os
 from pathlib import Path
 import subprocess
 from typing import Any
@@ -48,7 +49,11 @@ from planalign_api.services.report_design import (
     describe_plan_design,
     describe_plan_design_summary,
 )
-from planalign_api.services.report_render import ReportTemplateError, render_report
+from planalign_api.services.report_render import (
+    ReportFormatError,
+    ReportTemplateError,
+    render_report,
+)
 from planalign_api.services.report_snapshot_metrics import (
     ForfeitureYearOffset,
     apply_offset_rows,
@@ -60,9 +65,11 @@ from planalign_api.services.report_snapshot_metrics import (
 )
 from planalign_api.services.run_trust import add_current_config_drift, read_run_trust
 from planalign_api.storage.workspace_storage import WorkspaceStorage
+from planalign_core.process_security import scrub_child_env
 
 __all__ = [
     "ReportAnchorError",
+    "ReportFormatError",
     "ReportNotFoundError",
     "ReportOptions",
     "ReportRequestError",
@@ -198,6 +205,20 @@ def _validate_options(opts: ReportOptions) -> None:
     if opts.effective_year is not None and opts.cost_view == "net":
         raise ReportRequestError(
             "A later effective year cannot be combined with net of forfeitures."
+        )
+    if opts.grandfather_existing and opts.cohort != "all":
+        raise ReportRequestError(
+            "Grandfathering cannot be combined with a cohort filter; use cohort=all."
+        )
+    if opts.grandfather_cutoff_year is not None and not opts.grandfather_existing:
+        raise ReportRequestError(
+            "grandfather_cutoff_year requires grandfather_existing=true."
+        )
+    if opts.cost_view == "gross" and (
+        opts.vesting_schedule is not None or opts.forfeiture_policy is not None
+    ):
+        raise ReportRequestError(
+            "vesting_schedule and forfeiture_policy require cost_view=net."
         )
     if opts.cost_view == "net":
         try:
@@ -780,7 +801,11 @@ def _trust_warnings(name: str, trust: RunTrustResult) -> list[ReportWarning]:
 def _git_sha() -> str | None:
     try:
         return subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=scrub_child_env(os.environ),
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None

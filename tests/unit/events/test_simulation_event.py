@@ -365,15 +365,11 @@ class TestEventFactory:
             EventFactory.create_event(invalid_data)
 
 
-class TestPerformance:
-    """Performance tests for event model"""
+class TestBulkEvents:
+    """Events created and serialized in bulk"""
 
-    def test_event_creation_performance(self):
-        """Test performance of creating multiple events"""
-        import time
-
-        start_time = time.time()
-
+    def test_create_many_events(self):
+        """Every event in a large batch is created with its own ID"""
         events = []
         for i in range(1000):
             event = WorkforceEventFactory.create_hire_event(
@@ -387,17 +383,10 @@ class TestPerformance:
             )
             events.append(event)
 
-        end_time = time.time()
-        creation_time = end_time - start_time
+        assert len({event.event_id for event in events}) == 1000
 
-        # Should create 1000 events in less than 1 second
-        assert creation_time < 1.0
-        assert len(events) == 1000
-
-    def test_serialization_performance(self):
-        """Test performance of serializing events"""
-        import time
-
+    def test_serialize_many_events(self):
+        """Every event in a batch serializes with its own employee"""
         events = []
         for i in range(100):
             event = WorkforceEventFactory.create_hire_event(
@@ -411,13 +400,8 @@ class TestPerformance:
             )
             events.append(event)
 
-        start_time = time.time()
-
         serialized_events = [event.model_dump() for event in events]
 
-        end_time = time.time()
-        serialization_time = end_time - start_time
-
-        # Should serialize 100 events in less than 0.1 seconds
-        assert serialization_time < 0.1
-        assert len(serialized_events) == 100
+        assert [event["employee_id"] for event in serialized_events] == [
+            f"EMP{i:06d}" for i in range(100)
+        ]

@@ -39,6 +39,7 @@ const SETTING_LABELS: Record<string, string> = {
   'workforce.part_time_new_hire_pct': 'Part-time share of new hires',
   'workforce.new_hire_hours_distribution': 'New-hire hours distribution',
   'workforce.scale_new_hire_pay_by_hours': 'Scale new-hire pay by hours',
+  'workforce.match_replacement_hours': 'Match replacement hours',
   'workforce.acquisitions': 'Acquisitions',
   'compensation.target_compensation_growth_percent': 'Pay growth target',
   'compensation.merit_budget_percent': 'Merit budget',

@@ -132,6 +132,7 @@ function mapSimulationFields(cfg: any, prev: FormData): Partial<FormData> {
         ? []
         : prev.newHireHoursDistribution,
     scaleNewHirePayByHours: cfg.workforce?.scale_new_hire_pay_by_hours ?? prev.scaleNewHirePayByHours,
+    matchReplacementHours: cfg.workforce?.match_replacement_hours ?? prev.matchReplacementHours,
     acquisitions: acquisitionsFromConfig(cfg.workforce?.acquisitions) ?? prev.acquisitions,
     // The simulation engine resolves census paths from setup.census_parquet_path.
     censusDataPath: extractCensusPath(cfg) || prev.censusDataPath,

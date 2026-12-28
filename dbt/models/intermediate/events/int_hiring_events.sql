@@ -46,6 +46,7 @@ hire_sequence AS (
   SELECT
     ROW_NUMBER() OVER (ORDER BY wnbl.level_id, seq.i) AS hire_sequence_num,
     wnbl.level_id,
+    seq.i AS level_slot,
     wnbl.hires_needed,
     wnbl.new_hire_avg_compensation
   FROM workforce_needs_by_level wnbl
@@ -138,6 +139,37 @@ hours_distribution_normalized AS (
 ),
 {% endif %}
 
+{% set match_hours = var('match_replacement_hours', false) and not hours_dist_var and not var('part_time_new_hire_pct', 0) %}
+{% if match_hours %}
+-- Preserve the actual modeled schedule for a replacement, including imputed hours.
+-- Exclude imputed medians from growth sampling so they do not skew the census mix.
+departures AS (
+  SELECT
+    t.level_id,
+    ROW_NUMBER() OVER (PARTITION BY t.level_id ORDER BY t.employee_id) AS slot,
+    CASE WHEN w.scheduled_hours_per_week > 0 THEN w.scheduled_hours_per_week ELSE 40.0 END AS weekly_hours
+  FROM {{ ref('int_termination_events') }} t
+  {% if simulation_year | int == start_year %}
+  LEFT JOIN {{ ref('stg_census_data') }} w USING (employee_id)
+  {% else %}
+  LEFT JOIN {{ ref('int_active_employees_prev_year_snapshot') }} w USING (employee_id)
+  {% endif %}
+  WHERE t.simulation_year = {{ simulation_year }}
+),
+census_pool AS (
+  SELECT
+    b.level_id,
+    LIST(COALESCE(s.scheduled_hours_per_week, 40.0) ORDER BY b.employee_id) AS schedules
+  FROM {{ ref('int_baseline_workforce') }} b
+  JOIN {{ ref('stg_census_data') }} s USING (employee_id)
+  WHERE b.simulation_year = {{ start_year }}
+    AND b.employment_status = 'active'
+    AND COALESCE(s.scheduled_hours_per_week, 40.0) > 0
+    AND s.scheduled_hours_source IS DISTINCT FROM 'hours_worked_hire_median'
+  GROUP BY GROUPING SETS ((b.level_id), ())
+),
+{% endif %}
+
 -- E082: Assign ages using weighted selection from configurable seed
 -- Uses deterministic pseudo-random value based on sequence number for reproducibility
 hire_sequence_with_random AS (
@@ -180,6 +212,16 @@ hire_with_age AS (
      ORDER BY hd.normalized_cumulative_weight, hd.band_idx
      LIMIT 1
     ) AS assigned_pay_factor
+    {% elif match_hours %}
+    COALESCE(
+      d.weekly_hours,
+      c.schedules[1 + CAST(FLOOR(hsr.hours_random_value * LEN(c.schedules)) AS BIGINT)],
+      g.schedules[1 + CAST(FLOOR(hsr.hours_random_value * LEN(g.schedules)) AS BIGINT)],
+      40.0
+    )
+      AS assigned_weekly_hours,
+    ROUND(assigned_weekly_hours * 52.0) AS assigned_annual_hours,
+    GREATEST(0.1, LEAST(1.0, assigned_weekly_hours / 40.0)) AS assigned_pay_factor
     {% else %}
     CASE
       WHEN ABS(MOD(PLANALIGN_HASH(CONCAT(CAST(hsr.hire_sequence_num AS VARCHAR), '_pt_', CAST({{ simulation_year }} AS VARCHAR), '_seed_', '{{ subsystem_seed('hiring') }}'))::DOUBLE, 1000000.0)) / 1000000.0
@@ -201,6 +243,11 @@ hire_with_age AS (
     END AS assigned_pay_factor
     {% endif %}
   FROM hire_sequence_with_random hsr
+  {% if match_hours %}
+  LEFT JOIN departures d ON d.level_id = hsr.level_id AND d.slot = hsr.level_slot
+  LEFT JOIN census_pool c ON c.level_id = hsr.level_id
+  LEFT JOIN census_pool g ON g.level_id IS NULL
+  {% endif %}
 ),
 
 -- Assign attributes to each new hire

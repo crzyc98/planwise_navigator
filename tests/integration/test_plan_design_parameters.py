@@ -185,8 +185,13 @@ def test_enrollment_and_escalation_events_use_design_terms(
             "JOIN int_plan_eligibility_determination eligibility USING "
             "(plan_design_id, employee_id, simulation_year) "
             "WHERE event.event_category = 'auto_enrollment' "
-            "AND event.effective_date <> eligibility.plan_eligibility_date "
-            "+ INTERVAL '30 days'"
+            # The design window applies to new hires. Prior-year hires who
+            # become eligible later use the ongoing workforce enrollment date.
+            "AND event.effective_date IS DISTINCT FROM CASE "
+            "WHEN YEAR(eligibility.employee_hire_date) = event.simulation_year "
+            "THEN eligibility.plan_eligibility_date + INTERVAL '30 days' "
+            "ELSE GREATEST(MAKE_DATE(event.simulation_year, 1, 15), "
+            "eligibility.plan_eligibility_date) + INTERVAL '8 hours' END"
         ).fetchone()[0]
         escalation_rows = conn.execute(
             "SELECT plan_design_id, LIST(DISTINCT event_probability "
