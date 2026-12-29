@@ -882,7 +882,7 @@ class TenureMatchTier(BaseModel):
 class PointsMatchTier(BaseModel):
     """A match rate bracket based on employee age+tenure points.
 
-    Points = FLOOR(age) + FLOOR(tenure). Uses [min_points, max_points) interval convention.
+    Points = age on December 31 + FLOOR(tenure). Uses [min_points, max_points) interval convention.
     """
 
     min_points: int = Field(ge=0, description="Lower bound of points (inclusive)")

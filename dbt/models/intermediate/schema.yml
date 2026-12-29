@@ -331,8 +331,9 @@ models:
       When employer_core_status is 'graded_by_service', applies tiered
       rates based on employee years of service. Includes audit trail
       field (applied_years_of_service) for compliance tracking.
-      Age-banded schedules use the annual workforce current_age and do not
-      depend on reporting age bands.
+      Age-banded and points-based schedules use the age reached by December 31
+      of the simulated year (not current_age) and do not depend on reporting age
+      bands.
       Formula family, flat rate, integration settings, and design-keyed graded,
       age, or points schedule resolve from each employee's plan_design_id. The
       pre-publication guard requires exactly one band for every eligible banded-family
@@ -522,7 +523,7 @@ models:
       - name: formula_name
         description: Human-readable name derived from the match template.
       - name: applied_points
-        description: Age-plus-service points used by points-based matching; null otherwise.
+        description: Age reached by December 31 plus whole years of service, used by points-based matching; null otherwise.
       - name: irs_401a17_limit
         description: Annual qualified-plan compensation limit used in the calculation.
       - name: irs_401a17_limit_applied

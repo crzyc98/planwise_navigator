@@ -196,7 +196,7 @@ employee_contributions AS (
         END AS deferral_rate,
         ec.is_enrolled_flag AS is_enrolled,
         ec.first_contribution_date AS enrollment_date,
-        ec.current_age AS age_as_of_december_31,
+        {{ age_at_year_end('workforce.employee_birth_date', 'ec.current_age', simulation_year) }} AS age_as_of_december_31,
         ec.employment_status,
         -- Epic E058 Phase 2: Join with employer eligibility determination
         COALESCE(elig.eligible_for_match, FALSE) AS is_eligible_for_match,
@@ -395,7 +395,7 @@ all_matches AS (
 
 {% elif employer_match_status == 'points_based' %}
 -- E046: Points-based match calculation
--- Points = FLOOR(current_age) + years_of_service (years_of_service is already FLOOR(tenure))
+-- Points = age on December 31 + years_of_service (years_of_service is already FLOOR(tenure))
 -- Match rate varies by employee points, using points_match_tiers config
 -- Formula: match = tier_rate × min(deferral%, tier_max_deferral_pct) × capped_compensation
 points_based_match AS (
@@ -408,8 +408,8 @@ points_based_match AS (
         ec.annual_deferrals,
         ec.years_of_service,
         lim.irs_401a17_limit,
-        -- E046: Calculate applied_points = FLOOR(age) + FLOOR(tenure)
-        -- age_as_of_december_31 is current_age; years_of_service is already FLOOR(tenure)
+        -- E046: Calculate applied_points = age on December 31 + FLOOR(tenure)
+        -- years_of_service is already FLOOR(tenure)
         (FLOOR(ec.age_as_of_december_31)::INT + ec.years_of_service) AS applied_points,
         -- Get the match rate for this employee's points tier
 {% if plan_design_parameters_config %}

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Points-based match and core, and age-banded core, now use the age each employee reaches by December 31 (#1485). Before, employees from the census counted as a year younger than new hires born the same year, so they moved to the next age or points band a year late. **Saved scenarios that use these formulas can show different employer cost when rerun**, usually higher where rates rise with age. Deferral choices that aim for the full match use the same age. Plans with other formulas are unchanged.
 - Census ages now follow the year a simulation starts (#1475). Before, they were always measured at the end of 2024, so a run starting in 2027 treated every census employee as two years younger than they are, for the whole run. **Saved scenarios that start in any year other than 2025 can show different results when rerun**: turnover, promotions, raises, enrollment, deferrals, points-based contributions and the plan's minimum age all use age. Scenarios that start in 2025 are unchanged. Backtests now simulate with the same ages as a normal run, so their scores can change too.
 
 ## [4.2.0] - 2026-12-28

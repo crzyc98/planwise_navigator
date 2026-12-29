@@ -254,7 +254,7 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
                 {matchMode === 'points_based' && pointsMatchTiers.length > 0 && (
                   <div className="bg-surface-subtle rounded-lg border border-border p-3">
                     <p className="text-xs font-medium text-ink-muted mb-2">Points Match Tiers</p>
-                    <p className="text-[10px] text-ink-muted mb-2">Points = FLOOR(age) + FLOOR(tenure)</p>
+                    <p className="text-[10px] text-ink-muted mb-2">Points = age reached by December 31 + whole years of tenure</p>
                     <div className="space-y-1">
                       {pointsMatchTiers.map((t: any, i: number) => (
                         <div key={i} className="flex items-center gap-2 text-xs text-ink-muted">
@@ -331,7 +331,7 @@ export function PlanDesignModal({ config, onClose }: PlanDesignModalProps) {
                 {coreStatus === 'points_based' && corePointsSchedule.length > 0 && (
                   <div className="bg-surface-subtle rounded-lg border border-border p-3">
                     <p className="text-xs font-medium text-ink-muted mb-2">Points Core Schedule</p>
-                    <p className="text-[10px] text-ink-muted mb-2">Points = FLOOR(age) + FLOOR(tenure)</p>
+                    <p className="text-[10px] text-ink-muted mb-2">Points = age reached by December 31 + whole years of tenure</p>
                     {dc.core_points_min_service_years != null && (
                       <p className="text-xs text-ink-muted mb-2">
                         {dc.core_points_pre_service_rate ?? '--'}% until {dc.core_points_min_service_years} years of service, then:

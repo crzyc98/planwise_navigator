@@ -34,6 +34,7 @@ active_workforce_base AS (
     employee_hire_date,
     {{ var('simulation_year') }} as simulation_year,
     current_age,
+    {{ age_at_year_end('employee_birth_date', 'current_age', var('simulation_year')) }} AS age_as_of_december_31,
     current_tenure,
     level_id,
     employee_compensation AS current_compensation,
@@ -53,6 +54,7 @@ new_hires_current_year AS (
     he.effective_date::DATE AS employee_hire_date,
     he.simulation_year,
     he.employee_age AS current_age,
+    he.employee_age AS age_as_of_december_31,
     -- #1227: 0 for organic hires; acquired members carry credited service
     he.employee_tenure AS current_tenure,
     he.level_id,
@@ -73,6 +75,7 @@ active_workforce AS (
     base.employee_hire_date,
     base.simulation_year,
     base.current_age,
+    base.age_as_of_december_31,
     base.current_tenure,
     base.level_id,
     base.current_compensation,
@@ -98,9 +101,9 @@ active_workforce AS (
     eligibility.is_plan_eligible,
     COALESCE(ov.is_plan_ineligible_override, false) AS is_plan_ineligible_override
   FROM (
-    SELECT employee_id, employee_ssn, employee_hire_date, simulation_year, current_age, current_tenure, level_id, current_compensation, age_band, tenure_band, employment_status FROM active_workforce_base
+    SELECT employee_id, employee_ssn, employee_hire_date, simulation_year, current_age, age_as_of_december_31, current_tenure, level_id, current_compensation, age_band, tenure_band, employment_status FROM active_workforce_base
     UNION ALL
-    SELECT employee_id, employee_ssn, employee_hire_date, simulation_year, current_age, current_tenure, level_id, current_compensation, age_band, tenure_band, employment_status FROM new_hires_current_year
+    SELECT employee_id, employee_ssn, employee_hire_date, simulation_year, current_age, age_as_of_december_31, current_tenure, level_id, current_compensation, age_band, tenure_band, employment_status FROM new_hires_current_year
   ) base
   INNER JOIN {{ ref('int_plan_design_assignment_accumulator') }} assignment
     ON base.employee_id = assignment.employee_id

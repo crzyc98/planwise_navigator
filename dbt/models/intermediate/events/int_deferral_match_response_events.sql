@@ -32,6 +32,7 @@
 {% set employer_match_graded_schedule = var('employer_match_graded_schedule', []) %}
 {% set tenure_match_tiers = var('tenure_match_tiers', []) %}
 {% set points_match_tiers = var('points_match_tiers', []) %}
+{% set year_end_age = age_at_year_end('w.employee_birth_date', 'w.current_age', simulation_year) %}
 {% set plan_design_parameters_config = var('plan_design_parameters', none) %}
 {% set employer_match_config = var('employer_match', {}) or {} %}
 {% set match_eligibility = employer_match_config.get('eligibility') or {} %}
@@ -168,7 +169,7 @@ eligible_employees AS (
         w.employee_ssn,
         w.employee_compensation,
         w.current_age,
-        {{ irs_402g_limit_for_age('COALESCE(' ~ simulation_year ~ ' - YEAR(w.employee_birth_date), w.current_age)', 'il') }} AS applicable_irs_limit,
+        {{ irs_402g_limit_for_age(year_end_age, 'il') }} AS applicable_irs_limit,
         w.current_tenure,
         w.level_id,
         w.employment_status,
@@ -193,7 +194,7 @@ eligible_employees AS (
                 tier.band_min_value IS NULL
                 OR CASE
                   WHEN tier.formula_family = 'points_based'
-                    THEN FLOOR(w.current_age) + FLOOR(w.current_tenure)
+                    THEN {{ year_end_age }} + FLOOR(w.current_tenure)
                   ELSE FLOOR(w.current_tenure)
                 END >= tier.band_min_value
               )
@@ -201,7 +202,7 @@ eligible_employees AS (
                 tier.band_max_value IS NULL
                 OR CASE
                   WHEN tier.formula_family = 'points_based'
-                    THEN FLOOR(w.current_age) + FLOOR(w.current_tenure)
+                    THEN {{ year_end_age }} + FLOOR(w.current_tenure)
                   ELSE FLOOR(w.current_tenure)
                 END < tier.band_max_value
               )
@@ -213,9 +214,9 @@ eligible_employees AS (
         {% elif employer_match_status == 'tenure_based' %}
         ({{ get_tiered_match_max_deferral('FLOOR(w.current_tenure)', tenure_match_tiers, 0.06) }})::DECIMAL(5,4) AS match_max_rate,
         {% elif employer_match_status == 'points_based' %}
-        {# Points = FLOOR(age) + FLOOR(tenure). Points tiers key on min_points, so use
+        {# Points = age on December 31 + FLOOR(tenure). Points tiers key on min_points, so use
            the points-aware macro (get_tiered_match_max_deferral expects min_years). #}
-        ({{ get_points_based_max_deferral('FLOOR(w.current_age) + FLOOR(w.current_tenure)', points_match_tiers, 0.06) }})::DECIMAL(5,4) AS match_max_rate,
+        ({{ get_points_based_max_deferral(year_end_age ~ ' + FLOOR(w.current_tenure)', points_match_tiers, 0.06) }})::DECIMAL(5,4) AS match_max_rate,
         {% elif employer_match_status == 'tenure_graded' %}
         ({{ tenure_graded_match_ceiling('FLOOR(w.current_tenure)', var('tenure_graded_bands', [])) }})::DECIMAL(5,4) AS match_max_rate,
         {% else %}

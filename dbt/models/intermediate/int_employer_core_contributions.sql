@@ -82,9 +82,9 @@
       ELSE NULL
     END
     {% elif employer_core_status == 'age_banded' and employer_core_age_schedule | length > 0 %}
-    {{ get_age_banded_core_rate('COALESCE(snap.current_age, 0)', employer_core_age_schedule, employer_core_contribution_rate) }}
+    {{ get_age_banded_core_rate('COALESCE(snap.age_as_of_december_31, 0)', employer_core_age_schedule, employer_core_contribution_rate) }}
     {% elif employer_core_status == 'points_based' and employer_core_points_schedule | length > 0 %}
-    {% set points_rate_expr = get_points_based_match_rate('(FLOOR(COALESCE(snap.current_age, 0))::INT + FLOOR(' ~ applied_years_of_service_expr ~ ')::INT)', employer_core_points_schedule, employer_core_contribution_rate) %}
+    {% set points_rate_expr = get_points_based_match_rate('(FLOOR(COALESCE(snap.age_as_of_december_31, 0))::INT + FLOOR(' ~ applied_years_of_service_expr ~ ')::INT)', employer_core_points_schedule, employer_core_contribution_rate) %}
     {% if employer_core_points_min_service_years is not none and employer_core_points_pre_service_rate is not none %}
     -- #1222: flat pre-service rate until the service minimum, then the points band
     CASE
@@ -153,7 +153,7 @@ population AS (
             ELSE workforce.employment_status
         END AS employment_status,
         workforce.current_tenure AS current_tenure,
-        workforce.current_age,
+        {{ age_at_year_end('workforce.employee_birth_date', 'workforce.current_age', simulation_year) }} AS age_as_of_december_31,
         workforce.detailed_status_code,
         workforce.termination_date::DATE AS termination_date
     FROM {{ ref('int_workforce_state_accumulator') }} workforce
@@ -198,7 +198,7 @@ snapshot_flags AS (
         plan_design_id,
         detailed_status_code,
         FLOOR(COALESCE(current_tenure, 0))::INT AS years_of_service,
-        current_age
+        age_as_of_december_31
     FROM population
 ),
 
@@ -474,18 +474,18 @@ LEFT JOIN plan_design_core_graded_schedule core_graded
 LEFT JOIN plan_design_core_age_schedule core_age
     ON pop.plan_design_id = core_age.plan_design_id
     AND pdp.core_formula_family = 'age_banded'
-    AND COALESCE(snap.current_age, 0) >= core_age.min_age
-    AND (core_age.max_age IS NULL OR COALESCE(snap.current_age, 0) < core_age.max_age)
+    AND COALESCE(snap.age_as_of_december_31, 0) >= core_age.min_age
+    AND (core_age.max_age IS NULL OR COALESCE(snap.age_as_of_december_31, 0) < core_age.max_age)
 {% endif %}
 {% if 'points_based' in referenced_core_families %}
 LEFT JOIN plan_design_core_points_schedule core_points
     ON pop.plan_design_id = core_points.plan_design_id
     AND pdp.core_formula_family = 'points_based'
-    AND (FLOOR(COALESCE(snap.current_age, 0))::INT
+    AND (FLOOR(COALESCE(snap.age_as_of_december_31, 0))::INT
       + FLOOR(COALESCE(snap.years_of_service, pop.current_tenure, 0))::INT)
       >= core_points.min_points
     AND (core_points.max_points IS NULL OR
-      (FLOOR(COALESCE(snap.current_age, 0))::INT
+      (FLOOR(COALESCE(snap.age_as_of_december_31, 0))::INT
        + FLOOR(COALESCE(snap.years_of_service, pop.current_tenure, 0))::INT)
       < core_points.max_points)
 {% endif %}
