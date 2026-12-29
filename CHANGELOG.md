@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.2.1] - 2026-12-29
+
 ### Fixed
 
 - Members of an acquired group now have the same birth year as the employees they are modeled on (#1486). Before, a member modeled on a census employee came out a year younger, so they reached the plan's minimum age and the IRS catch-up limits a year late. **Saved scenarios with an acquisition can show different results when rerun**: turnover, enrollment and contributions for acquired members all use age. A group's average age, when set, is the average age its members reach by December 31 of the year they join.
