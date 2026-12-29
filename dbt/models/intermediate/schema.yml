@@ -1906,6 +1906,13 @@ models:
       - name: waiting_period_days
         description: Design-specific waiting period applied to the employee.
         data_tests: [not_null]
+      - name: minimum_age
+        description: The plan's minimum age setting.
+      - name: applied_minimum_age
+        description: >
+          Minimum age this employee must reach. 0 for census employees, who are
+          taken as given; the plan's minimum age for employees the simulation adds.
+        data_tests: [not_null]
       - name: is_plan_eligible
         description: Whether employee is eligible to participate in the plan
         data_tests:
@@ -1913,13 +1920,13 @@ models:
       - name: plan_eligibility_date
         description: >
           Plan entry date from the waiting period and entry-date frequency. With
-          immediate entry it does not include the minimum age.
+          immediate entry it does not include the applied minimum age.
         data_tests:
           - not_null
       - name: eligibility_effective_date
         description: >
           Date the employee first meets every eligibility rule, including the
-          minimum age. NULL until eligible. Its year is the first eligible year.
+          applied minimum age. NULL until eligible. Its year is the first eligible year.
         data_tests:
           - not_null:
               config:

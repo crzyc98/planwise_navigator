@@ -78,10 +78,23 @@ employees AS (
   WHERE candidate_rank = 1
 ),
 
+-- Census employees are taken as given: the plan's minimum age applies only to
+-- employees the simulation adds (#1474). The baseline keeps its start-year rows,
+-- so they stay exempt in later years.
+census_employees AS (
+  SELECT DISTINCT employee_id
+  FROM {{ ref('int_baseline_workforce') }}
+  WHERE employee_id IS NOT NULL
+),
+
 employee_waiting_periods AS (
   SELECT
     assignment.plan_design_id,
     employee.*,
+    CASE
+      WHEN census.employee_id IS NOT NULL THEN 0
+      ELSE {{ minimum_age }}
+    END::INTEGER AS applied_minimum_age,
     {% if enter_on_acquisition_date %}
     CASE
       WHEN {{ acquisition_id_of('employee.employee_id', enter_on_acquisition_date) }} IS NOT NULL
@@ -104,6 +117,8 @@ employee_waiting_periods AS (
    AND assignment.scenario_id = '{{ scenario_id }}'
   INNER JOIN parameter_rows parameters
     ON assignment.plan_design_id = parameters.plan_design_id
+  LEFT JOIN census_employees census
+    ON employee.employee_id = census.employee_id
 ),
 
 eligibility_dates AS (
@@ -117,9 +132,9 @@ eligibility_dates AS (
     ) AS raw_service_date,
     CASE
       WHEN employee.entry_date_frequency != 'immediate'
-       AND {{ minimum_age }} > 0
+       AND employee.applied_minimum_age > 0
        AND employee.employee_birth_date IS NOT NULL
-      THEN CAST(employee.employee_birth_date + INTERVAL ({{ minimum_age }} * 12) MONTH AS DATE)
+      THEN CAST(employee.employee_birth_date + INTERVAL (employee.applied_minimum_age * 12) MONTH AS DATE)
       ELSE CAST(employee.employee_hire_date + INTERVAL (employee.waiting_period_days) DAY AS DATE)
     END AS raw_age_date
   FROM employee_waiting_periods employee
@@ -138,7 +153,7 @@ eligibility_snapped AS (
 eligibility_calculation AS (
   SELECT
     es.*,
-    es.current_age >= es.minimum_age AS meets_age_requirement,
+    es.current_age >= es.applied_minimum_age AS meets_age_requirement,
     CASE
       WHEN es.waiting_period_days = 0 AND es.entry_date_frequency = 'immediate' THEN TRUE
       ELSE es.plan_eligibility_date <= MAKE_DATE(es.simulation_year::INTEGER, 12, 31)
@@ -162,6 +177,7 @@ SELECT
   waiting_period_days,
   entry_date_frequency,
   minimum_age,
+  applied_minimum_age,
   plan_eligibility_date,
   meets_age_requirement,
   meets_tenure_requirement,
@@ -173,7 +189,7 @@ SELECT
     ELSE 'not_eligible_other'
   END AS eligibility_status,
   CASE
-    WHEN current_age < minimum_age THEN (minimum_age - current_age) * 365
+    WHEN current_age < applied_minimum_age THEN (applied_minimum_age - current_age) * 365
     WHEN plan_eligibility_date > MAKE_DATE(simulation_year::INTEGER, 12, 31)
     THEN DATE_DIFF('day', MAKE_DATE(simulation_year::INTEGER, 12, 31), plan_eligibility_date)
     ELSE 0
@@ -182,7 +198,7 @@ SELECT
     WHEN meets_age_requirement AND meets_tenure_requirement
     THEN GREATEST(
       plan_eligibility_date,
-      MAKE_DATE(FLOOR(simulation_year - current_age + minimum_age)::INTEGER, 1, 1)
+      MAKE_DATE(FLOOR(simulation_year - current_age + applied_minimum_age)::INTEGER, 1, 1)
     )
     ELSE NULL
   END AS eligibility_effective_date,
