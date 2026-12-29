@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Census ages now follow the year a simulation starts (#1475). Before, they were always measured at the end of 2024, so a run starting in 2027 treated every census employee as two years younger than they are, for the whole run. **Saved scenarios that start in any year other than 2025 can show different results when rerun**: turnover, promotions, raises, enrollment, deferrals, points-based contributions and the plan's minimum age all use age. Scenarios that start in 2025 are unchanged. Backtests now simulate with the same ages as a normal run, so their scores can change too.
+
 ## [4.2.0] - 2026-12-28
 
 ### Added

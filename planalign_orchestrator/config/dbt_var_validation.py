@@ -68,7 +68,6 @@ DATE_VARS = frozenset(
         "deferral_escalation_hire_date_cutoff",
         "plan_year_start_date",
         "plan_year_end_date",
-        "simulation_effective_date",
     }
 )
 BOOLEAN_VARS = frozenset(

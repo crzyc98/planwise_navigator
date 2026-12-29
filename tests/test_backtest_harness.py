@@ -189,7 +189,12 @@ def test_actual_and_predicted_band_labels_agree(completed_backtest) -> None:
     run, _, _, history = completed_backtest
     with duckdb.connect(":memory:") as conn:
         snapshots = load_snapshots(history.directory, conn)
-        build_transitions(conn, snapshots, load_band_definitions())
+        bands = load_band_definitions()
+        build_transitions(conn, snapshots, bands)
+        # The simulator's own age_band is the age entering the year (#1475).
+        predicted_age_band = bands.age_band_case(
+            "(predicted.simulation_year - YEAR(predicted.employee_birth_date))"
+        )
         database = str(run.seed_runs[0].database).replace("'", "''")
         conn.execute(f"ATTACH '{database}' AS simulation (READ_ONLY)")
         year = run.split.holdout_years[-1]
@@ -198,7 +203,7 @@ def test_actual_and_predicted_band_labels_agree(completed_backtest) -> None:
             "JOIN simulation.fct_workforce_snapshot predicted USING (employee_id) "
             "WHERE actual.is_active AND predicted.simulation_year = ? "
             "AND predicted.employment_status = 'active' "
-            "AND (actual.age_band <> predicted.age_band "
+            f"AND (actual.age_band <> ({predicted_age_band}) "
             "OR actual.tenure_band <> predicted.tenure_band)",
             [year],
         ).fetchone()[0]
