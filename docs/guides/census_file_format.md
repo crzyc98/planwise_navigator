@@ -102,9 +102,11 @@ these exact column names. Every other row can be mapped in the wizard.
 **Age and census eligibility.** Census employees are taken as given. Anyone past
 the waiting period is eligible whatever
 their age, and the plan's minimum age is not reapplied to them. The minimum age
-applies to employees the simulation hires. New-hire ages start at 21, the highest
-minimum age a plan may require, so no simulated hire is too young to become
-eligible. Studio and config validation reject new-hire ages under 21.
+applies to employees the simulation adds. New-hire ages start at 21, the highest
+minimum age a plan may require, so no ordinary simulated hire is too young to
+become eligible. Studio and config validation reject new-hire ages under 21.
+Members of an acquisition copy the ages of existing staff, so one who joins at 20
+waits until 21.
 
 ## Value formatting rules
 

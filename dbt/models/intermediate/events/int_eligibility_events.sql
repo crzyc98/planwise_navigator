@@ -11,14 +11,16 @@
 
   Generates one DC_PLAN_ELIGIBILITY event per employee per simulation when they
   first satisfy all plan participation requirements:
-    - meets_age_requirement  (current_age >= plan_eligibility_minimum_age)
+    - meets_age_requirement  (current_age >= plan_eligibility_minimum_age;
+      always met by census employees, who are taken as given, #1474)
     - meets_tenure_requirement (days_since_hire >= plan_eligibility_waiting_period_days)
 
   Both gates must be jointly satisfied (is_plan_eligible = true).
 
   Covers both populations:
     1. Census employees (EMP_*): sourced from int_plan_eligibility_determination,
-       which reads current-year compensation and hiring candidates
+       which reads current-year compensation and hiring candidates.
+       The minimum_age in event_details is the plan's setting, not a check they passed
     2. New hires (NH_*): sourced from int_hiring_events, applying the same
        waiting period and age gates relative to their hire date
 
