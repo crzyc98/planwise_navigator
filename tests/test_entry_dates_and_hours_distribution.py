@@ -246,7 +246,9 @@ def test_plan_level_age_snapping_independent_of_integer_age() -> None:
     model_sql = Path(
         "dbt/models/intermediate/int_plan_eligibility_determination.sql"
     ).read_text()
-    assert "AND employee.current_age < {{ minimum_age }}" not in model_sql
+    raw_age_date = model_sql.split("AS raw_service_date")[1].split("AS raw_age_date")[0]
+    assert "employee_birth_date" in raw_age_date
+    assert "current_age" not in raw_age_date
 
     macro = Path("dbt/macros/next_entry_date.sql").read_text()
     tpl = macro + """

@@ -20,7 +20,7 @@
   Covers both populations:
     1. Census employees (EMP_*): sourced from int_plan_eligibility_determination,
        which reads current-year compensation and hiring candidates.
-       The minimum_age in event_details is the plan's setting, not a check they passed
+       Someone below the plan's minimum age gets minimum_age 0 in event_details
     2. New hires (NH_*): sourced from int_hiring_events, applying the same
        waiting period and age gates relative to their hire date
 
@@ -57,7 +57,9 @@ WITH eligible_this_year AS (
     age_band,
     tenure_band,
     waiting_period_days,
-    minimum_age,
+    -- Only exempt census employees are eligible below the plan's minimum age
+    CASE WHEN current_age < minimum_age THEN applied_minimum_age ELSE minimum_age END
+      AS minimum_age,
     eligibility_effective_date
   FROM {{ ref('int_plan_eligibility_determination') }}
   WHERE simulation_year = {{ simulation_year }}

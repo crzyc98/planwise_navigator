@@ -66,10 +66,12 @@ def test_waiting_period_alone_decides_census_eligibility(
             set(
                 rows(
                     database,
-                    f"""SELECT effective_date::DATE FROM fct_yearly_events
+                    f"""SELECT effective_date::DATE,
+                           (event_details::JSON ->> 'minimum_age')::INTEGER
+                    FROM fct_yearly_events
                     WHERE event_type = 'eligibility'
                       AND employee_id LIKE '{cohort}_%'""",
                 )
             )
-            == {(ELIGIBLE_ON[cohort, entry],)}
+            == {(ELIGIBLE_ON[cohort, entry], 0)}
         )

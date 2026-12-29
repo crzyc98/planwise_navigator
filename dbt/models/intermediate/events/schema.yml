@@ -65,7 +65,8 @@ models:
     description: >
       DC plan eligibility events (Feature 086). Generates one eligibility event per
       employee per simulation when they first satisfy all plan participation requirements
-      (minimum age AND waiting period). Covers both census employees and new hires.
+      (waiting period, and minimum age for employees the simulation adds; census
+      employees are exempt from it). Covers both census employees and new hires.
       Uses incremental self-reference to emit only new eligibility transitions — no
       duplicate events across multi-year simulations.
     config:
@@ -98,7 +99,7 @@ models:
       - name: effective_date
         description: >
           Exact computed eligibility date: GREATEST(hire_date + waiting_period_days,
-          age_threshold_jan1). Never NULL for eligible employees.
+          age_threshold_jan1). Census employees have no age threshold. Never NULL for eligible employees.
         data_tests:
           - not_null
       - name: event_category
