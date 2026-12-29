@@ -125,7 +125,7 @@ describe('pre-run review', () => {
     source_digest: 'a'.repeat(64),
     snapshots: [],
     splits: [
-      { holdout_years: 1, split: { fit_years: [2022, 2023], holdout_years: [2024], boundary_year: 2023, simulation_effective_date: '2024-12-31' }, error: null },
+      { holdout_years: 1, split: { fit_years: [2022, 2023], holdout_years: [2024], boundary_year: 2023, simulation_effective_date: '2023-12-31' }, error: null },
       { holdout_years: 2, split: null, error: 'leaves 1 year to fit' },
     ],
   };

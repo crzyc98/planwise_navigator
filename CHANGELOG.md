@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The plan's minimum age no longer applies to employees already in the census (#1474), as the census guide describes. Anyone in the census who is past the waiting period is eligible from the first simulated year, whatever their age. Before, a census employee of 20 in a plan with a minimum age of 21 (the default) couldn't enroll until they reached it. **Saved scenarios can show higher participation and match cost when rerun** if anyone in the census is below the plan's minimum age. Employees the simulation adds, including acquired members, still wait until they reach it, and `eligibility_override = false` still makes someone ineligible. The separate minimum ages for the employer match and core contribution are unchanged.
+- Census ages now follow the year a simulation starts (#1475). Before, they were always measured at the end of 2024, so a run starting in 2027 treated every census employee as two years younger than they are, for the whole run. **Saved scenarios that start in any year other than 2025 can show different results when rerun**: turnover, promotions, raises, enrollment, deferrals, points-based contributions and the plan's minimum age all use age. Scenarios that start in 2025 are unchanged. Backtests now simulate with the same ages as a normal run, so their scores can change too.
 
 ## [4.2.0] - 2026-12-28
 

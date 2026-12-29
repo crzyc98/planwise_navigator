@@ -47,7 +47,7 @@ def test_upload_previews_both_backtest_splits(harness, three_years):
     assert one["fit_years"] == [2022, 2023]
     assert one["holdout_years"] == [2024]
     assert one["boundary_year"] == 2023
-    assert one["simulation_effective_date"] == "2024-12-31"
+    assert one["simulation_effective_date"] == "2023-12-31"
     assert splits[2]["split"] is None
     assert "leaves 1 year to fit" in splits[2]["error"]
     assert "--holdout" not in splits[2]["error"]

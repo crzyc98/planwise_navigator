@@ -62,7 +62,6 @@ CENSUS_COLUMNS = (
 )
 
 BASE_CONFIG = Path("config/simulation_config.yaml")
-DBT_ROOT = Path("dbt").resolve()
 
 
 @dataclass(frozen=True)
@@ -111,7 +110,6 @@ def generate_backtest_history(
                 config=load_simulation_config(config_path, env_overrides=False),
                 database=(workdir / f"year_{year}.duckdb").resolve(),
                 threads=1,
-                dbt_project_dir=_overlay_project(workdir, year),
                 dbt_artifacts_dir=workdir / "dbt_artifacts",
                 reports_dir=workdir / "reports",
                 initialization=InitializationPolicy.SELF_HEALING,
@@ -170,43 +168,6 @@ def _write_seed_census(workdir: Path, headcount: int, start_year: int) -> Path:
         columns=(),
     )
     return prepare_boundary_census(snapshot, workdir).resolve()
-
-
-def _overlay_project(workdir: Path, year: int) -> Path:
-    """A dbt project identical to the real one but pinned to ``year``.
-
-    `dbt/dbt_project.yml` hard-codes `simulation_effective_date: '2024-12-31'`.
-    Simulating any other year against it yields an *empty*
-    `fct_workforce_snapshot` while events still generate normally — a silent
-    failure. The backtest avoids this by patching the var into the pack's
-    overlay project; the fixture needs the same treatment without a pack, and
-    must not mutate the checked-in project to get it.
-    """
-    overlay = workdir / f"project_{year}"
-    overlay.mkdir(parents=True, exist_ok=True)
-    project = yaml.safe_load((DBT_ROOT / "dbt_project.yml").read_text(encoding="utf-8"))
-    project.setdefault("vars", {})["simulation_effective_date"] = f"{year}-12-31"
-    project["vars"]["simulation_start_year"] = year
-    project["vars"]["simulation_end_year"] = year
-    (overlay / "dbt_project.yml").write_text(
-        yaml.safe_dump(project, sort_keys=False), encoding="utf-8"
-    )
-    for entry in (
-        "analyses",
-        "macros",
-        "models",
-        "seeds",
-        "snapshots",
-        "tests",
-        "packages.yml",
-        "package-lock.yml",
-        "dbt_packages",
-    ):
-        source = DBT_ROOT / entry
-        destination = overlay / entry
-        if source.exists() and not destination.exists():
-            destination.symlink_to(source, target_is_directory=source.is_dir())
-    return overlay
 
 
 def write_annual_rate_base_config(path: Path) -> Path:
