@@ -34,6 +34,9 @@ def _render(headcount: int, **overrides: Any) -> str:
         config=lambda **kwargs: "",
         ref=lambda name: name,
         subsystem_seed=lambda name: 42,
+        age_at_year_end=lambda birth_date, current_age, year: (
+            f"COALESCE({year} - YEAR({birth_date}), {current_age})"
+        ),
         assign_age_band=lambda column: "'age_band'",
         assign_tenure_band=lambda column: "'tenure_band'",
         acquisitions_joining=lambda year: joining,
@@ -52,6 +55,7 @@ def _workforce(active: int, inactive: int) -> duckdb.DuckDBPyConnection:
     conn.execute(
         """CREATE TABLE int_baseline_workforce AS
         SELECT 'E' || i AS employee_id, 30 + i % 20 AS current_age,
+          NULL::DATE AS employee_birth_date,
           i % 7 AS current_tenure, 1 + i % 3 AS level_id,
           50000.0 + i AS current_compensation, ? AS simulation_year,
           CASE WHEN i < ? THEN 'active' ELSE 'terminated' END AS employment_status
@@ -86,6 +90,24 @@ def test_members_are_drawn_only_from_active_staff_with_replacement() -> None:
     assert len({row[2] for row in rows}) == 25
     assert all(row[0].startswith("ACQ_acme_") for row in rows)
     assert {row[1] for row in rows} <= {50000.0, 50001.0, 50002.0, 50003.0}
+
+
+def test_members_take_the_age_their_donor_reaches_in_the_join_year() -> None:
+    """Census ages lag a year, so members use the donor's birth year (#1486)."""
+    conn = _workforce(active=20, inactive=0)
+    conn.execute(
+        """UPDATE int_baseline_workforce
+           SET employee_birth_date = make_date(? - 1 - current_age, 6, 15)""",
+        [YEAR],
+    )
+    pairs = conn.execute(f"""SELECT member.employee_age, donor.current_age,
+                   YEAR(donor.employee_birth_date)
+            FROM ({_render(50)}) member
+            JOIN int_baseline_workforce donor
+              ON donor.employee_id = member.donor_employee_id""").fetchall()
+    assert len(pairs) == 50
+    assert all(age == census_age + 1 for age, census_age, _ in pairs)
+    assert all(YEAR - age == birth_year for age, _, birth_year in pairs)
 
 
 # --- #1228: who the group is -------------------------------------------------

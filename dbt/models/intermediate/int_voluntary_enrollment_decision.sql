@@ -82,6 +82,7 @@ active_workforce_base AS (
     employee_hire_date,
     {{ var('simulation_year') }} as simulation_year,
     current_age,
+    {{ age_at_year_end('employee_birth_date', 'current_age', var('simulation_year')) }} AS age_as_of_december_31,
     current_tenure,
     level_id,
     employee_compensation,
@@ -102,6 +103,7 @@ new_hires_current_year AS (
     he.effective_date::DATE AS employee_hire_date,
     {{ var('simulation_year') }} as simulation_year,
     he.employee_age AS current_age,
+    he.employee_age AS age_as_of_december_31,
     -- #1227: 0 for organic hires; acquired members carry credited service
     he.employee_tenure AS current_tenure,
     he.level_id,
@@ -303,7 +305,7 @@ match_optimization AS (
     {{ resolve_match_magnet_ceiling(
         employer_match_status,
         'FLOOR(source.current_tenure)',
-        '(FLOOR(source.current_age) + FLOOR(source.current_tenure))',
+        '(FLOOR(source.age_as_of_december_31) + FLOOR(source.current_tenure))',
         deferral_scalar,
         'source.plan_design_id',
         'source.employee_hire_date'

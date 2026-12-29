@@ -39,7 +39,8 @@ SELECT
     ec.employee_id,
     ec.simulation_year,
     ec.applied_years_of_service,
-    FLOOR(ws.current_age)::INT + ec.applied_years_of_service AS points,
+    ec.simulation_year - YEAR(ws.employee_birth_date)
+      + ec.applied_years_of_service AS points,
     CAST(ec.core_contribution_rate AS DOUBLE) AS core_contribution_rate
 FROM int_employer_core_contributions ec
 JOIN int_workforce_state_accumulator ws

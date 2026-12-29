@@ -244,13 +244,18 @@ def test_members_resemble_the_staff_they_were_drawn_from(acquired_db: Path) -> N
         f"""
         SELECT COUNT(*)
         FROM fct_yearly_events member
+        JOIN fct_workforce_snapshot joined
+          ON joined.employee_id = member.employee_id
+         AND joined.simulation_year = {JOIN_YEAR}
         WHERE member.event_type = 'hire' AND member.acquisition_id = 'acme'
           AND NOT EXISTS (
             SELECT 1 FROM fct_workforce_snapshot donor
             WHERE donor.simulation_year = {JOIN_YEAR - 1}
               AND donor.employment_status = 'active'
               AND donor.level_id = member.level_id
-              AND donor.current_age + 1 = member.employee_age
+              -- Same birth year, whether drawn from the census or a hire (#1486)
+              AND YEAR(donor.employee_birth_date) = YEAR(joined.employee_birth_date)
+              AND {JOIN_YEAR} - YEAR(donor.employee_birth_date) = member.employee_age
               AND donor.current_tenure + 1 = member.employee_tenure
               AND donor.full_year_equivalent_compensation = member.compensation_amount
           )

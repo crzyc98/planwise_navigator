@@ -50,7 +50,7 @@ export function MatchFormulaFields({ scope, idPrefix = 'dcplan', eligibility, al
            </select>
            <p className="mt-1 text-xs text-ink-muted">
              {formData.dcMatchMode === 'tenure_graded' && 'Each tenure band has its own multi-tier deferral schedule (e.g. 100% on first 2%, 50% on next 6%)'}
-             {formData.dcMatchMode === 'points_based' && 'Points = FLOOR(age) + FLOOR(tenure). Higher points = higher match'}
+             {formData.dcMatchMode === 'points_based' && 'Points = age reached by December 31 + whole years of tenure. Higher points = higher match'}
              {formData.dcMatchMode === 'deferral_based' && 'Traditional: match rate varies by employee deferral percentage'}
              {formData.dcMatchMode === 'graded_by_service' && 'Uses existing graded-by-service schedule'}
              {formData.dcMatchMode === 'none' && (allowNone
@@ -71,7 +71,7 @@ export function MatchFormulaFields({ scope, idPrefix = 'dcplan', eligibility, al
          {formData.dcMatchMode === 'points_based' && (
            <div className="sm:col-span-6 bg-surface-subtle p-4 rounded-lg border border-border">
              <span className="block text-sm font-medium text-ink-muted mb-1">Points Match Tiers</span>
-             <p className="text-xs text-ink-muted mb-3">Points = FLOOR(age) + FLOOR(years of service). Uses [min, max) intervals.</p>
+             <p className="text-xs text-ink-muted mb-3">Points = age reached by December 31 + whole years of service. Uses [min, max) intervals.</p>
              <div className="space-y-2">
                {formData.dcPointsMatchTiers.map((tier, idx) => (
                  <div key={idx} className="flex flex-wrap items-center gap-2 bg-surface-raised p-2 rounded border border-border">

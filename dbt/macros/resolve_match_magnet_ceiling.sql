@@ -19,7 +19,7 @@
   Arguments:
     - status: employer_match_status value (string literal)
     - years_of_service_col: SQL expr for integer years of service
-    - points_col: SQL expr for points (FLOOR(age) + FLOOR(tenure))
+    - points_col: SQL expr for points (age on December 31 + FLOOR(tenure))
     - deferral_scalar: numeric literal ceiling for deferral_based mode; with
       plan_design_parameters, used only for a design that has no tiers
     - plan_design_id_col: optional SQL expr for employee plan_design_id

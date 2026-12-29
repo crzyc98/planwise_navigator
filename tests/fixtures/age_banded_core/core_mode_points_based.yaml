@@ -9,7 +9,7 @@ plan_eligibility: {minimum_age: 18}
 employer_core_contribution:
   enabled: true
   status: points_based
-  # Points = FLOOR(age) + FLOOR(years of service); the first tier floors at zero
+  # Points = age on December 31 + FLOOR(years of service); the first tier floors at zero
   # points, so the fallback below must never apply.
   contribution_rate: 0.001
   points_schedule:

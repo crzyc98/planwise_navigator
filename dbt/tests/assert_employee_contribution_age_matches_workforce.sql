@@ -2,8 +2,8 @@
 
 {#
   Contributions must use the canonical workforce age for the same employee-year.
-  Age selects IRS catch-up limits here and points-based match tiers downstream,
-  so deriving it independently can change employee and employer contribution amounts.
+  It is the fallback for IRS catch-up limits and points-based match tiers when a
+  birth date is missing, so deriving it independently can change contribution amounts.
 
   Returns one row per mismatch; the test passes when empty.
 #}

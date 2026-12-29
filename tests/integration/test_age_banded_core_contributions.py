@@ -71,7 +71,7 @@ class CoreMode:
     distinct_rates: int
 
 
-POINTS_COLUMN = "(current_age + applied_years_of_service)"
+POINTS_COLUMN = "(year_end_age + applied_years_of_service)"
 
 CORE_MODES = (
     CoreMode("flat", FIXTURE_ROOT / "core_mode_flat.yaml", "0.025", 1),
@@ -137,12 +137,12 @@ def _query(database: Path, sql: str) -> list[tuple]:
         return connection.execute(sql).fetchall()
 
 
-# Core rows joined to the annual age that drove the tier decision.
+# Core rows joined to the age reached by December 31 (#1485) that drove the tier decision.
 CORE_WITH_AGE = """
 SELECT
     ec.employee_id,
     ec.simulation_year,
-    ws.current_age,
+    ec.simulation_year - YEAR(ws.employee_birth_date) AS year_end_age,
     -- DECIMAL(3,2) in the model; widen so Python compares against plain floats.
     CAST(ec.core_contribution_rate AS DOUBLE) AS core_contribution_rate,
     ec.employer_core_amount,
@@ -221,7 +221,7 @@ def test_boundary_ages_are_exercised(boundary_year_db: Path) -> None:
     ages = {
         row[0]
         for row in _query(
-            boundary_year_db, f"SELECT DISTINCT current_age FROM ({CORE_WITH_AGE})"
+            boundary_year_db, f"SELECT DISTINCT year_end_age FROM ({CORE_WITH_AGE})"
         )
     }
     assert {
@@ -242,10 +242,10 @@ def test_every_paid_contribution_uses_its_annual_age_tier(
     violations = _query(
         request.getfixturevalue(database),
         f"""
-        SELECT employee_id, simulation_year, current_age, core_contribution_rate
+        SELECT employee_id, simulation_year, year_end_age, core_contribution_rate
         FROM ({CORE_WITH_AGE})
         WHERE employer_core_amount > 0
-          AND core_contribution_rate <> {_tier_case_sql('current_age')}
+          AND core_contribution_rate <> {_tier_case_sql('year_end_age')}
         ORDER BY employee_id
         LIMIT 20
         """,
@@ -284,7 +284,7 @@ def test_flat_fallback_rate_never_leaks_into_a_scheduled_run(
     leaked = _query(
         request.getfixturevalue(database),
         f"""
-        SELECT employee_id, current_age
+        SELECT employee_id, year_end_age
         FROM ({CORE_WITH_AGE})
         WHERE employer_core_amount > 0
           AND core_contribution_rate = {FLAT_FALLBACK_RATE}
@@ -332,7 +332,7 @@ def test_annual_tier_migration(
 ) -> None:
     """FR-003: the tier is re-resolved each year from that year's age."""
     select = f"""
-        SELECT simulation_year, current_age, core_contribution_rate
+        SELECT simulation_year, year_end_age, core_contribution_rate
         FROM ({CORE_WITH_AGE})
         WHERE employee_id = '{employee_id}'
           AND simulation_year = (
@@ -350,7 +350,7 @@ def test_mid_year_hire_prorates_compensation_but_not_the_rate(
     rows = _query(
         migration_year_db,
         f"""
-        SELECT employee_id, current_age, core_contribution_rate,
+        SELECT employee_id, year_end_age, core_contribution_rate,
                eligible_compensation, full_year_equivalent_compensation
         FROM ({CORE_WITH_AGE})
         WHERE hire_year = simulation_year
@@ -391,7 +391,7 @@ def test_existing_mode_rate_matches_its_configured_schedule(
     violations = _query(
         database,
         f"""
-        SELECT employee_id, current_age, applied_years_of_service,
+        SELECT employee_id, year_end_age, applied_years_of_service,
                core_contribution_rate
         FROM ({CORE_WITH_AGE})
         WHERE employer_core_amount > 0

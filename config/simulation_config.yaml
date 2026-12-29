@@ -239,7 +239,7 @@ employer_match:
   #   'deferral_based' (default) - uses dc_plan.match_tiers
   #   'graded_by_service' - uses employer_match_graded_schedule
   #   'tenure_based' - uses tenure_match_tiers below
-  #   'points_based' - uses points_match_tiers below (points = FLOOR(age) + FLOOR(tenure))
+  #   'points_based' - uses points_match_tiers below (points = age on December 31 + FLOOR(tenure))
   # employer_match_status: 'deferral_based'
 
   # E046: Tenure-based match tiers (used when employer_match_status: 'tenure_based')
@@ -263,7 +263,7 @@ employer_match:
   #     max_deferral_pct: 6
 
   # E046: Points-based match tiers (used when employer_match_status: 'points_based')
-  # Points = FLOOR(current_age) + FLOOR(years_of_service)
+  # Points = age on December 31 + FLOOR(years_of_service)
   # Match rate varies by point total using [min, max) intervals
   # points_match_tiers:
   #   - min_points: 0

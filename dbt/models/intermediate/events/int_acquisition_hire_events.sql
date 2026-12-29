@@ -31,11 +31,14 @@
   or joining | selectattr('average_service', 'number') | list | length > 0 %}
 {% set override_keys = ['average_pay', 'relative_pay', 'average_age', 'average_service'] %}
 
+-- A hire's age is the one they reach by December 31, and their birth date is
+-- derived from it. Taking the donor's age on that basis, not their census
+-- current_age, gives a member the same birth year as their donor (#1486).
 WITH donors AS (
   {% if simulation_year == start_year %}
   SELECT
     baseline.employee_id,
-    baseline.current_age,
+    {{ age_at_year_end('baseline.employee_birth_date', 'baseline.current_age', simulation_year) }} AS current_age,
     baseline.current_tenure,
     baseline.level_id,
     baseline.current_compensation AS compensation,
@@ -49,7 +52,7 @@ WITH donors AS (
   {% else %}
   SELECT
     employee_id,
-    current_age,
+    {{ age_at_year_end('employee_birth_date', 'current_age', simulation_year) }} AS current_age,
     current_tenure,
     level_id,
     employee_gross_compensation AS compensation,

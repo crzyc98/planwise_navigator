@@ -65,7 +65,7 @@ export function CoreFormulaFields({ scope, idPrefix = 'dcplan', eligibility, all
              {formData.dcCoreStatus === 'age_banded' && (
                <div className="sm:col-span-6 bg-surface-subtle p-4 rounded-lg border border-border">
                  <span className="block text-sm font-medium text-ink-muted mb-1">Age-Banded Core Schedule</span>
-                 <p className="text-xs text-ink-muted mb-3">Annual age tiers use [min, max) intervals; the final maximum may be blank.</p>
+                 <p className="text-xs text-ink-muted mb-3">Tiers use the age reached by December 31, with [min, max) intervals; the final maximum may be blank.</p>
                  <div className="space-y-2">
                    {formData.dcCoreAgeSchedule.map((tier, idx) => (
                      <div key={idx} className="flex flex-wrap items-center gap-3 text-sm">
@@ -212,7 +212,7 @@ export function CoreFormulaFields({ scope, idPrefix = 'dcplan', eligibility, all
             {formData.dcCoreStatus === 'points_based' && (
               <div className="sm:col-span-6 bg-surface-subtle p-4 rounded-lg border border-border">
                 <span className="block text-sm font-medium text-ink-muted mb-1">Points Core Schedule</span>
-                <p className="text-xs text-ink-muted mb-3">Points = FLOOR(age) + FLOOR(years of service). Uses [min, max) intervals.</p>
+                <p className="text-xs text-ink-muted mb-3">Points = age reached by December 31 + whole years of service. Uses [min, max) intervals.</p>
                 <div className="space-y-2">
                   {formData.dcCorePointsSchedule.map((tier, idx) => (
                     <div key={idx} className="flex flex-wrap items-center gap-3 text-sm">

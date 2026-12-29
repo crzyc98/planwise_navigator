@@ -49,7 +49,7 @@ CASE
 {%- set yoy_match_ceiling -%}
   {{ resolve_match_magnet_ceiling(
     var('employer_match_status', 'deferral_based'), 'FLOOR(aw.current_tenure)',
-    '(FLOOR(aw.current_age) + FLOOR(aw.current_tenure))',
+    '(FLOOR(aw.age_as_of_december_31) + FLOOR(aw.current_tenure))',
     yoy_ceiling.rate, 'aw.plan_design_id', 'aw.employee_hire_date'
   ) }}
 {%- endset -%}

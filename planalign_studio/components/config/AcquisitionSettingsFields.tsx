@@ -149,7 +149,7 @@ export function AcquisitionOverrideFields({ row, index, onChange }: FieldsProps)
           )}
         </ChoiceSelect>
         <OptionalNumber label="Average age" ariaLabel={`${name} average age`} value={row.averageAge} min={AVERAGE_AGE_RANGE.min} max={AVERAGE_AGE_RANGE.max}
-          placeholder="Same as staff" helper="Leave blank to match staff. Everyone moves by the same years, never below 18."
+          placeholder="Same as staff" helper="Age reached by December 31 of the year they join. Leave blank to match staff. Everyone moves by the same years, never below 18."
           onChange={averageAge => onChange({ averageAge })} />
         <OptionalNumber label="Average service (years)" ariaLabel={`${name} average service`} value={row.averageService} min={0} max={MAX_AVERAGE_SERVICE}
           placeholder="Same as staff"
