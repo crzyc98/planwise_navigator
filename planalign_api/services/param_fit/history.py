@@ -196,8 +196,9 @@ def split_preview(snapshot_set: SnapshotSet, holdout: int) -> SplitOption:
             fit_years=list(split.fit_years),
             holdout_years=list(split.holdout_years),
             boundary_year=split.boundary_year,
-            # Matches planalign_backtest.simulate.configure_seed.
-            simulation_effective_date=date(split.holdout_years[0], 12, 31),
+            # The year-end before the first simulated year, where the engine
+            # measures census ages (int_baseline_workforce).
+            simulation_effective_date=date(split.boundary_year, 12, 31),
         ),
     )
 

@@ -10,7 +10,8 @@
 -- Creates baseline workforce directly from census data without complex cold start detection
 
 {% set simulation_year = var('simulation_year', 2025) %}
-{% set simulation_effective_date_str = var('simulation_effective_date', '2024-12-31') %}
+{# Ages are measured at the year-end before the first simulated year (#1475) #}
+{% set census_age_year = (var('start_year', 2025) | int) - 1 %}
 
 WITH base_employees AS (
     SELECT
@@ -20,8 +21,7 @@ WITH base_employees AS (
         stg.employee_hire_date,
         -- Annual salary rate from staging
         stg.employee_annualized_compensation AS current_compensation,
-        -- Calculate age based on the simulation_effective_date
-        EXTRACT(YEAR FROM '{{ simulation_effective_date_str }}'::DATE) - EXTRACT(YEAR FROM stg.employee_birth_date) AS current_age,
+        {{ census_age_year }} - EXTRACT(YEAR FROM stg.employee_birth_date) AS current_age,
         -- **E020 FIX**: Use day-based tenure calculation: floor((12/31/simulation_year - hire_date) / 365.25)
         -- This replaces year-only subtraction for accurate tenure values
         {{ calculate_tenure('stg.employee_hire_date', "MAKE_DATE(" ~ simulation_year ~ ", 12, 31)") }} AS current_tenure,

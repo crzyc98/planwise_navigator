@@ -88,15 +88,6 @@ def configure_seed(
         yaml.safe_dump(raw, default_flow_style=False, sort_keys=False),
         encoding="utf-8",
     )
-    project_path = applied_pack.dbt_project_dir / "dbt_project.yml"
-    project = yaml.safe_load(project_path.read_text(encoding="utf-8")) or {}
-    project.setdefault("vars", {})[
-        "simulation_effective_date"
-    ] = f"{split.holdout_years[0]}-12-31"
-    project_path.write_text(
-        yaml.safe_dump(project, default_flow_style=False, sort_keys=False),
-        encoding="utf-8",
-    )
     return replace(applied_pack, config_path=config_path, workdir=seed_dir)
 
 

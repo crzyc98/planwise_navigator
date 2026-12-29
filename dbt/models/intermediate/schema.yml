@@ -1210,7 +1210,8 @@ models:
       This model provides the initial state of the workforce for multi-year simulations.
 
       Key features:
-      - Calculates age and tenure based on simulation_effective_date
+      - Calculates age at the year-end before the first simulated year, and
+        tenure at the end of the first simulated year
       - Assigns level_id based on compensation bands
       - Creates age and tenure bands for analysis
       - Only includes active employees (no termination date)
@@ -1274,7 +1275,7 @@ models:
               name: "baseline_compensation_reasonable_lower_bound"
 
       - name: current_age
-        description: Employee age as of simulation_effective_date
+        description: Employee age at the year-end before the first simulated year (start_year - 1 - birth year)
         data_tests:
           - not_null
           - dbt_utils.accepted_range:
@@ -1283,7 +1284,7 @@ models:
                 max_value: 100
 
       - name: current_tenure
-        description: Employee tenure in years as of simulation_effective_date
+        description: Employee tenure in years at the end of the first simulated year
         data_tests:
           - not_null
           - dbt_utils.accepted_range:

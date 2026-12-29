@@ -73,7 +73,15 @@ def _snapshot(conn, year: int, target) -> None:
         "headcount.by_level",
         target,
     )
-    _grouped(conn, year, "age_band", "headcount.by_age_band", target)
+    # The actual side measures age at the end of the scored year. The simulator's
+    # own age_band uses the age census employees entered the year with (#1475).
+    _grouped_expr(
+        conn,
+        year,
+        _bands().age_band_case("(simulation_year - YEAR(employee_birth_date))"),
+        "headcount.by_age_band",
+        target,
+    )
     _grouped(conn, year, "tenure_band", "headcount.by_tenure_band", target)
 
 
