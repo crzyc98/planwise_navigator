@@ -11,16 +11,18 @@
 
   Generates one DC_PLAN_ELIGIBILITY event per employee per simulation when they
   first satisfy all plan participation requirements:
-    - meets_age_requirement  (current_age >= plan_eligibility_minimum_age)
+    - meets_age_requirement  (current_age >= plan_eligibility_minimum_age;
+      always met by census employees, who are taken as given, #1474)
     - meets_tenure_requirement (days_since_hire >= plan_eligibility_waiting_period_days)
 
   Both gates must be jointly satisfied (is_plan_eligible = true).
 
   Covers both populations:
     1. Census employees (EMP_*): sourced from int_plan_eligibility_determination,
-       which reads current-year compensation and hiring candidates
-    2. New hires (NH_*): sourced from int_hiring_events, applying the same
-       waiting period and age gates relative to their hire date
+       which reads current-year compensation and hiring candidates.
+       Someone below the plan's minimum age gets minimum_age 0 in event_details
+    2. Employees the simulation adds (new hires and acquired members): sourced
+       from the same model, which applies the waiting period and the minimum age
 
   Waiting Period Observability (T011 verification — 2026-05-20):
     Two runs of simulation_year=2025 with plan_eligibility_waiting_period_days=0 vs 90:
@@ -55,7 +57,11 @@ WITH eligible_this_year AS (
     age_band,
     tenure_band,
     waiting_period_days,
-    minimum_age,
+    -- Only exempt census employees are eligible below the plan's minimum age.
+    -- Those at or above it are exempt too, but keep the plan's value on purpose,
+    -- so their events don't change (#1474).
+    CASE WHEN current_age < minimum_age THEN applied_minimum_age ELSE minimum_age END
+      AS minimum_age,
     eligibility_effective_date
   FROM {{ ref('int_plan_eligibility_determination') }}
   WHERE simulation_year = {{ simulation_year }}
