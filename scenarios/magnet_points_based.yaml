@@ -5,7 +5,7 @@
 #
 # Design:
 #   - points_based match with two tiers whose max_deferral_pct DIFFERS by points
-#     (points = FLOOR(age) + FLOOR(tenure)), so the ceiling is per-employee:
+#     (points = age on December 31 + FLOOR(tenure)), so the ceiling is per-employee:
 #       points  0-49  -> ceiling 4%
 #       points  50+   -> ceiling 8%
 #   - auto-enrollment OFF, so enrollees go through the voluntary path (the magnet).
