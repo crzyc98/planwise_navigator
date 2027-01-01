@@ -55,7 +55,7 @@ jobs:
       - name: Note when the review started
         run: echo "REVIEW_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
-      - uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           # The action stops at Claude's first result. Subagents launched in
           # the background were still running then, so their findings were
